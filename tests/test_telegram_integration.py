@@ -63,6 +63,37 @@ class TelegramIntegrationTests(TestCase):
         self.assertFalse(queue.manual_hold)
         self.assertTrue(all(job['state'] == 'queued' for job in self.call('tg_jobs')))
 
+    def test_move_pending_downloads_preserves_checkpoints_and_skips_duplicates(self):
+        service = self.app._telegram
+        queue = service._queue
+        queue._wake = Mock()
+        first = self.app._libraries.get()
+        directory = self.root / 'other'
+        directory.mkdir()
+        second = self.app._libraries.add('备用媒体库', directory)
+        queue.set_manual_hold(True)
+        base = dict(peer_id='saved:1', media_id='media', kind='video', extension='mp4', size=10)
+        queue.add([dict(base, message_id=str(i)) for i in range(1, 5)], first['id'])
+        queue.add([dict(base, message_id='3')], second['id'])
+        service._archive.saved_media = Mock(return_value={'4:media'})
+        before = {job['message_key']: job for job in queue.list() if job['library_id'] == first['id']}
+        queue._write('UPDATE telegram_downloads SET auto_paused=1 WHERE id=?', (before['saved:1:1']['id'],))
+        queue._write("UPDATE telegram_downloads SET root=?, received=4, partial_digest='checkpoint' WHERE id=?",
+                     (first['path'], before['saved:1:2']['id']))
+        space = self.call('tg_disk_space')
+        self.assertGreater(space[first['id']]['free'], 0)
+        self.assertEqual(space[first['id']]['volume'], space[second['id']]['volume'])
+        self.assertEqual(self.call('tg_move_pending', {'source_library_id': first['id'],
+                                                       'library_id': second['id']}), 1)
+        after = {job['id']: job for job in queue.list()}
+        self.assertEqual(after[before['saved:1:1']['id']]['library_id'], second['id'])
+        self.assertFalse(after[before['saved:1:1']['id']]['auto_paused'])
+        for i in (2, 3, 4):
+            self.assertEqual(after[before[f'saved:1:{i}']['id']]['library_id'], first['id'])
+        self.assertEqual(after[before['saved:1:2']['id']]['received'], 4)
+        self.assertTrue(queue.manual_hold)
+        self.assertTrue(all(job['state'] == 'paused' for job in after.values()))
+
     def test_historical_backfill_streams_over_scan_cap_and_deduplicates(self):
         service = self.app._telegram
         library = self.app._libraries.get()['id']

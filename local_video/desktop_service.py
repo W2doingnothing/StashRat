@@ -36,7 +36,7 @@ _STORAGE_WRITES = frozenset({
     'library_add', 'library_update', 'library_remove',
     'local_import_start', 'local_import_retry', 'local_file_manage',
     'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
-    'cloud_start_upload', 'cloud_retry', 'tg_enqueue', 'tg_control', 'tg_bulk_control',
+    'cloud_start_upload', 'cloud_retry', 'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending',
 })
 
 
@@ -173,6 +173,7 @@ class DesktopService:
             'x_automation_status': lambda p: self._x_likes.status,
             'tg_scan_preview': self._telegram.scan_preview, 'tg_forward_avatar': self._telegram.forward_avatar,
             'tg_enqueue': self._telegram.enqueue, 'tg_jobs': self._telegram.jobs,
+            'tg_disk_space': self._telegram.disk_space, 'tg_move_pending': self._telegram.move_pending,
             'tg_job_preview': self._telegram.job_preview,
             'tg_control': self._telegram.control, 'tg_bulk_control': self._telegram.bulk_control,
             'tg_open_source': self._telegram.open_source,

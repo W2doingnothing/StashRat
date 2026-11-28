@@ -469,6 +469,19 @@ class TelegramService:
     def jobs(self, p):
         return self._queue.list(visible_only=True)
 
+    def disk_space(self, p):
+        return self._libraries.disk_space()
+
+    def move_pending(self, p):
+        with self._account_lock:
+            source = self._libraries.get(p['source_library_id'])['id']
+            destination = self._libraries.get(p['library_id'])
+            if source == destination['id']:
+                raise ValueError('请选择其他媒体库')
+            if destination.get('scan_mode') == 'comic' or destination['id'] not in self._libraries.disk_space():
+                raise ValueError('目标媒体库当前不可用于下载')
+            return self._queue.move_pending(source, destination['id'], self._archive.saved_media)
+
     def job_preview(self, p):
         found = self._queue.preview_job(p['id'])
         if found is None:

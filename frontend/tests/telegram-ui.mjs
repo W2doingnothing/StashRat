@@ -27,7 +27,9 @@ try {
       quota_bytes: 0,
     };
     const otherLibrary = { ...library, id: "other", name: "备用媒体库", default: false };
+    const sameDiskLibrary = { ...otherLibrary, id: "same", name: "同盘媒体库" };
     const preauthorized = new URL(location.href).searchParams.has("authorizedFixture");
+    const constrainedDisk = new URL(location.href).searchParams.has("spaceFixture");
     let status = { configured: preauthorized, authorized: preauthorized, has_proxy: false };
     const jobs = [];
     let scanCount = 0;
@@ -100,6 +102,13 @@ try {
       makeJob(items[1], "saved", "completed", "main", items[1].size),
       makeJob(items[2], "failed", "failed", "main"),
     );
+    if (constrainedDisk) {
+      jobs.push(
+        { ...makeJob(items[0], "movable", "paused", "main"), can_move: true },
+        makeJob({ ...laterItem, size: 1024 }, "checkpoint", "paused", "main", 512),
+      );
+      jobs[1].state = "canceled";
+    }
     const ok = (data) => ({ ok: true, data });
     const settings = { theme: "light", accent: "#397863", privacy_mode: true, max_mb: 0 };
     let backfill = null;
@@ -117,7 +126,7 @@ try {
               credential_error: "",
               libraries: [window.fixtureCapacityPending
                 ? { ...library, online: false, capacity_pending: true, capacity_stale: true }
-                : library, otherLibrary],
+                : library, otherLibrary, ...(constrainedDisk ? [sameDiskLibrary] : [])],
               default_library: library.id,
               tasks: [],
               counts: { all: 0, pending: 0, completed: 0, ignored: 0 },
@@ -229,6 +238,18 @@ try {
             return ok(p.ids.length);
           }
           if (action === "tg_jobs") return ok(jobs.filter((job) => !job.hidden && job.state !== "canceled"));
+          if (action === "tg_disk_space") {
+            return ok({
+              main: { free: constrainedDisk ? 768 : 1e10, volume: "one" },
+              other: { free: 1e10, volume: "two" },
+              same: { free: 768, volume: "one" },
+            });
+          }
+          if (action === "tg_move_pending") {
+            const moving = jobs.filter((job) => job.library_id === p.source_library_id && job.can_move);
+            for (const job of moving) job.library_id = p.library_id;
+            return ok(moving.length);
+          }
           if (action === "tg_bulk_control") {
             const removed = [];
             for (const job of jobs) {
@@ -595,6 +616,21 @@ try {
   await page.getByRole("button", { name: "补齐全部历史媒体", exact: true }).click();
   await page.getByText("历史扫描完成 · 找到 2100 项媒体，2050 项已提交").waitFor();
   assert.equal(await page.evaluate(() => window.requests.findLast(({ action }) => action === "tg_scan").p.backfill), true);
+  await page.goto(`${url}/?desktop=1&authorizedFixture=1&spaceFixture=1`);
+  await openTelegram();
+  const storageWarning = page.getByRole("dialog", { name: "存储空间不足" });
+  await storageWarning.waitFor();
+  await storageWarning.getByText(/可改存 1 项.*已有断点/).waitFor();
+  const destination = storageWarning.getByLabel("选择其他媒体库");
+  assert.equal(await destination.locator('option[value="same"]').count(), 0, "can't resolve a disk shortage on the same disk");
+  await destination.selectOption("other");
+  await storageWarning.getByRole("button", { name: "更改任务目标" }).click();
+  await storageWarning.waitFor({ state: "hidden" });
+  await page.getByText("待下载约 1.5 KB", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("目标媒体库").inputValue(), "other");
+  assert.deepEqual(await page.evaluate(() => window.requests.find(({ action }) => action === "tg_move_pending")?.p),
+    { source_library_id: "main", library_id: "other" });
+  assert.equal(await page.evaluate(() => window.requests.some(({ action }) => action === "tg_bulk_control")), false);
   assert.deepEqual(errors, []);
   console.log(
     "PASS Telegram credentials, sign-in, private preview, scan and queue controls, history backfill and automation settings",

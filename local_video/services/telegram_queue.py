@@ -26,6 +26,7 @@ _FIELDS = ('peer_id', 'peer_title', 'message_id', 'media_id', 'group_id', 'title
 TASK_CARD_FIELDS = ('body', 'sent_at', 'forward_title', 'forward_id', 'avatar_key', 'extension', 'width', 'height')
 _IDENTITY_FIELDS = ('peer_id', 'message_id', 'media_id')
 _CHECKPOINT_BYTES = 4 * 1024**2
+_MOVABLE = "state IN ('paused', 'failed') AND root='' AND received=0 AND partial_digest='' AND digest=''"
 _CONTROLS = {
     'pause': ('paused', ('queued', 'downloading', 'waiting', 'deferred')),
     'resume': ('queued', ('paused',)),
@@ -175,7 +176,7 @@ class TelegramQueue:
         with self.condition:
             result = []
             where = "WHERE hidden=0 AND state!='canceled'" if visible_only else ''
-            for row in self._rows(f'SELECT * FROM telegram_downloads {where} ORDER BY rowid DESC'):
+            for row in self._rows(f'SELECT *, ({_MOVABLE}) AS movable FROM telegram_downloads {where} ORDER BY rowid DESC'):
                 item = json.loads(row['payload'])
                 live = self.active.get(row['id']) if row['state'] == 'downloading' else None
                 result.append(dict(id=row['id'], title=item.get('title') or item.get('name') or 'Telegram 媒体',
@@ -183,9 +184,31 @@ class TelegramQueue:
                                    received=live.received if live else row['received'],
                                    speed=live.speed if live else 0,
                                    auto_paused=bool(row['auto_paused']),
+                                   can_move=bool(row['movable']) and row['id'] not in self.active,
                                    library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                    **{key: item[key] for key in TASK_CARD_FIELDS if key in item}))
             return result
+
+    def move_pending(self, source, destination, saved_media):
+        """Retarget paused tasks that have no on-disk staging data."""
+        with self.condition:
+            if self.stopping:
+                raise ValueError('Telegram 下载队列正在关闭')
+            inactive, active_ids = self._exclude_active()
+            rows = self._rows(f"""SELECT id, peer_id, message_id, media_id FROM telegram_downloads AS src
+                WHERE library_id=? AND hidden=0 AND {_MOVABLE} AND {inactive}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM telegram_downloads AS dst WHERE dst.library_id=?
+                    AND dst.peer_id=src.peer_id AND dst.message_id=src.message_id AND dst.media_id=src.media_id
+                  )""", (source, *active_ids, destination))
+            saved = {peer: saved_media(destination, peer) for peer in {row['peer_id'] for row in rows}}
+            with self.store.lock, self.store.db:
+                count = self.store.db.executemany('UPDATE telegram_downloads SET library_id=?, auto_paused=0 WHERE id=?',
+                    [(destination, row['id']) for row in rows
+                     if f"{row['message_id']}:{row['media_id']}" not in saved[row['peer_id']]]).rowcount
+        if count:
+            self.notify()
+        return count
 
     def preview_job(self, identifier):
         rows = self._rows("""SELECT library_id, peer_id, message_id, media_id, payload, state, digest

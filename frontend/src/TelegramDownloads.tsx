@@ -92,11 +92,48 @@ type Job = MediaMetadata & {
   library_id: string;
   state: JobState;
   auto_paused?: boolean;
+  can_move?: boolean;
   received: number;
   total: number;
   speed: number;
   error: string;
 };
+type DiskSpace = Record<string, { free: number; volume: string }>;
+type StorageWarning = { libraryId: string; selection: boolean };
+
+function storageBytes(size: number) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 ** 2) return `${Number((size / 1024).toFixed(1))} KB`;
+  return bytes(size);
+}
+
+function remainingBytes(job: Job) {
+  return Math.max(0, job.total - job.received);
+}
+
+function queueStorage(libraries: Library[], jobs: Job[], diskSpace: DiskSpace | null) {
+  const remaining = new Map<string, number>();
+  const volumes = new Map<string, number>();
+  for (const job of jobs) {
+    if (job.state === "completed" || job.state === "canceled") continue;
+    const size = remainingBytes(job);
+    remaining.set(job.library_id, (remaining.get(job.library_id) ?? 0) + size);
+    const disk = diskSpace?.[job.library_id];
+    if (disk) volumes.set(disk.volume, (volumes.get(disk.volume) ?? 0) + size);
+  }
+  return new Map(libraries.map((library) => {
+    const disk = diskSpace?.[library.id];
+    const free = diskSpace ? disk?.free : library.disk_free;
+    const needed = remaining.get(library.id) ?? 0;
+    const diskNeeded = disk ? volumes.get(disk.volume) ?? 0 : needed;
+    const quota = library.quota_remaining ?? undefined;
+    const spare = Math.min(
+      free === undefined ? Infinity : free - diskNeeded,
+      quota === undefined ? Infinity : quota - needed,
+    );
+    return [library.id, { free, quota, spare, needed, diskNeeded, volume: disk?.volume }];
+  }));
+}
 type CardMedia = {
   key: string;
   scan?: Media;
@@ -668,6 +705,10 @@ function TelegramWorkspace({
   const [selection, setSelection] = useState<Record<string, boolean>>({});
   const [library, setLibrary] = useState("");
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [diskSpace, setDiskSpace] = useState<DiskSpace | null>(null);
+  const [storageWarning, setStorageWarning] = useState<StorageWarning | null>(null);
+  const [storageDestination, setStorageDestination] = useState("");
+  const warnedStorage = useRef(new Set<string>());
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [deletePartial, setDeletePartial] = useState(false);
   const [taskSelection, setTaskSelection] = useState<Set<string>>(new Set());
@@ -740,6 +781,28 @@ function TelegramWorkspace({
       )
     : [];
   const selected = new Set(newIds.filter((id) => selection[id] !== false));
+  const selectedEstimate = (items ?? []).reduce(
+    (total, item) => selected.has(item.id) ? total + (item.size || 0) : total,
+    0,
+  );
+  const storage = useMemo(
+    () => queueStorage(libraries, jobs ?? [], diskSpace),
+    [libraries, jobs, diskSpace],
+  );
+  const capacity = targetId ? storage.get(targetId) : undefined;
+  const queueUsage = useMemo(() => (jobs ?? []).reduce((usage, job) => {
+    if (job.state === "canceled") return usage;
+    usage.total += job.total;
+    if (job.state !== "completed") {
+      usage.remaining += remainingBytes(job);
+      if (!job.total) usage.unknown += 1;
+    }
+    return usage;
+  }, { total: 0, remaining: 0, unknown: 0 }), [jobs]);
+  const constrained = libraries.find((item) => {
+    const size = storage.get(item.id);
+    return size && size.needed > 0 && size.spare < 0;
+  });
   const source = (
     mode === "link" ? link : mode === "channel" ? channel : ""
   ).trim();
@@ -895,6 +958,37 @@ function TelegramWorkspace({
     };
   }, [active, accountReset, refreshJobs]);
 
+  useEffect(() => {
+    if (!active) return;
+    let disposed = false;
+    let timer: number;
+    async function pollSpace() {
+      try {
+        const current = await call<DiskSpace>("tg_disk_space");
+        if (!disposed && current) setDiskSpace(current);
+      } catch {
+        // A host without this action can still display its last capacity snapshot.
+      }
+      if (!disposed) timer = window.setTimeout(pollSpace, 5000);
+    }
+    void pollSpace();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || !jobs) return;
+    for (const id of warnedStorage.current) {
+      if ((storage.get(id)?.spare ?? -1) >= 0) warnedStorage.current.delete(id);
+    }
+    if (!constrained || storageWarning || warnedStorage.current.has(constrained.id)) return;
+    warnedStorage.current.add(constrained.id);
+    setStorageDestination("");
+    setStorageWarning({ libraryId: constrained.id, selection: false });
+  }, [active, jobs, storage, constrained, storageWarning]);
+
   function clearScan() {
     setScanId("");
     setScan(null);
@@ -969,6 +1063,11 @@ function TelegramWorkspace({
     Boolean(scan && scan.state !== "scanning");
   function enqueue() {
     if (!targetId || !selected.size || !canEnqueue) return;
+    if (capacity && capacity.spare < selectedEstimate) {
+      setStorageDestination("");
+      setStorageWarning({ libraryId: targetId, selection: true });
+      return;
+    }
     void run("tg_enqueue", async () => {
       const ids = [...selected];
       const submitted = new Set<string>();
@@ -1034,6 +1133,11 @@ function TelegramWorkspace({
   }
 
   function controlAll(action: "pause" | "resume" | "cancel", deleteFiles = false) {
+    if (action === "resume" && constrained) {
+      setStorageDestination("");
+      setStorageWarning({ libraryId: constrained.id, selection: false });
+      return;
+    }
     void run("tg_bulk_control", async () => {
       const result = await call<boolean | RemovedJob[]>("tg_bulk_control", {
         action,
@@ -1052,6 +1156,43 @@ function TelegramWorkspace({
         cancel: "已取消未完成的下载任务。",
       };
       setNotice(changed ? notices[action] : "当前没有可执行该操作的任务。");
+      await refreshJobs();
+    });
+  }
+
+  const warningLibrary = libraries.find((item) => item.id === storageWarning?.libraryId);
+  const warningCapacity = warningLibrary ? storage.get(warningLibrary.id) : undefined;
+  const movable = (jobs ?? []).filter((job) => job.library_id === warningLibrary?.id && job.can_move);
+  const movingSize = storageWarning?.selection
+    ? selectedEstimate
+    : movable.reduce((total, job) => total + remainingBytes(job), 0);
+  const alternatives = storageWarning && (storageWarning.selection || movable.length)
+    ? libraries.filter((item) => {
+        if (item.id === warningLibrary?.id || item.scan_mode === "comic") return false;
+        const destination = storage.get(item.id);
+        if (destination?.free === undefined) return false;
+        const sameDisk = warningCapacity?.volume !== undefined && warningCapacity.volume === destination.volume;
+        const diskExtra = sameDisk && !storageWarning.selection ? 0 : movingSize;
+        return destination.diskNeeded + diskExtra <= destination.free &&
+          (destination.quota === undefined || destination.needed + movingSize <= destination.quota);
+      })
+    : [];
+
+  function changeDownloadLibrary() {
+    if (!storageWarning || !alternatives.some((item) => item.id === storageDestination)) return;
+    const { libraryId, selection: forSelection } = storageWarning;
+    setStorageWarning(null);
+    if (forSelection) {
+      setLibrary(storageDestination);
+      return;
+    }
+    void run("tg_move_pending", async () => {
+      const moved = await call<number>("tg_move_pending", {
+        source_library_id: libraryId,
+        library_id: storageDestination,
+      });
+      if (moved) setLibrary(storageDestination);
+      setNotice(moved ? `已更改 ${moved} 项任务的目标媒体库。任务仍保持暂停或失败状态。` : "没有可更改目标的任务。");
       await refreshJobs();
     });
   }
@@ -1490,6 +1631,23 @@ function TelegramWorkspace({
             删除所选任务
           </Button>
         </div>
+        {jobs && (
+          <div className="telegram-actions telegram-status" aria-label="下载空间预估">
+            <span>全部任务文件体积约 {storageBytes(queueUsage.total)}</span>
+            <span>待下载约 {storageBytes(queueUsage.remaining)}{queueUsage.unknown ? ` · ${queueUsage.unknown} 项大小未知` : ""}</span>
+            {target && <span>当前媒体库待下载约 {storageBytes(capacity?.needed ?? 0)}</span>}
+            {target && <span>当前磁盘剩余 {capacity?.free === undefined ? "未知" : storageBytes(capacity.free)}</span>}
+            {!!selected.size && <span>所选媒体约 {storageBytes(selectedEstimate)}</span>}
+            {constrained && (
+              <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => {
+                setStorageDestination("");
+                setStorageWarning({ libraryId: constrained.id, selection: false });
+              }}>
+                存储空间不足
+              </Button>
+            )}
+          </div>
+        )}
         {jobsError && (
           <p className="telegram-error" role="alert">
             {jobsError}
@@ -1528,6 +1686,44 @@ function TelegramWorkspace({
           ))}
         </div>
       </section>
+      <Modal
+        open={Boolean(storageWarning)}
+        onClose={() => setStorageWarning(null)}
+        title="存储空间不足"
+      >
+        {storageWarning && warningLibrary && warningCapacity && (
+          <>
+            <p>
+              「{warningLibrary.name}」的磁盘空间或媒体库配额预计不足
+              {storageBytes(Math.max(0, (storageWarning.selection ? selectedEstimate : 0) - warningCapacity.spare))}。
+            </p>
+            {!storageWarning.selection && (
+              <p>可改存 {movable.length} 项尚未写入文件的任务。已有断点的任务继续保留在原媒体库。</p>
+            )}
+            {alternatives.length > 0 ? (
+              <label className="telegram-field">
+                选择其他媒体库
+                <select value={storageDestination} onChange={(event) => setStorageDestination(event.target.value)}>
+                  <option value="">请选择</option>
+                  {alternatives.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · 磁盘剩余 {bytes(storage.get(item.id)?.free ?? 0)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : <p>目前没有合适的备用媒体库。可释放磁盘空间或添加其他磁盘上的媒体库。</p>}
+            <div className="modal-footer">
+              <Button variant="outline" onClick={() => setStorageWarning(null)}>关闭</Button>
+              {alternatives.length > 0 && (
+                <Button disabled={locked || !storageDestination} onClick={changeDownloadLibrary}>
+                  {storageWarning.selection ? "切换媒体库" : "更改任务目标"}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </Modal>
       <Modal
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}

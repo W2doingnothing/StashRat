@@ -113,7 +113,7 @@ ACTIONS={
                               cover=S,custom_cover=B),
     'cloud_status':{}, 'cloud_login':{}, 'cloud_pick_upload':{}, 'cloud_start_upload':dict(id=ID),
     'cloud_jobs':{}, 'cloud_retry':dict(id=S,all=B), 'cloud_cancel':dict(id=S,all=B),
-    'tg_status':{}, 'tg_import':{}, 'tg_logout':{}, 'tg_channels':{}, 'tg_jobs':{},
+    'tg_status':{}, 'tg_import':{}, 'tg_logout':{}, 'tg_channels':{}, 'tg_jobs':{}, 'tg_disk_space':{},
     'tg_credentials':dict(api_id=Field(str,required=True,max_length=20),api_hash=Field(str,required=True,max_length=80)),
     'tg_send_code':dict(phone=Field(str,required=True,max_length=30)),
     'tg_resend_code':{}, 'tg_reset_code':{},
@@ -131,6 +131,7 @@ ACTIONS={
     'tg_enqueue':dict(scan_id=ID,ids=Field(list,required=True,items=str,max_length=500),library_id=ID),
     'tg_control':dict(action=ID,ids=Field(list,required=True,items=str,max_length=500),report=Field(bool)),
     'tg_bulk_control':dict(action=ID,delete_partial=Field(bool),report=Field(bool)),
+    'tg_move_pending':dict(source_library_id=ID,library_id=ID),
     'tg_open_source':dict(id=JOB,library_id=ID,content_id=I),
 }
 

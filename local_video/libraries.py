@@ -353,6 +353,25 @@ class LibraryManager:
                 result.append(row)
         return result
 
+    def disk_space(self):
+        """Read current free space without walking media library directories."""
+        with self.lock:
+            paths = [(item['id'], item['path']) for item in self.items]
+        result = {}
+        free_by_volume = {}
+        for identifier, path in paths:
+            try:
+                root = _path(path)
+                if not root.is_dir():
+                    continue
+                volume = str(root.stat().st_dev)
+                if volume not in free_by_volume:
+                    free_by_volume[volume] = shutil.disk_usage(root).free
+                result[identifier] = dict(volume=volume, free=free_by_volume[volume])
+            except (OSError, ValueError):
+                continue
+        return result
+
     def close(self):
         self.capacity_stop.set()
         with self.lock:
