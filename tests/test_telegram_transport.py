@@ -251,6 +251,35 @@ class TelegramTransportTests(unittest.TestCase):
         self.transport.sign_in('54321')
         return self.clients[-1]
 
+    def test_distinct_file_requests_overlap_on_the_transport_loop(self):
+        client = self.login()
+        client.messages[41], client.messages[42] = make_message(41), make_message(42)
+        items = self.transport.scan('channel', '-1000000000989', 2, 'all')
+        active = set()
+        both_started = asyncio.Event()
+
+        async def parallel_stream(file, *, offset, file_size, dc_id):
+            active.add(file.id)
+            if len(active) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=3)
+            yield b'abcdef'[offset:]
+
+        client.iter_download = parallel_stream
+        results = [None, None]
+        def read(index):
+            try:
+                results[index] = b''.join(self.transport.chunks(items[index], 0))
+            except TelegramTransportError as error:
+                results[index] = error.code
+
+        readers = [threading.Thread(target=read, args=(index,)) for index in range(2)]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join(8)
+        self.assertEqual(results, [b'abcdef', b'abcdef'])
+
     def resolve_qr(self, client, result=None):
         # This callback enqueues the waiter before the next transport request.
         client.loop.call_soon_threadsafe(client.qr.outcome.set_result, result)

@@ -4,5 +4,6 @@ pywebview==6.2.1
 gallery-dl==1.32.20
 Pillow==13.0.0
 Telethon==1.46.0
+cryptg==0.6.1
 python-socks[asyncio]==2.8.1
 qrcode==8.2

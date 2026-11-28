@@ -54,7 +54,8 @@ class TelegramService:
         self._archive = TelegramArchive(store, libraries, collection, groups, native)
         self._queue = TelegramQueue(store, libraries, self._transport, self._archive.register, notify,
                                     media_limit=lambda: settings.values.get('max_mb', 0) * 1024**2,
-                                    task_limit=lambda: settings.values.get('telegram_task_limit', 0))
+                                    task_limit=lambda: settings.values.get('telegram_task_limit', 0),
+                                    concurrency=lambda: settings.values['telegram_concurrency'])
 
     def _proxy_settings(self):
         if self._proxy_config is None:

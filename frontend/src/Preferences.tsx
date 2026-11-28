@@ -708,9 +708,9 @@ export function AccountPanel({
         className="account-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const { username, quality, connections, max_mb, telegram_task_limit, media_mode, request_strategy } = draft;
+          const { username, quality, connections, max_mb, telegram_task_limit, telegram_concurrency, media_mode, request_strategy } = draft;
           await save({ username, quality, connections, max_mb, telegram_task_limit: telegram_task_limit ?? 0,
-            media_mode, request_strategy });
+            telegram_concurrency: telegram_concurrency ?? 1, media_mode, request_strategy });
         }}
       >
         <label>
@@ -777,6 +777,13 @@ export function AccountPanel({
             <select value={sizeUnit} onChange={(e) => setSizeUnit(Number(e.target.value))}>
               <option value={1}>MB</option>
               <option value={1024}>GB</option>
+            </select>
+          </label>
+          <label>
+            Telegram 同时下载文件数
+            <select aria-label="Telegram 同时下载文件数" value={draft.telegram_concurrency ?? 1}
+              onChange={(e) => setDraft({ ...draft, telegram_concurrency: Number(e.target.value) })}>
+              {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count}</option>)}
             </select>
           </label>
           <label>

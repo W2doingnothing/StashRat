@@ -210,6 +210,7 @@ class TelegramTransport:
         self._sdk = self._client = self._connected_proxy = None
         self._requests = set()
         self._streams = {}
+        self._download_reads = set()
 
     def _load_state(self):
         if self._credentials is None:
@@ -283,41 +284,50 @@ class TelegramTransport:
         finally:
             self._requests.discard(task)
 
-    async def _serial(self, operation, *args):
+    async def _serial(self, operation, *args, **kwargs):
         async with self._lock:
-            try:
-                async with asyncio.timeout(_OPERATION_TIMEOUT):
-                    return await operation(*args)
-            except (TelegramTransportError, StopAsyncIteration):
-                raise
-            except TimeoutError:
-                raise TelegramTransportError('Telegram 请求超时，请检查网络或代理', code='timeout') from None
-            except Exception as error:
-                if self._is_error(error, 'FloodWaitError', 'FloodPremiumWaitError', 'FloodTestPhoneWaitError'):
-                    seconds = max(0, int(getattr(error, 'seconds', 0)))
-                    raise TelegramTransportError(f'Telegram 请求过于频繁，请等待 {seconds} 秒',
-                                                 code='flood_wait', seconds=seconds) from None
-                for names, code, message in (
-                    (('ApiIdInvalidError',), 'api_credentials', 'Telegram API ID 或 API Hash 无效'),
-                    (('ApiIdPublishedFloodError',), 'api_credentials', 'Telegram 已限制此 API ID，请检查应用凭证'),
-                    (('PhoneNumberInvalidError', 'PhoneNumberBannedError'), 'phone', 'Telegram 无法向此号码发送验证码'),
-                    (('PhoneNumberFloodError', 'PhonePasswordFloodError'), 'phone_flood', '验证码请求次数过多，请稍后再试'),
-                    (('SendCodeUnavailableError', 'SmsCodeCreateFailedError'), 'code_unavailable',
-                     'Telegram 暂未提供可用的验证码投递方式，请检查已登录设备里的 Telegram 服务通知，稍后再试'),
-                    (('PhoneCodeInvalidError', 'PhoneCodeEmptyError'), 'code', 'Telegram 验证码不正确'),
-                    (('PhoneCodeExpiredError', 'PhoneCodeHashEmptyError'), 'code_expired', 'Telegram 验证码已过期，请重新发送'),
-                    (('PasswordHashInvalidError',), 'password', 'Telegram 两步验证密码不正确'),
-                    (('PhoneNumberUnoccupiedError',), 'no_account', '此号码没有 Telegram 账号'),
-                    (('ChannelPrivateError', 'ChannelInvalidError', 'UsernameInvalidError', 'UsernameNotOccupiedError'),
-                     'peer_unavailable', '此 Telegram 频道不存在或当前账号无权访问'),
-                    (_REF_ERRORS, 'file_reference', 'Telegram 媒体引用已过期，请重试'),
-                ):
-                    if self._is_error(error, *names):
-                        raise TelegramTransportError(message, code=code) from None
-                if self._is_error(error, *_AUTH_ERRORS):
+            return await self._timed(operation, *args, locked=True, **kwargs)
+
+    async def _timed(self, operation, *args, locked=False, **kwargs):
+        client = self._client
+        try:
+            async with asyncio.timeout(_OPERATION_TIMEOUT):
+                return await operation(*args, **kwargs)
+        except (TelegramTransportError, StopAsyncIteration):
+            raise
+        except TimeoutError:
+            raise TelegramTransportError('Telegram 请求超时，请检查网络或代理', code='timeout') from None
+        except Exception as error:
+            if self._is_error(error, 'FloodWaitError', 'FloodPremiumWaitError', 'FloodTestPhoneWaitError'):
+                seconds = max(0, int(getattr(error, 'seconds', 0)))
+                raise TelegramTransportError(f'Telegram 请求过于频繁，请等待 {seconds} 秒',
+                                             code='flood_wait', seconds=seconds) from None
+            for names, code, message in (
+                (('ApiIdInvalidError',), 'api_credentials', 'Telegram API ID 或 API Hash 无效'),
+                (('ApiIdPublishedFloodError',), 'api_credentials', 'Telegram 已限制此 API ID，请检查应用凭证'),
+                (('PhoneNumberInvalidError', 'PhoneNumberBannedError'), 'phone', 'Telegram 无法向此号码发送验证码'),
+                (('PhoneNumberFloodError', 'PhonePasswordFloodError'), 'phone_flood', '验证码请求次数过多，请稍后再试'),
+                (('SendCodeUnavailableError', 'SmsCodeCreateFailedError'), 'code_unavailable',
+                 'Telegram 暂未提供可用的验证码投递方式，请检查已登录设备里的 Telegram 服务通知，稍后再试'),
+                (('PhoneCodeInvalidError', 'PhoneCodeEmptyError'), 'code', 'Telegram 验证码不正确'),
+                (('PhoneCodeExpiredError', 'PhoneCodeHashEmptyError'), 'code_expired', 'Telegram 验证码已过期，请重新发送'),
+                (('PasswordHashInvalidError',), 'password', 'Telegram 两步验证密码不正确'),
+                (('PhoneNumberUnoccupiedError',), 'no_account', '此号码没有 Telegram 账号'),
+                (('ChannelPrivateError', 'ChannelInvalidError', 'UsernameInvalidError', 'UsernameNotOccupiedError'),
+                 'peer_unavailable', '此 Telegram 频道不存在或当前账号无权访问'),
+                (_REF_ERRORS, 'file_reference', 'Telegram 媒体引用已过期，请重试'),
+            ):
+                if self._is_error(error, *names):
+                    raise TelegramTransportError(message, code=code) from None
+            if self._is_error(error, *_AUTH_ERRORS):
+                if locked:
                     await self._forget_session()
-                    raise TelegramTransportError('Telegram 会话已失效，请重新登录', code='unauthorized') from None
-                raise TelegramTransportError('Telegram 请求失败，请检查网络、代理或账号权限') from None
+                else:
+                    async with self._lock:
+                        if self._client is client and self.status()['authorized']:
+                            await self._forget_session()
+                raise TelegramTransportError('Telegram 会话已失效，请重新登录', code='unauthorized') from None
+            raise TelegramTransportError('Telegram 请求失败，请检查网络、代理或账号权限') from None
 
     def _is_error(self, error, *names):
         return self._sdk is not None and isinstance(error, tuple(
@@ -369,6 +379,11 @@ class TelegramTransport:
         return self._client
 
     async def _disconnect(self):
+        reads = self._download_reads - {asyncio.current_task()}
+        for read in reads:
+            read.cancel()
+        if reads:
+            await asyncio.gather(*reads, return_exceptions=True)
         for stream in list(self._streams.values()):
             await self._close_stream(stream)
         self._streams.clear()
@@ -929,12 +944,12 @@ class TelegramTransport:
         try:
             while True:
                 try:
-                    yield self._call(anext, stream)
+                    yield self._call(self._timed, anext, stream, serialize=False)
                 except StopAsyncIteration:
                     return
         finally:
             with suppress(TelegramTransportError):
-                self._call(stream.aclose)
+                self._call(stream.aclose, serialize=False)
 
     async def _message_for_media(self, client, peer, message_id, *, chat_id=None):
         if getattr(peer, 'noforwards', False):
@@ -999,10 +1014,10 @@ class TelegramTransport:
                 await closer()
 
     async def _download(self, item, offset):
-        client, account = await self._authorized_client(with_account=True)
+        client, account = await self._serial(self._authorized_client, with_account=True)
         expected = item['size']
         for retry in range(2):
-            _, media = await self._fresh_media(client, account, item)
+            _, media = await self._serial(self._fresh_media, client, account, item)
             _, file, dc_id = media
             if offset > expected:
                 raise TelegramTransportError('Telegram 下载偏移超过文件长度')
@@ -1018,7 +1033,12 @@ class TelegramTransport:
                 while offset < expected:
                     if self._client is not client or self._connected_proxy != self._proxy():
                         raise TelegramTransportError('Telegram 连接已更换，请重试下载', code='connection_changed')
-                    chunk = bytes(await anext(stream, b''))
+                    read = asyncio.current_task()
+                    self._download_reads.add(read)
+                    try:
+                        chunk = bytes(await anext(stream, b''))
+                    finally:
+                        self._download_reads.discard(read)
                     if not chunk or offset + len(chunk) > expected:
                         raise TelegramTransportError('Telegram 媒体字节数与原消息不符', code='media_size')
                     offset += len(chunk)

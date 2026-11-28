@@ -225,6 +225,8 @@ class DesktopService:
                 self._settings_service.save({'start_with_windows': previous_startup})
                 raise ValueError('无法修改 Windows 登录时启动设置') from exc
         self._scheduler.changed.set()
+        if 'telegram_concurrency' in request:
+            self._telegram._queue.refresh_concurrency()
         if self._refresh_app_icons and settings['app_icon'] != previous_icon:
             self._refresh_app_icons()
         return settings
@@ -321,10 +323,10 @@ class DesktopService:
         with queue.condition:
             jobs = [job for job in queue.list() if job['library_id'] == library_id]
             targets = {job['id'] for job in jobs}
-            if active := [job['id'] for job in jobs if job['state'] in ('queued', 'waiting', 'downloading')]:
+            if active := [job['id'] for job in jobs if job['state'] in ('queued', 'waiting', 'downloading', 'deferred')]:
                 queue.control('pause', active)
         deadline = monotonic() + 3
-        while self._runtime.busy() or queue.active in targets:
+        while self._runtime.busy() or queue.has_active(targets):
             if monotonic() >= deadline:
                 raise ValueError('正在保存下载断点，请稍后继续')
             sleep(.05)

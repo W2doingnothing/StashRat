@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 from local_video.libraries import LibraryManager
 from local_video.services.telegram_queue import TelegramQueue
+from local_video.services.telegram_transport import TelegramTransportError
 from local_video.store import Store
 
 
@@ -64,6 +65,82 @@ class TelegramQueueTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b'abcdef')
         self.assertTrue(path.is_relative_to(self.media))
         self.assertEqual(list(self.media.rglob('*.part')), [])
+
+    def test_two_files_transfer_in_parallel_and_pause_keeps_only_its_partial(self):
+        self.queue.concurrency = lambda: 2
+        started = {str(n): threading.Event() for n in range(3)}
+        finish = {str(n): threading.Event() for n in range(3)}
+        for event in finish.values():
+            self.addCleanup(event.set)
+
+        def chunks(item, offset):
+            number = item['message_id']
+            if offset == 0:
+                yield b'abc'
+                started[number].set()
+                if not finish[number].wait(3):
+                    raise AssertionError('fixture failed to release transfer')
+            yield b'def'
+
+        self.transport.chunks.side_effect = chunks
+        self.queue.add([dict(self.item, message_id=str(n)) for n in range(3)], self.library['id'])
+        self.assertTrue(started['0'].wait(2))
+        self.assertTrue(started['1'].wait(2))
+        self.assertFalse(started['2'].is_set())
+        rows = sorted(self.queue._rows('SELECT * FROM telegram_downloads'), key=lambda row: row['message_id'])
+        self.assertTrue(self.queue.control('pause', [rows[0]['id']]))
+        finish['0'].set()
+        self.assertTrue(started['2'].wait(2))
+        finish['1'].set()
+        finish['2'].set()
+        deadline = time.monotonic() + 3
+        while self.queue.busy() and time.monotonic() < deadline:
+            time.sleep(.01)
+        outcomes = {row['id']: (row['state'], row['received']) for row in self.queue.list()}
+        self.assertEqual([outcomes[row['id']] for row in rows],
+                         [('paused', 3), ('completed', 6), ('completed', 6)])
+        self.assertEqual(self.queue.add([dict(self.item, message_id='0')], self.library['id']), 0)
+        self.assertTrue(self.queue.control('resume', [rows[0]['id']]))
+        deadline = time.monotonic() + 3
+        while self.queue.busy() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertIn(('0', 3), [(call.args[0]['message_id'], call.args[1]) for call in self.transport.chunks.call_args_list])
+        self.assertTrue(all(row['state'] == 'completed' for row in self.queue.list()))
+
+    def test_flood_wait_blocks_other_jobs_and_survives_restart(self):
+        entered = threading.Event()
+        received = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.queue.concurrency = lambda: 2
+
+        def chunks(item, offset):
+            if item['message_id'] == '0':
+                if not received.wait(3):
+                    raise AssertionError('second task did not start')
+                raise TelegramTransportError('fixture cooldown', code='flood_wait', seconds=60)
+            if item['message_id'] == '1':
+                yield b'abc'
+                received.set()
+                release.wait(3)
+                yield b'def'
+                return
+            entered.set()
+            yield b'abcdef'
+
+        self.transport.chunks.side_effect = chunks
+        self.queue.add([dict(self.item, message_id=str(n)) for n in range(3)], self.library['id'])
+        self.assertTrue(received.wait(2))
+        deadline = time.monotonic() + 3
+        while not self.queue.retry_at and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertGreater(self.queue.retry_at, time.time())
+        release.set()
+        self.stop(self.queue)
+        self.queue = self.create_queue()
+        self.assertGreater(self.queue.retry_at, time.time())
+        self.queue.control('resume')
+        self.assertFalse(entered.wait(.15))
 
     def test_media_limit_rejects_known_size_and_stops_unknown_stream(self):
         self.queue.media_limit = lambda: 5

@@ -555,6 +555,12 @@ try {
   await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.x_scan_on_start));
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action, p }) => action === "settings" && p.x_scan_on_start).p),
     { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_limit: 150 });
+  await page.getByRole("button", { name: "账号与下载", exact: true }).click();
+  const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
+  assert.equal(await workers.inputValue(), "1");
+  await workers.selectOption("4");
+  await page.getByRole("button", { name: "保存下载设置", exact: true }).click();
+  await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.telegram_concurrency === 4));
   await page.getByRole("button", { name: /下载任务/ }).click();
   await page.getByRole("button", { name: "电报下载", exact: true }).click();
   await page.getByRole("button", { name: "我的收藏", exact: true }).click();

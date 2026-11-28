@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Persistent Telegram media downloads with verified, resumable staging."""
 from contextlib import closing, nullcontext
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import math
@@ -38,6 +39,18 @@ class _DownloadError(ValueError):
     """A download failure whose message is safe to show in the desktop app."""
 
 
+@dataclass
+class _Transfer:
+    received: int
+    speed: int = 0
+    cancel: threading.Event = field(default_factory=threading.Event)
+    delete_partial: bool = False
+
+    def check_cancel(self):
+        if self.cancel.is_set():
+            raise Paused('下载已暂停，进度已保留')
+
+
 def task_card_keys(item):
     message_key = f"{item['peer_id']}:{item['message_id']}"
     group = item.get('group_id')
@@ -47,7 +60,7 @@ def task_card_keys(item):
 
 class TelegramQueue:
     def __init__(self, store, libraries, transport, register, notify, media_limit=lambda: 0,
-                 task_limit=lambda: 0):
+                 task_limit=lambda: 0, concurrency=lambda: 1):
         self.store = store
         self.libraries = libraries
         self.transport = transport
@@ -55,16 +68,18 @@ class TelegramQueue:
         self.notify = notify
         self.media_limit = media_limit
         self.task_limit = task_limit
+        self.concurrency = concurrency
         self.condition = threading.Condition()
         self.worker = None
-        self.active = None
-        self.cancel = None
-        self.delete_active_partial = False
-        self.received = 0
-        self.speed = 0
+        self.active = {}
         self.stopping = False
         self.window_paused = False
         with store.lock, store.db:
+            store.db.execute("""CREATE TABLE IF NOT EXISTS telegram_download_backoff (
+                id INTEGER PRIMARY KEY CHECK(id=1), retry_at REAL NOT NULL
+            )""")
+            existing_backoff = store.db.execute('SELECT retry_at FROM telegram_download_backoff WHERE id=1').fetchone()
+            self.retry_at = existing_backoff[0] if existing_backoff else 0
             store.db.execute("""CREATE TABLE IF NOT EXISTS telegram_queue_hold (
                 id INTEGER PRIMARY KEY CHECK(id=1)
             )""")
@@ -134,19 +149,20 @@ class TelegramQueue:
                 raise ValueError('Telegram 下载队列正在关闭')
             held = self.manual_hold or self.window_paused
             state = 'paused' if held else 'deferred' if self.task_limit() else 'queued'
+            excluded, active_ids = self._exclude_active()
             with self.store.lock, self.store.db:
-                count = self.store.db.executemany("""
+                count = self.store.db.executemany(f"""
                     INSERT INTO telegram_downloads
                     (id, library_id, peer_id, message_id, media_id, payload, filename, total, state, auto_paused, background)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(library_id,peer_id,message_id,media_id) DO UPDATE SET
                         state=excluded.state, auto_paused=excluded.auto_paused, background=excluded.background,
                         hidden=0, retry_at=0, error=''
-                    WHERE telegram_downloads.id IS NOT ? AND (
+                    WHERE {excluded} AND (
                         (? AND telegram_downloads.state='canceled') OR
                         (? AND telegram_downloads.state='failed' AND telegram_downloads.error!='超过单个媒体体积上限')
                     )
-                """, [(*record, state, self.window_paused and not self.manual_hold, background, self.active,
+                """, [(*record, state, self.window_paused and not self.manual_hold, background, *active_ids,
                        revive_canceled, retry_failed)
                        for record in records]).rowcount
             if count and not held:
@@ -161,11 +177,11 @@ class TelegramQueue:
             where = "WHERE hidden=0 AND state!='canceled'" if visible_only else ''
             for row in self._rows(f'SELECT * FROM telegram_downloads {where} ORDER BY rowid DESC'):
                 item = json.loads(row['payload'])
-                live = self.active == row['id'] and row['state'] == 'downloading'
+                live = self.active.get(row['id']) if row['state'] == 'downloading' else None
                 result.append(dict(id=row['id'], title=item.get('title') or item.get('name') or 'Telegram 媒体',
                                    kind=item['kind'], state=row['state'], error=row['error'], total=row['total'],
-                                   received=self.received if live else row['received'],
-                                   speed=self.speed if live else 0,
+                                   received=live.received if live else row['received'],
+                                   speed=live.speed if live else 0,
                                    library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                    **{key: item[key] for key in TASK_CARD_FIELDS if key in item}))
             return result
@@ -193,9 +209,17 @@ class TelegramQueue:
 
     def busy(self):
         with self.condition:
-            return self.active is not None or bool(self._rows("""
-                SELECT 1 FROM telegram_downloads WHERE state IN ('queued', 'waiting') LIMIT 1
+            return bool(self.active) or bool(self._rows("""
+                SELECT 1 FROM telegram_downloads WHERE state IN ('queued', 'waiting', 'deferred') LIMIT 1
             """))
+
+    def has_active(self, ids):
+        with self.condition:
+            return not self.active.keys().isdisjoint(ids)
+
+    def _exclude_active(self):
+        ids = tuple(self.active)
+        return ('id NOT IN (' + ','.join('?' for _ in ids) + ')', ids) if ids else ('1', ())
 
     def control(self, action, ids=None, *, delete_partial=True, report=False):
         if action not in _CONTROLS:
@@ -211,6 +235,7 @@ class TelegramQueue:
             rows = self._rows('SELECT * FROM telegram_downloads')
             for row in rows:
                 identifier = row['id']
+                transfer = self.active.get(identifier)
                 pending_pause = action == 'pause' and row['state'] == 'paused' and row['auto_paused']
                 if row['hidden'] or (row['state'] not in previous and not pending_pause) or ids is not None and identifier not in ids:
                     continue
@@ -218,18 +243,18 @@ class TelegramQueue:
                     self._write('UPDATE telegram_downloads SET hidden=1 WHERE id=?', (identifier,))
                     changed.append(row)
                     continue
-                if row['state'] == 'canceled' and identifier == self.active:
+                if row['state'] == 'canceled' and transfer:
                     continue
                 self._write("""
                     UPDATE telegram_downloads SET state=?, auto_paused=0, error='', retry_at=0 WHERE id=?
                 """, (target, identifier))
                 if target == 'canceled':
-                    if identifier == self.active:
-                        self.delete_active_partial = delete_partial
+                    if transfer:
+                        transfer.delete_partial = delete_partial
                     elif delete_partial:
                         self._discard_partial(row)
-                if identifier == self.active and target in ('paused', 'canceled'):
-                    self.cancel.set()
+                if transfer and target in ('paused', 'canceled'):
+                    transfer.cancel.set()
                 changed.append(row)
             if changed:
                 self._wake()
@@ -246,6 +271,10 @@ class TelegramQueue:
             self.worker.start()
         self.condition.notify_all()
 
+    def refresh_concurrency(self):
+        with self.condition:
+            self.condition.notify_all()
+
     def set_download_window(self, enabled, opened):
         with self.condition:
             self.window_paused = enabled and not opened
@@ -253,8 +282,9 @@ class TelegramQueue:
                 return
             changed = self._write("""UPDATE telegram_downloads SET state='paused', auto_paused=1, retry_at=0
                                      WHERE state IN ('queued','waiting','downloading','deferred')""")
-            if changed and self.cancel is not None:
-                self.cancel.set()
+            if changed:
+                for transfer in self.active.values():
+                    transfer.cancel.set()
         if changed:
             self.notify()
 
@@ -286,8 +316,8 @@ class TelegramQueue:
                 self.stopping = True
                 self._write("""UPDATE telegram_downloads SET state='paused', auto_paused=1, retry_at=0
                                WHERE state IN ('queued', 'waiting', 'downloading', 'deferred')""")
-            if self.cancel is not None:
-                self.cancel.set()
+            for transfer in self.active.values():
+                transfer.cancel.set()
             self.condition.notify_all()
             worker = self.worker
         if worker is not None:
@@ -298,54 +328,72 @@ class TelegramQueue:
         while True:
             with self.condition:
                 if self.stopping:
+                    if self.active:
+                        self.condition.wait()
+                        continue
                     self.worker = None
                     return
+                if len(self.active) >= min(4, max(1, self.concurrency())):
+                    self.condition.wait()
+                    continue
                 self._admit()
                 now = time.time()
-                rows = self._rows("""
-                    SELECT * FROM telegram_downloads WHERE state='queued'
-                       OR (state='waiting' AND retry_at<=?) ORDER BY rowid LIMIT 1
-                """, (now,))
-                if self.stopping or not rows:
-                    waits = [] if self.stopping else self._rows("""
-                        SELECT retry_at FROM telegram_downloads WHERE state='waiting' ORDER BY retry_at LIMIT 1
-                    """)
-                    if not waits:
-                        self.worker = None
-                        return
-                    self.condition.wait(max(0, min(60, waits[0]['retry_at'] - time.time())))
-                    continue
+                excluded, ids = self._exclude_active()
+                rows = self._rows(f"""SELECT * FROM telegram_downloads
+                    WHERE state IN ('queued', 'waiting') AND {excluded}
+                    ORDER BY CASE WHEN state='waiting' AND retry_at>? THEN retry_at ELSE 0 END,
+                             rowid LIMIT 1""", (*ids, now))
+                if not rows:
+                    if self.active:
+                        self.condition.wait()
+                        continue
+                    self.worker = None
+                    return
                 row = rows[0]
+                retry_at = max(self.retry_at, row['retry_at'] if row['state'] == 'waiting' else 0)
+                if retry_at > now:
+                    self.condition.wait(min(60, retry_at - now))
+                    continue
                 identifier = row['id']
-                self.active = identifier
-                self.cancel = threading.Event()
-                self.received, self.speed = row['received'], 0
+                transfer = _Transfer(row['received'])
+                self.active[identifier] = transfer
                 self._write("UPDATE telegram_downloads SET state='downloading', error='' WHERE id=?", (identifier,))
+                threading.Thread(target=self._run_job, args=(row, transfer), name='stashrat-telegram-file',
+                                 daemon=True).start()
+
+    def _run_job(self, row, transfer):
+        identifier = row['id']
+        try:
             self.notify()
-            try:
-                self._download(row)
-            except Paused as exc:
-                self._settle(identifier, 'paused', str(exc))
-            except _DownloadError as exc:
-                self._settle(identifier, 'failed', str(exc))
-            except Exception as exc:
-                seconds = getattr(exc, 'seconds', None)
-                if isinstance(seconds, (int, float)) and 0 < seconds < math.inf:
-                    self._settle(identifier, 'waiting', 'Telegram 限流，等待后重试', time.time() + seconds)
-                elif isinstance(exc, TelegramTransportError):
-                    self._settle(identifier, 'failed', str(exc))
-                else:
-                    self._settle(identifier, 'failed', 'Telegram 下载或入库失败，请检查连接和媒体库后重试')
-            finally:
+            self._download(row, transfer)
+        except Paused as exc:
+            self._settle(identifier, 'paused', str(exc))
+        except _DownloadError as exc:
+            self._settle(identifier, 'failed', str(exc))
+        except Exception as exc:
+            seconds = getattr(exc, 'seconds', None)
+            if isinstance(seconds, (int, float)) and 0 < seconds < math.inf:
                 with self.condition:
-                    if self.delete_active_partial:
+                    retry_at = time.time() + seconds
+                    if retry_at > self.retry_at:
+                        self.retry_at = retry_at
+                        self._write('REPLACE INTO telegram_download_backoff VALUES (1, ?)', (self.retry_at,))
+                    self._settle(identifier, 'waiting', 'Telegram 限流，等待后重试', self.retry_at)
+            elif isinstance(exc, TelegramTransportError):
+                self._settle(identifier, 'failed', str(exc))
+            else:
+                self._settle(identifier, 'failed', 'Telegram 下载或入库失败，请检查连接和媒体库后重试')
+        finally:
+            with self.condition:
+                try:
+                    if transfer.delete_partial:
                         canceled = self._rows("SELECT * FROM telegram_downloads WHERE id=? AND state='canceled'", (identifier,))
                         if canceled:
                             self._discard_partial(canceled[0])
-                    self.delete_active_partial = False
-                    self.active = self.cancel = None
-                    self.received = self.speed = 0
-                self.notify()
+                finally:
+                    del self.active[identifier]
+                    self.condition.notify_all()
+            self.notify()
 
     def _admit(self):
         limit = self.task_limit()
@@ -367,9 +415,11 @@ class TelegramQueue:
                 WHERE id=? AND state='downloading'
             """, (state, error, retry_at, identifier))
 
-    def _check_cancel(self):
-        if self.cancel.is_set():
-            raise Paused('下载已暂停，进度已保留')
+    def _check_backoff(self, identifier):
+        with self.condition:
+            if self.retry_at > time.time():
+                self._settle(identifier, 'waiting', 'Telegram 限流，等待后重试', self.retry_at)
+                raise Paused('Telegram 限流，已保存下载进度')
 
     def _paths(self, row, create=False):
         library = self.libraries.get(row['library_id'])
@@ -421,7 +471,7 @@ class TelegramQueue:
         """, (row['id'],))
         self.libraries.invalidate_capacity(row['library_id'])
 
-    def _download(self, row):
+    def _download(self, row, transfer):
         item = json.loads(row['payload'])
         identifier = row['id']
         limit = self.media_limit()
@@ -431,11 +481,11 @@ class TelegramQueue:
         with self.libraries.lease(part) as lease:
             if lease.library_id != row['library_id']:
                 raise Paused('目标媒体库已更改，请恢复后继续')
-            self._check_cancel()
+            transfer.check_cancel()
             self._write('UPDATE telegram_downloads SET root=? WHERE id=?', (str(root), identifier))
             existing_final = self._artifact(final)
             if row['digest'] and existing_final:
-                if final.stat().st_size != row['total'] or file_hash(final, self.cancel) != row['digest']:
+                if final.stat().st_size != row['total'] or file_hash(final, transfer.cancel) != row['digest']:
                     raise _DownloadError('已保存的 Telegram 文件与校验记录不符')
                 size, digest = row['total'], row['digest']
                 promote = False
@@ -447,7 +497,7 @@ class TelegramQueue:
                         UPDATE telegram_downloads SET received=0, partial_digest='', digest='' WHERE id=?
                     """, (identifier,))
                     row = {**row, 'received': 0, 'partial_digest': '', 'digest': ''}
-                size, digest = self._receive(row, item, part, lease, limit)
+                size, digest = self._receive(row, item, part, lease, transfer, limit)
                 promote = True
                 if item['kind'] == 'image':
                     try:
@@ -455,7 +505,7 @@ class TelegramQueue:
                     except ValueError as exc:
                         raise _DownloadError('Telegram 图片无法解码或格式无效') from exc
             with self.condition:
-                self._check_cancel()
+                transfer.check_cancel()
                 if promote:
                     self._write("UPDATE telegram_downloads SET digest=?, total=? WHERE id=?", (digest, size, identifier))
                     self._promote(part, final)
@@ -468,7 +518,7 @@ class TelegramQueue:
             library = self.libraries.get(row['library_id'])
             if library.get('auto_flatten'):
                 try:
-                    AutoFlatten(self.store).place_download(library, 'telegram', identifier, self.cancel,
+                    AutoFlatten(self.store).place_download(library, 'telegram', identifier, transfer.cancel,
                                                            lambda event: self.notify())
                 except Exception:
                     self._write("UPDATE telegram_downloads SET error=? WHERE id=?",
@@ -491,7 +541,7 @@ class TelegramQueue:
             os.link(part, final)
             part.unlink()
 
-    def _receive(self, row, item, part, lease, limit=0):
+    def _receive(self, row, item, part, lease, transfer, limit=0):
         offset, total = row['received'], row['total']
         previous = self._artifact(part)
         if previous and previous.st_nlink != 1:
@@ -507,7 +557,7 @@ class TelegramQueue:
             if previous and not os.path.samestat(previous, os.fstat(output.fileno())):
                 raise _DownloadError('Telegram 暂存文件已被替换')
             while output.tell() < offset:
-                self._check_cancel()
+                transfer.check_cancel()
                 chunk = output.read(min(_CHECKPOINT_BYTES, offset - output.tell()))
                 if not chunk:
                     raise _DownloadError('Telegram 暂存文件无法校验')
@@ -516,12 +566,17 @@ class TelegramQueue:
                 raise _DownloadError('Telegram 暂存文件校验失败，请取消后重试')
             output.truncate(offset)
             try:
-                self._check_cancel()
+                transfer.check_cancel()
                 if not total or offset < total:
                     chunks = iter(self.transport.chunks(item, offset))
                     with closing(chunks) if hasattr(chunks, 'close') else nullcontext():
-                        for chunk in chunks:
-                            self._check_cancel()
+                        while True:
+                            transfer.check_cancel()
+                            self._check_backoff(row['id'])
+                            chunk = next(chunks, None)
+                            if chunk is None:
+                                break
+                            transfer.check_cancel()
                             if not chunk:
                                 continue
                             if limit and received + len(chunk) > limit:
@@ -544,22 +599,22 @@ class TelegramQueue:
                             now = time.monotonic()
                             report = now - last_report >= .25
                             with self.condition:
-                                self.received = received
+                                transfer.received = received
                                 if report:
-                                    self.speed = round((received - offset) / (now - start))
+                                    transfer.speed = round((received - offset) / (now - start))
                             if report:
                                 self.notify()
                                 last_report = now
-                            self._check_cancel()
+                            transfer.check_cancel()
             finally:
                 if received != saved:
                     self._checkpoint(row['id'], output, received, digest)
         if not received or total and received != total:
             raise _DownloadError('Telegram 下载长度与消息记录不符')
-        self._check_cancel()
+        transfer.check_cancel()
         actual = self._artifact(part)
         checksum = digest.hexdigest()
-        if actual is None or actual.st_size != received or file_hash(part, self.cancel) != checksum:
+        if actual is None or actual.st_size != received or file_hash(part, transfer.cancel) != checksum:
             raise _DownloadError('Telegram 暂存文件最终校验失败')
         return received, checksum
 

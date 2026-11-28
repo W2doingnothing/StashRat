@@ -46,7 +46,7 @@ def main():
         for entry in entries:archive.write(cache/entry['file'],entry['file'])
     # Installed wheel license texts, preserving all notices in each license directory.
     for name in ('pywebview','pythonnet','clr_loader','cffi','proxy_tools','bottle','typing_extensions','pycparser',
-                 'telethon','python-socks','pyaes','rsa','pyasn1','qrcode','colorama'):
+                 'telethon','cryptg','python-socks','pyaes','rsa','pyasn1','qrcode','colorama'):
         dist=distribution(name);found=False
         for file in dist.files:
             if 'licenses/' in str(file).lower() or re.search(r'(?:^|/)(?:license|copying|notice)(?:\.[^/]*)?$',str(file),re.I):

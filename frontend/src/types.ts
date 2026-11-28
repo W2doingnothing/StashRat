@@ -25,6 +25,7 @@ export type Settings = {
   connections: number;
   max_mb: number;
   telegram_task_limit?: number;
+  telegram_concurrency?: number;
   schedule_enabled?: boolean;
   schedule_start?: string;
   schedule_end?: string;
