@@ -14,6 +14,7 @@ import {
   Download,
   Film,
   Image,
+  Pause,
   Play,
   Radio,
   Search,
@@ -90,6 +91,7 @@ type JobState = keyof typeof jobStates;
 type Job = MediaMetadata & {
   library_id: string;
   state: JobState;
+  auto_paused?: boolean;
   received: number;
   total: number;
   speed: number;
@@ -685,8 +687,7 @@ function TelegramWorkspace({
   const checking = scan?.state === "scanning";
   const target =
     libraries.find((item) => item.id === library) ??
-    libraries.find((item) => item.id === defaultLibrary && item.online) ??
-    libraries.find((item) => item.online) ??
+    libraries.find((item) => item.id === defaultLibrary) ??
     libraries[0];
   const targetId = target?.id;
   const authorized = account?.authorized === true;
@@ -1032,7 +1033,7 @@ function TelegramWorkspace({
     });
   }
 
-  function controlAll(action: "resume" | "cancel", deleteFiles = false) {
+  function controlAll(action: "pause" | "resume" | "cancel", deleteFiles = false) {
     void run("tg_bulk_control", async () => {
       const result = await call<boolean | RemovedJob[]>("tg_bulk_control", {
         action,
@@ -1045,19 +1046,22 @@ function TelegramWorkspace({
         setTaskSelection(new Set());
       }
       const changed = Array.isArray(result) ? result.length > 0 : result;
-      setNotice(
-        changed
-          ? action === "resume"
-            ? "已继续所有已暂停的任务。"
-            : "已取消未完成的下载任务。"
-          : "当前没有可执行该操作的任务。",
-      );
+      const notices = {
+        pause: "已暂停所有电报下载任务，断点已保留。",
+        resume: "已继续所有已暂停的任务。",
+        cancel: "已取消未完成的下载任务。",
+      };
+      setNotice(changed ? notices[action] : "当前没有可执行该操作的任务。");
       await refreshJobs();
     });
   }
 
   const locked = Boolean(busy);
   const scanLocked = locked || checking || backfill?.state === "scanning";
+  const canPauseAll = jobs?.some(({ state, auto_paused }) =>
+    (jobStates[state].controls as readonly JobAction[]).includes("pause") ||
+    (state === "paused" && auto_paused),
+  );
   const canResumeAll = jobs?.some(({ state }) => state === "paused");
   const canCancelAll = jobs?.some(({ state }) =>
     (jobStates[state].controls as readonly JobAction[]).includes("cancel"),
@@ -1433,7 +1437,7 @@ function TelegramWorkspace({
               {libraries.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
-                  {!item.online ? "（离线）" : ""}
+                  {item.capacity_pending ? "（容量更新中）" : !item.online ? "（离线）" : ""}
                 </option>
               ))}
             </select>
@@ -1448,6 +1452,15 @@ function TelegramWorkspace({
               下载所选 {selected.size} 项
             </Button>
           )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={locked || !canPauseAll}
+            onClick={() => controlAll("pause")}
+          >
+            <Pause size={16} />
+            一键暂停
+          </Button>
           <Button
             type="button"
             variant="outline"

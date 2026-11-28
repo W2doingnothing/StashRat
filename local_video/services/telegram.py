@@ -491,13 +491,13 @@ class TelegramService:
 
     def bulk_control(self, p):
         action = p['action']
-        if action not in ('resume', 'cancel'):
+        if action not in ('pause', 'resume', 'cancel'):
             raise ValueError('Telegram 批量下载操作无效')
         with self._account_lock:
             if action == 'resume' and not self._transport.status().get('authorized'):
                 raise ValueError('请先登录 Telegram')
-            if action == 'resume':
-                return self._queue.set_manual_hold(False, report=p.get('report', False))
+            if action in ('pause', 'resume'):
+                return self._queue.set_manual_hold(action == 'pause', report=p.get('report', False))
             return self._queue.control(action, delete_partial=p.get('delete_partial', False),
                                        report=p.get('report', False))
 

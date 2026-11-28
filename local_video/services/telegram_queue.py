@@ -182,6 +182,7 @@ class TelegramQueue:
                                    kind=item['kind'], state=row['state'], error=row['error'], total=row['total'],
                                    received=live.received if live else row['received'],
                                    speed=live.speed if live else 0,
+                                   auto_paused=bool(row['auto_paused']),
                                    library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                    **{key: item[key] for key in TASK_CARD_FIELDS if key in item}))
             return result

@@ -39,6 +39,30 @@ class TelegramIntegrationTests(TestCase):
         self.assertTrue(result['ok'], result)
         return result['data']
 
+    def test_bulk_pause_holds_downloads_in_all_libraries_until_explicit_resume(self):
+        service = self.app._telegram
+        queue = service._queue
+        service._transport.status = Mock(return_value={'authorized': True})
+        queue._wake = Mock()
+        first = self.app._libraries.get()['id']
+        directory = self.root / 'extra'
+        directory.mkdir()
+        second = self.app._libraries.add('备用媒体库', directory)['id']
+        item = dict(peer_id='saved:1', message_id='1', media_id='media',
+                    kind='video', extension='mp4', size=6)
+        queue.add([item], first)
+        queue.add([item], second)
+        self.assertTrue(self.call('tg_bulk_control', {'action': 'pause'}))
+        queue.add([dict(item, message_id='2')], first, background=True)
+        queue.resume_scheduled()
+        self.assertTrue(queue.manual_hold)
+        jobs = self.call('tg_jobs')
+        self.assertEqual(len(jobs), 3)
+        self.assertTrue(all(job['state'] == 'paused' and not job['auto_paused'] for job in jobs))
+        self.assertTrue(self.call('tg_bulk_control', {'action': 'resume'}))
+        self.assertFalse(queue.manual_hold)
+        self.assertTrue(all(job['state'] == 'queued' for job in self.call('tg_jobs')))
+
     def test_historical_backfill_streams_over_scan_cap_and_deduplicates(self):
         service = self.app._telegram
         library = self.app._libraries.get()['id']
