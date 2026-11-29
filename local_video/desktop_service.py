@@ -29,6 +29,7 @@ from .services.random_feed import RandomFeed
 from .services.scheduler import DesktopScheduler, XLikesAutomation
 from .services.telegram import TelegramService
 from .services.telegram_automation import TelegramAutomation
+from .services.telegram_transport import TelegramTransportError
 
 
 _STORAGE_WRITES = frozenset({
@@ -75,7 +76,8 @@ class DesktopService:
                                        upload_only=True)
             self._telegram = TelegramService(
                 self._data, self._store, self._libraries, self._local.collection, self._groups,
-                self._native, self._settings_service, self._local.notify, cache, self._local.preview,
+                self._native, self._settings_service,
+                lambda: self._runtime.emit({'type': 'changed', 'scope': 'telegram'}), cache, self._local.preview,
             )
             self._migration = LibraryMigrationService(
                 self._libraries, self._store, self._native, self._runtime, self._data,
@@ -245,11 +247,18 @@ class DesktopService:
             if enabled and not opened and self._downloads.downloading():
                 self._runtime.pause()
 
+    def _telegram_authorized(self):
+        try:
+            return self._telegram.status({}).get('authorized', False)
+        except TelegramTransportError:
+            # The account page can report the session error without stopping X automation.
+            return False
+
     def _scheduled_downloads(self, attempted):
         with self._lock:
             if self._migration.pending() or self._runtime.removing():
                 return
-            if self._telegram.status({}).get('authorized'):
+            if self._telegram_authorized():
                 self._telegram._queue.resume_scheduled()
             if self._runtime.busy() or self._downloads.manual_hold:
                 return
@@ -267,9 +276,12 @@ class DesktopService:
         with self._lock:
             storage_ready = not self._migration.pending()
             target = self._settings['x_scan_library'] or self._libraries.default_id
-            self._x_likes.tick(opened, storage_ready and not self._runtime.removing()
-                               and not self._libraries.auto_flatten_pending(target), target)
-            can_scan = storage_ready and self._telegram.status({}).get('authorized')
+            try:
+                self._x_likes.tick(opened, storage_ready and not self._runtime.removing()
+                                   and not self._libraries.auto_flatten_pending(target), target)
+            except (OSError, ValueError):
+                pass  # A failed local X automation update does not block Telegram.
+            can_scan = storage_ready and self._telegram_authorized()
             if can_scan and not self._settings['schedule_enabled']:
                 self._telegram._queue.resume_scheduled(background_only=True)
             now = monotonic()
@@ -277,10 +289,13 @@ class DesktopService:
                 self._next_backfill_attempt = now + 60
                 try:
                     self._telegram.resume_backfill()
-                except ValueError:
+                except (ValueError, TelegramTransportError):
                     # The scan slot or destination is currently unavailable.
                     pass
-            self._telegram_automation.tick(opened, can_scan)
+            try:
+                self._telegram_automation.tick(opened, can_scan)
+            except (OSError, ValueError, TelegramTransportError):
+                pass  # A failed Telegram automation tick does not block scheduled X downloads.
 
     def _likes_scanned(self, library_id):
         self._scheduler.attempted.discard(library_id)
@@ -308,7 +323,7 @@ class DesktopService:
             if self._migration.pending():
                 raise ValueError('请先完成媒体库迁移')
             self._downloads.set_manual_hold(False)
-            if self._telegram.status({}).get('authorized'):
+            if self._telegram_authorized():
                 self._telegram._queue.set_manual_hold(False)
             if not self._runtime.busy():
                 self._scheduled_downloads(set())

@@ -3,6 +3,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 from unittest import TestCase
 from unittest.mock import Mock
@@ -10,7 +11,9 @@ from PIL import Image
 
 from local_video.archive import comparable_path
 from local_video.desktop_service import DesktopService
+from local_video.discovery import Video
 from local_video.services.telegram import read_api_credentials
+from local_video.services.telegram_transport import TelegramTransportError
 from local_video.services.random_feed import RandomFeed
 
 
@@ -38,6 +41,63 @@ class TelegramIntegrationTests(TestCase):
         result = self.app.call(action, payload)
         self.assertTrue(result['ok'], result)
         return result['data']
+
+    def test_x_schedule_can_start_with_unreadable_telegram_session(self):
+        library = self.app._libraries.get()
+        Path(library['path']).mkdir(parents=True, exist_ok=True)
+        self.app._store.enqueue(Video('123', '1', 'fixture', 'https://video.twimg.com/sample.mp4',
+                                      'https://x.com/fixture/status/123'), library['path'], 'best')
+        self.app._telegram.status = Mock(side_effect=TelegramTransportError('无法解密 Telegram 凭证'))
+        self.app._downloads.start = Mock(return_value=True)
+        self.app._background_scans(True)
+        self.app._scheduled_downloads(set())
+        self.app._downloads.start.assert_called_once_with({'library_id': library['id']}, automatic=True)
+
+    def test_x_and_telegram_can_download_together_and_pause_independently(self):
+        library = self.app._libraries.get()
+        Path(library['path']).mkdir(parents=True, exist_ok=True)
+        x_running, tg_running, finish_tg = Event(), Event(), Event()
+        self.addCleanup(finish_tg.set)
+        x_runner = Mock(cancel=Event())
+
+        def x_download(**kwargs):
+            x_running.set()
+            x_runner.cancel.wait(5)
+
+        def telegram_chunks(item, offset):
+            tg_running.set()
+            finish_tg.wait(5)
+            yield b'fixture'[offset:]
+
+        x_runner.run.side_effect = x_download
+        self.app._downloads.runner_factory = Mock(return_value=x_runner)
+        telegram = self.app._telegram
+        telegram._transport.status = Mock(return_value={'authorized': True})
+        telegram._transport.chunks = telegram_chunks
+        queue = telegram._queue
+        self.call('start', {'library_id': library['id']})
+        self.assertTrue(x_running.wait(2))
+        queue.add([dict(peer_id='saved:1', message_id='1', media_id='media', title='Example', body='',
+                        peer_title='Fixture', url='', kind='video', extension='mp4', size=7,
+                        width=640, height=360)], library['id'])
+        self.assertTrue(tg_running.wait(2))
+        self.assertTrue(self.app._downloads.downloading())
+        self.assertEqual(self.call('tg_jobs')[0]['state'], 'downloading')
+        self.call('tg_bulk_control', {'action': 'pause'})
+        self.assertTrue(self.app._downloads.downloading())
+        self.assertFalse(x_runner.cancel.is_set())
+        self.call('tg_bulk_control', {'action': 'resume'})
+        self.call('pause')
+        self.assertTrue(x_runner.cancel.is_set())
+        self.assertFalse(queue.manual_hold)
+        finish_tg.set()
+        deadline = time.monotonic() + 3
+        while self.call('tg_jobs')[0]['state'] != 'completed' and time.monotonic() < deadline:
+            time.sleep(.01)
+        job = self.call('tg_jobs')[0]
+        self.assertEqual(job['state'], 'completed', job)
+        events = self.call('poll')['events']
+        self.assertTrue(any(event['type'] == 'changed' and event.get('scope') == 'telegram' for event in events))
 
     def test_bulk_pause_holds_downloads_in_all_libraries_until_explicit_resume(self):
         service = self.app._telegram

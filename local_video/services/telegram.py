@@ -460,7 +460,10 @@ class TelegramService:
             if not self._transport.status().get('authorized'):
                 raise ValueError('请先登录 Telegram')
             items = [scan['items'][identifier] for identifier in ids]
-            library = self._libraries.get(p['library_id'])['id']
+            target = self._libraries.get(p['library_id'])
+            if not Path(target['path']).is_dir():
+                raise ValueError('目标媒体库离线，请恢复后重试')
+            library = target['id']
             saved = {peer: self._archive.saved_media(library, peer)
                      for peer in {str(item['peer_id']) for item in items}}
             return self._queue.add([item for item in items if f"{item['message_id']}:{item['media_id']}"

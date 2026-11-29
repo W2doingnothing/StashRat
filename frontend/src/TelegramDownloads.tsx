@@ -731,6 +731,7 @@ function TelegramWorkspace({
     libraries.find((item) => item.id === defaultLibrary) ??
     libraries[0];
   const targetId = target?.id;
+  const targetReady = Boolean(target?.online || (target?.capacity_pending && targetId && diskSpace?.[targetId]));
   const authorized = account?.authorized === true;
   const statusesCurrent = authorized && scan?.libraryId === targetId;
   const items = useMemo(
@@ -1058,7 +1059,7 @@ function TelegramWorkspace({
   }
 
   const canEnqueue =
-    target?.online &&
+    targetReady &&
     statusesCurrent &&
     Boolean(scan && scan.state !== "scanning");
   function enqueue() {
@@ -1394,7 +1395,7 @@ function TelegramWorkspace({
               )}
               {mode !== "link" && (
                 <Button type="button" variant="outline"
-                  disabled={!hasSource || !target?.online || scanLocked || invalidDates}
+                  disabled={!hasSource || !targetReady || scanLocked || invalidDates}
                   onClick={() => startBackfill()}>
                   {dateRange ? "补齐日期范围内的媒体" : "补齐全部历史媒体"}
                 </Button>

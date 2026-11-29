@@ -189,7 +189,7 @@ export type AuthorPreference = {
   in_other: boolean;
 };
 export type Event = {
-  scope?: "organize";
+  scope?: "organize" | "telegram";
   run_id?: string;
   type: string;
   id?: number;

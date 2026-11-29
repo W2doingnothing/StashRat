@@ -627,7 +627,6 @@ class TelegramQueue:
                                 if report:
                                     transfer.speed = round((received - offset) / (now - start))
                             if report:
-                                self.notify()
                                 last_report = now
                             transfer.check_cancel()
             finally:

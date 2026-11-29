@@ -113,12 +113,14 @@ try {
     const settings = { theme: "light", accent: "#397863", privacy_mode: true, max_mb: 0 };
     let backfill = null;
     window.requests = [];
+    window.fixtureSnapshots = 0;
     window.pywebview = {
       api: {
         async call(action, p = {}) {
           if (action.startsWith("tg_") || action === "settings") window.requests.push({ action, p });
           if (action === "settings") return ok(Object.assign(settings, p));
-          if (action === "snapshot")
+          if (action === "snapshot") {
+            window.fixtureSnapshots += 1;
             return ok({
               version: "fixture",
               settings: { ...settings },
@@ -134,9 +136,14 @@ try {
               offset: 0,
               busy: false,
             });
+          }
           if (action === "poll") {
             const events = window.fixtureLibraryChanged ? [{ type: "changed" }] : [];
             window.fixtureLibraryChanged = false;
+            if (window.fixtureTelegramEvent) {
+              events.push({ type: "changed", scope: "telegram" });
+              window.fixtureTelegramEvent = false;
+            }
             return ok({ events, busy: false });
           }
           if (action === "tg_status") return ok(status);
@@ -394,6 +401,7 @@ try {
     .some((option) => /离线|容量更新中/.test(option.textContent)));
   assert.equal(await targetLibrary.inputValue(), "main");
   assert.equal(await album.count(), 1);
+  assert.equal(await preview.getByRole("button", { name: "下载所选 1 项" }).isEnabled(), true);
   await page.evaluate(() => {
     window.fixtureCapacityPending = false;
     window.fixtureLibraryChanged = true;
@@ -633,6 +641,14 @@ try {
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action }) => action === "tg_move_pending")?.p),
     { source_library_id: "main", library_id: "other" });
   assert.equal(await page.evaluate(() => window.requests.some(({ action }) => action === "tg_bulk_control")), false);
+  await page.getByRole("button", { name: "推特下载", exact: true }).click();
+  await page.getByRole("heading", { name: "推特下载", exact: true }).waitFor();
+  const xSnapshots = await page.evaluate(() => {
+    window.fixtureTelegramEvent = true;
+    return window.fixtureSnapshots;
+  });
+  await page.waitForFunction(() => !window.fixtureTelegramEvent);
+  assert.equal(await page.evaluate(() => window.fixtureSnapshots), xSnapshots);
   assert.deepEqual(errors, []);
   console.log(
     "PASS Telegram credentials, sign-in, private preview, scan and queue controls, history backfill and automation settings",

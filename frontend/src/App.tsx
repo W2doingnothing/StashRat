@@ -707,7 +707,9 @@ function Workspace() {
               text: event.text || "整理",
             });
         if (
-          events.some((e) => ["changed", "finished", "resync"].includes(e.type))
+          events.some((e) =>
+            (e.scope !== "telegram" || page !== "downloads") &&
+            ["changed", "finished", "resync"].includes(e.type))
         ) {
           if (mixedCollection) setLocalRevision((value) => value + 1);
           void refresh();
