@@ -88,7 +88,7 @@ import { ResourceBrowser, type ResourceKind } from "./ResourceBrowser";
 import { PlaybackProvider, usePlayback } from "./Playback";
 import { CloudUpload } from "./CloudUpload";
 import { useBackNavigation } from "./BackNavigation";
-import { ContinuousFooter } from "./ContinuousPages";
+import { ContinuousFooter, useAppendScroll } from "./ContinuousPages";
 import {
   Collections,
   Tags,
@@ -475,6 +475,7 @@ function Workspace() {
     isCollection && !authorView && !sourceView && !localView && !mixedCollection,
     taskRows.map((t) => t.id).join(",") + ":" + page + ":" + scope,
   );
+  const captureTaskScroll = useAppendScroll(contentList, liveFeedScope.current);
   const routeKey = (p: Page, s: string | null, route: CollectionRoute) =>
     p +
     ":" +
@@ -649,6 +650,7 @@ function Workspace() {
         seen.add(task.id);
         additions.push(task);
       }
+      captureTaskScroll();
       updateFeed({
         ...latest, tasks: [...latest.tasks, ...additions],
         next: result.offset === next && result.tasks.length
@@ -661,7 +663,7 @@ function Workspace() {
           latest.loading && latest.next === next)
         updateFeed({ ...latest, loading: false, error: (error as Error).message });
     }
-  }, [infiniteTasks, feedScope, fetchSnapshot, updateFeed]);
+  }, [infiniteTasks, feedScope, fetchSnapshot, updateFeed, captureTaskScroll]);
   useEffect(() => {
     if (!started) return;
     let alive = true;

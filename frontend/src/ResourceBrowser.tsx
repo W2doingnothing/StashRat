@@ -145,6 +145,7 @@ export function ResourceBrowser({
   const [location, setLocation] = useState(0);
   const request = useRef(0);
   const pendingTop = useRef(false);
+  const grid = useRef<HTMLDivElement>(null);
   const layout = parseOverviewLayout(overviewLayout);
   const showStats = layout.some((module) => module.id === "stats" && module.visible);
   const showRecent = layout.some((module) => module.id === "recent" && module.visible);
@@ -156,6 +157,7 @@ export function ResourceBrowser({
     scope: JSON.stringify([kind, query, tags]),
     revision,
     pageSize: 50,
+    grid,
     key: (resource: Resource) => resource.key,
     load: async (requested) => {
       const result = await call<ResourcePage>("resources", { kind, query, tags, offset: requested });
@@ -247,7 +249,7 @@ export function ResourceBrowser({
   const media = detail?.locations[location];
   function renderCards() {
     return (
-      <div className={kind === null ? "recent-resources" : scrolling ? "resource-grid continuous-cards" : "resource-grid"}>
+      <div ref={grid} className={kind === null ? "recent-resources" : scrolling ? "resource-grid continuous-cards" : "resource-grid"}>
         {rows.map((resource) => (
           <article className="resource-card" key={resource.key}>
             <ResourceTile

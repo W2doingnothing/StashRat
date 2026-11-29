@@ -44,12 +44,14 @@ IDS=Field(list,required=True,items=str,max_length=50)
 SNAPSHOT=dict(filter=S,query=S,offset=I,limit=I,library_id=OPT,tags=TAGS,untagged=B,collection=B,
               view=S,source_key=OPT,author_key=OPT,author_group=S,summary_only=B)
 SETTING_FIELDS={key:Field(type(value)) for key,value in DEFAULTS.items()}
+SETTING_FIELDS.pop('video_volume')
 SETTING_FIELDS['random_video_libraries']=Field(list,items=str,max_length=RANDOM_LIBRARY_LIMIT)
 SETTING_FIELDS['telegram_scan_rules']=Field(list,items=dict,max_length=64)
 RANDOM_FEED_ACTIONS={
     'random_feed_step':dict(direction=Field(str,required=True,max_length=8)),
     'random_feed_play':dict(revision=Field(str,required=True,max_length=64)),
     'video_close':dict(token=Field(str,required=True,max_length=64)),
+    'video_volume':dict(volume=JOB),
     'random_feed_close':{},
 }
 ACTIONS={
@@ -83,6 +85,7 @@ ACTIONS={
     'open_profile':dict(handle=ID),'open_tweet':dict(job_id=JOB),
     'open_folder':dict(job_id=JOB),'open_media':dict(job_id=JOB),
     'video_open':dict(id=JOB,source=Field(str,required=True,max_length=5),location_id=I),
+    'video_volume':dict(volume=JOB),
     'video_close':dict(token=Field(str,required=True,max_length=64)),
     'random_feed_launch':dict(library_ids=Field(list,required=True,items=str,max_length=RANDOM_LIBRARY_LIMIT)),
     'clear_previews':{},'preview':dict(job_id=JOB),'avatar':dict(id=ID),'cover':dict(id=ID),

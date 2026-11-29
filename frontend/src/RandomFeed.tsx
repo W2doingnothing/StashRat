@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
 import { call } from "./api";
 import { Button } from "./components/ui/button";
+import { configurePlaybackAudio, waitForVolumeWrite, type PlaybackAudio } from "./playbackAudio";
 import "./random-feed.css";
 
 type Direction = "current" | "next" | "previous";
@@ -15,7 +16,7 @@ type Entry = {
   canPrevious: boolean;
   privacy: boolean;
 };
-type Ticket = { url: string; token: string; library?: string };
+type Ticket = { url: string; token: string; library?: string } & PlaybackAudio;
 type View = {
   state: "loading" | "hidden" | "playing" | "manual" | "empty" | "close-error";
   entry?: Entry;
@@ -63,6 +64,7 @@ export default function RandomFeed() {
     let entry: Entry | undefined;
     let steps = Promise.resolve();
     let player: Artplayer | undefined;
+    let stopAudio: (() => void) | undefined;
     let token: string | undefined;
     let deadline: number | undefined;
 
@@ -76,6 +78,8 @@ export default function RandomFeed() {
       const instance = player;
       player = undefined;
       if (instance) {
+        stopAudio?.();
+        stopAudio = undefined;
         instance.video.pause();
         instance.video.removeAttribute("src");
         instance.video.load();
@@ -117,7 +121,7 @@ export default function RandomFeed() {
       };
       deadline = window.setTimeout(fail, LOAD_LIMIT_MS);
 
-      const ticket = call<Ticket>("random_feed_play", { revision: item.revision }).then((result) => {
+      const ticket = waitForVolumeWrite().then(() => call<Ticket>("random_feed_play", { revision: item.revision })).then((result) => {
         if (isCurrent(id)) token = result.token;
         else release(result.token);
         return result;
@@ -127,16 +131,20 @@ export default function RandomFeed() {
         const ArtPlayer = module.default;
         ArtPlayer.LOG_VERSION = false;
         ArtPlayer.RECONNECT_TIME_MAX = 0;
+        const audio = { ...result, private: item.privacy || result.private };
         const instance = new ArtPlayer({
           container,
           url: playbackUrl(result.url),
           lang: "zh-cn",
           theme: "var(--accent)",
           playsInline: true,
+          muted: audio.private === true,
+          volume: (audio.volume ?? 70) / 100,
           hotkey: false,
           moreVideoAttr: { crossOrigin: "anonymous", preload: "auto", loop: true },
         });
         player = instance;
+        stopAudio = configurePlaybackAudio(instance.video, audio);
         let ready = false;
         const onReady = () => {
           if (!isCurrent(id) || ready) return;

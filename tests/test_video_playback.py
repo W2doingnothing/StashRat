@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from local_video.archive import original_path
 from local_video.desktop_service import DesktopService
 from local_video.discovery import Video
+from local_video.services.settings import SettingsService
 
 
 class PlaybackTests(unittest.TestCase):
@@ -38,9 +39,22 @@ class PlaybackTests(unittest.TestCase):
     def open_video(self, entry, source='local'):
         ticket = self.service.call('video_open',{'source':source,'id':entry})
         self.assertTrue(ticket['ok'],ticket)
-        self.assertEqual(set(ticket['data']),{'url','token'})
+        self.assertEqual(set(ticket['data']),{'url','token','private','volume'})
         self.assertNotIn(str(self.root),ticket['data']['url'])
         return ticket['data']
+
+    def test_private_playback_does_not_replace_persisted_volume(self):
+        entry, _ = self.add_local()
+        self.assertTrue(self.service.call('video_volume', {'volume': 50})['data'])
+        self.service.call('settings', {'privacy_mode': True})
+        private = self.open_video(entry)
+        self.assertTrue(private['private'])
+        self.assertFalse(self.service.call('video_volume', {'volume': 60})['data'])
+        self.service.call('settings', {'privacy_mode': False})
+        ordinary = self.open_video(entry)
+        self.assertEqual((ordinary['private'], ordinary['volume']), (False, 50))
+        settings = self.service._settings_service
+        self.assertEqual(SettingsService(settings.path, settings.home, settings.vault).values['video_volume'], 50)
 
     def request(self, url, method='GET', headers=None):
         target = urlsplit(url)

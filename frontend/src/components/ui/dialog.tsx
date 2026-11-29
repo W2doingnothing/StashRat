@@ -1,18 +1,22 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 export function Modal({
   open,
   onClose,
   title,
   children,
   drawer = false,
+  contentRef,
+  onEscapeKeyDown,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
   drawer?: boolean;
+  contentRef?: Ref<HTMLDivElement>;
+  onEscapeKeyDown?: ComponentProps<typeof Dialog.Content>["onEscapeKeyDown"];
 }) {
   return (
     <Dialog.Root
@@ -26,6 +30,8 @@ export function Modal({
           className={drawer ? "drawer-backdrop" : "modal-backdrop"}
         />
         <Dialog.Content
+          ref={contentRef}
+          onEscapeKeyDown={onEscapeKeyDown}
           className={drawer ? "drawer" : "modal"}
           aria-describedby={undefined}
         >

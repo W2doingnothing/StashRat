@@ -14,6 +14,7 @@ from .runner import InstanceLock
 from .security import private_directory
 from .services.random_window import RandomFeedBridge
 from .services.settings import APP_ICONS, DEFAULT_APP_ICON
+from .services.window_size import DEFAULT_SIZE, MIN_SIZE, bind_window_size, read_window_size
 
 
 def allowed_navigation(url,expected):
@@ -90,7 +91,7 @@ def open_random_player(webview, service, feed, hidden=False):
     if window is None:
         raise ValueError('无法打开随机播放器窗口')
     bridge = RandomFeedBridge(feed, service._playback, window, url,
-                              service._settings['privacy_mode'], allowed_navigation)
+                              service._settings['privacy_mode'], allowed_navigation, service._settings_service)
     try:
         def configure():
             install_navigation_guard(window, url)
@@ -211,7 +212,11 @@ def main(data_dir=None,smoke=False):
         startup_query=urlencode({'desktop':'1','appearance':appearance,'accent':accent,
                                  'app-icon':service._settings['app_icon']})
         start_hidden = not smoke and os.name == 'nt' and service._settings['startup_to_tray']
-        window=webview.create_window('StashRat · 本地媒体归档',url=str(index)+'?'+startup_query,width=1220,height=900,min_size=(900,680),hidden=smoke or start_hidden,background_color='#0b120a' if appearance=='dark' else '#f2f9f2')
+        size_path = data / 'window-size.json'
+        preferred_size = read_window_size(size_path) if os.name == 'nt' else DEFAULT_SIZE
+        window=webview.create_window('StashRat · 本地媒体归档',url=str(index)+'?'+startup_query,
+                                     width=preferred_size[0],height=preferred_size[1],min_size=MIN_SIZE,
+                                     hidden=smoke or start_hidden,background_color='#0b120a' if appearance=='dark' else '#f2f9f2')
         bind_bridge(window,service)
         service._window=window
         service._create_random_player = lambda feed: open_random_player(webview, service, feed, hidden=smoke)
@@ -233,6 +238,8 @@ def main(data_dir=None,smoke=False):
         webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
         webview.settings['ALLOW_DOWNLOADS']=False
         blocked_navigation=[]
+        if os.name == 'nt':
+            window.events.before_show += lambda: bind_window_size(window, size_path, preferred_size)
         window.events.before_show += lambda: install_navigation_guard(window, window.real_url, blocked_navigation.append)
         smoke_started=threading.Event()
         def loaded():
@@ -338,6 +345,14 @@ def main(data_dir=None,smoke=False):
                 report['navigation_blocked']=bool(blocked_navigation) and allowed_navigation(window.evaluate_js('location.href'),window.real_url)
                 report['restricted_bridge']=window._js_api is None and set(window._functions)=={'call'}
                 report['success']=report['success'] and report['navigation_blocked'] and report['restricted_bridge'] and report['grouped_card'] and report['real_preview_bridge'] and report.get('library_tags') and report.get('cover_emoji') and report.get('avatar_bridge') and report.get('privacy_setting') and report.get('icons') and report.get('bootstrap') and report['downloads_collapsed'] and report.get('telegram')
+                if os.name == 'nt' and size_path.is_file():
+                    from System.Windows.Forms import Screen
+                    form = window.native
+                    area = Screen.FromControl(form).WorkingArea
+                    expected = tuple(max(minimum, min(value, limit)) if minimum <= limit else limit
+                                     for value, minimum, limit in zip(preferred_size, MIN_SIZE, (area.Width, area.Height)))
+                    report['window_size'] = (form.Width, form.Height) == expected
+                    report['success'] = report['success'] and report['window_size']
                 if playback_fixture_id is not None:
                     report['success']=report['success'] and all(
                         report[key].get('ok') is True for key in ('playback', 'random_feed'))

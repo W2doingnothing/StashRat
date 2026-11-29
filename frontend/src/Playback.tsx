@@ -6,10 +6,11 @@ import type Artplayer from "artplayer";
 import { call } from "./api";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
+import { configurePlaybackAudio, waitForVolumeWrite, type PlaybackAudio } from "./playbackAudio";
 import "./playback.css";
 
 type Target = { id: number; source: "local" | "x"; location_id?: number };
-type Session = { url: string; token: string };
+type Session = { url: string; token: string } & PlaybackAudio;
 type Request = { target: Target; sequence: number };
 type View = "loading" | "ready" | "manual" | "error";
 
@@ -85,7 +86,8 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
     alive.current = true;
     let current = true;
     let session: Session | undefined;
-    const ticket = call<Session>("video_open", target).then((result) => {
+    let stopAudio: (() => void) | undefined;
+    const ticket = waitForVolumeWrite().then(() => call<Session>("video_open", target)).then((result) => {
       if (!current) release(result.token);
       else session = result;
       return result;
@@ -100,7 +102,8 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
         url: loopbackUrl(result.url),
         lang: "zh-cn",
         theme: "var(--accent)",
-        autoplay: true,
+        muted: result.private === true,
+        volume: (result.volume ?? 70) / 100,
         playsInline: true,
         setting: true,
         playbackRate: true,
@@ -108,6 +111,7 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
         moreVideoAttr: { crossOrigin: "anonymous", preload: "metadata" },
       });
       player.current = instance;
+      stopAudio = configurePlaybackAudio(instance.video, result);
       let ready = false;
       const onReady = () => {
         if (!current || ready) return;
@@ -136,6 +140,7 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
     return () => {
       current = false;
       alive.current = false;
+      stopAudio?.();
       player.current?.destroy();
       player.current = null;
       if (session) release(session.token);

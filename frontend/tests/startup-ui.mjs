@@ -112,6 +112,16 @@ try {
   await scrollEnd();
   await page.getByText("已加载全部", { exact: false }).waitFor();
   assert.equal(await page.locator(".tweet-card").count(), 106);
+  assert.ok(await page.evaluate(() => window.scrollY > 300), "append does not apply manual page positioning");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByLabel("瀑布流连续加载").uncheck();
+  await nav.getByRole("button", { name: "媒体库", exact: true }).click();
+  const enter = page.getByRole("button", { name: "进入测试连续库", exact: true });
+  if (await enter.isVisible()) await enter.click();
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.getByText("合成条目 99", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.scrollY === 0);
   await page.getByPlaceholder("搜索内容、作者、文件名…").fill("只匹配此行");
   await page.waitForFunction(() => document.querySelectorAll(".tweet-card").length === 1);
   assert.deepEqual(await page.evaluate(() => window.__listCalls.at(-1)), { offset: 0, query: "只匹配此行" });

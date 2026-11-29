@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "./components/ui/button";
 import "./continuous-pages.css";
 
@@ -12,6 +12,7 @@ type Options<T> = {
   pageSize: number;
   load: (offset: number) => Promise<Page<T>>;
   key: (row: T) => string;
+  grid: RefObject<HTMLDivElement | null>;
 };
 type View<T> = {
   scope: string;
@@ -30,6 +31,35 @@ function emptyView<T>(scope: string, revision?: string | number): View<T> {
   return { scope, revision, rows: [], total: 0, next: 0, ready: false, loading: false, done: false, error: "" };
 }
 
+export function useAppendScroll(grid: RefObject<HTMLDivElement | null>, scope: string) {
+  const pending = useRef<{ scope: string; card?: Element; top?: number; scroll: number } | null>(null);
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
+  useLayoutEffect(() => {
+    const position = pending.current;
+    pending.current = null;
+    if (!position || position.scope !== scope) return;
+    requestAnimationFrame(() => {
+      if (position.scope !== currentScope.current || !grid.current?.isConnected) return;
+      const { card, top, scroll } = position;
+      if (card && top !== undefined && grid.current?.contains(card)) {
+        const delta = card.getBoundingClientRect().top - top;
+        if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
+      } else if (scroll > 0 && window.scrollY === 0) {
+        window.scrollTo({ top: scroll, behavior: "instant" });
+      }
+    });
+  });
+  return useCallback(() => {
+    if (!grid.current || !window.scrollY) return;
+    const card = Array.from(grid.current.children).find((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return bottom > 80 && top < window.innerHeight;
+    });
+    pending.current = { scope, card, top: card?.getBoundingClientRect().top, scroll: window.scrollY };
+  }, [grid, scope]);
+}
+
 /** Offset accounting follows the server page, so repeated IDs never stall the list. */
 export function useContinuousPages<T>(options: Options<T>) {
   const { enabled, active = true, scope, revision, pageSize } = options;
@@ -38,6 +68,7 @@ export function useContinuousPages<T>(options: Options<T>) {
   const generation = useRef(0);
   const config = useRef(options);
   config.current = options;
+  const captureScroll = useAppendScroll(options.grid, enabled && active ? scope : "");
 
   const update = useCallback((value: View<T> | null) => {
     current.current = value;
@@ -62,6 +93,7 @@ export function useContinuousPages<T>(options: Options<T>) {
         done = page.offset !== next || !page.rows.length || next + pageSize >= total;
         next += pageSize;
       } while (!done && next < through);
+      if (offset) captureScroll();
       update({ ...original, revision, rows: Array.from(rows.values()), total, next,
         loading: false, ready: true, done, error: "", retry: undefined });
     } catch (reason) {
@@ -69,7 +101,7 @@ export function useContinuousPages<T>(options: Options<T>) {
       const error = reason instanceof Error ? reason.message : String(reason);
       update({ ...original, loading: false, error, retry: plan });
     }
-  }, [update]);
+  }, [update, captureScroll]);
 
   useEffect(() => {
     if (!enabled) {

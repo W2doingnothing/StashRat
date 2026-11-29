@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Maximize, Minimize } from "lucide-react";
 import { call } from "./api";
 import { comicPages, turnComicPage } from "./comicNavigation";
 import { Button } from "./components/ui/button";
@@ -14,12 +15,12 @@ type Comic = {
   pages: Page[];
   page: number;
   spread: boolean;
+  reader_spread?: boolean;
   rtl: boolean;
   cover: string | null;
 };
 type Change = {
   page?: number;
-  spread?: boolean;
   rtl?: boolean;
   order?: string[];
   cover?: string;
@@ -28,6 +29,7 @@ type Change = {
 
 // A reader can be closed and reopened before its last progress write finishes.
 const writing = new Map<number, Promise<Comic>>();
+let writingSpread = Promise.resolve<unknown>(undefined);
 function saveComic(id: number, change: Change) {
   const previous = writing.get(id);
   const next = Promise.resolve(previous).catch(() => {}).then(() =>
@@ -130,6 +132,9 @@ export function ComicReader(props: ReaderProps) {
 
 function Reader({ id, close, onChanged }: ReaderProps) {
   const [comic, setComic] = useState<Comic>();
+  const [spread, setSpread] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const surface = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -157,9 +162,14 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   useEffect(() => {
     let active = true;
     mounted.current = true;
-    void Promise.resolve(writing.get(id)).catch(() => {}).then(() =>
+    void Promise.all([Promise.resolve(writing.get(id)).catch(() => {}), writingSpread]).then(() =>
       call<Comic>("local_comic_get", { id }),
-    ).then((value) => { if (active) setComic(value); })
+    ).then((value) => {
+      if (active) {
+        setComic(value);
+        setSpread(value.reader_spread ?? value.spread);
+      }
+    })
       .catch((exception: Error) => { if (active) setError(exception.message); });
     window.addEventListener("pagehide", flushProgress);
     return () => {
@@ -170,6 +180,32 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     };
   }, [id]);
 
+  useEffect(() => {
+    function fullscreenChanged() {
+      setFullscreen(document.fullscreenElement === surface.current);
+    }
+    document.addEventListener("fullscreenchange", fullscreenChanged);
+    return () => document.removeEventListener("fullscreenchange", fullscreenChanged);
+  }, []);
+
+  function toggleFullscreen() {
+    const pending = fullscreen ? document.exitFullscreen() : surface.current?.requestFullscreen();
+    void pending?.catch(() => setError("无法切换全屏"));
+  }
+
+  function changeSpread(next: boolean) {
+    const previous = spread;
+    setSpread(next);
+    setError("");
+    const save = writingSpread.then(() => call("settings", { comic_spread: next }));
+    writingSpread = save.catch(() => {});
+    void save.catch((reason: Error) => {
+      if (!mounted.current) return;
+      setSpread((current) => current === next ? previous : current);
+      setError(reason.message);
+    });
+  }
+
   function select(page: number) {
     if (!comic || !Number.isInteger(page) || page === comic.page || page < 0 || page >= comic.pages.length) return;
     setComic({ ...comic, page });
@@ -179,11 +215,11 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     timer.current = window.setTimeout(flushProgress, 250);
   }
 
-  const positions = comic ? comicPages(comic.page, comic.pages.length, comic.spread) : [];
+  const positions = comic ? comicPages(comic.page, comic.pages.length, spread) : [];
 
   function turn(direction: number) {
     if (!comic) return;
-    select(turnComicPage(comic.page, comic.pages.length, comic.spread, direction));
+    select(turnComicPage(comic.page, comic.pages.length, spread, direction));
   }
 
   useEffect(() => {
@@ -203,7 +239,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       node.removeEventListener("wheel", scroll);
       node.removeEventListener("pointerleave", reset);
     };
-  }, [comic, hidden, editing]);
+  }, [comic, hidden, editing, spread]);
 
   useEffect(() => {
     if (!comic || hidden || editing) return;
@@ -220,7 +256,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     }
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [comic, hidden, editing]);
+  }, [comic, hidden, editing, spread]);
 
   useEffect(() => {
     if (!comic || hidden || editing || !positions.length) return;
@@ -232,14 +268,13 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       }
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [comic, hidden, editing]);
+  }, [comic, hidden, editing, spread]);
 
   async function change(change: Change, optimistic = false) {
     flushProgress();
     setError("");
     if (optimistic) setComic((value) => value && {
       ...value,
-      spread: change.spread ?? value.spread,
       rtl: change.rtl ?? value.rtl,
     });
     else setBusy(true);
@@ -271,7 +306,12 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   }
 
   const dirty = !!comic && editing && order.some((page, index) => page.id !== comic.pages[index]?.id);
-  return <Modal open title="漫画阅读器" onClose={closeReader}>
+  return <Modal open title="漫画阅读器" onClose={closeReader} contentRef={surface}
+    onEscapeKeyDown={(event) => {
+      if (document.fullscreenElement !== surface.current) return;
+      event.preventDefault();
+      void document.exitFullscreen().catch(() => {});
+    }}>
     <div className="comic-reader">
       {error && <div role="alert" className="comic-reader-error">{error}</div>}
       {!comic && !error && <div role="status">正在读取漫画…</div>}
@@ -281,6 +321,10 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       {comic && !hidden && <>
         <div className="comic-reader-bar">
           <strong className="comic-reader-title">{comic.title}</strong>
+          {!editing && <Button size="sm" variant="outline" onClick={toggleFullscreen}>
+            {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+            {fullscreen ? "退出全屏" : "全屏"}
+          </Button>}
           {editing ? <Button size="sm" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
             {dirty ? "放弃未保存的页序并返回" : "返回阅读"}
           </Button> : <Button size="sm" variant="outline" onClick={() => {
@@ -328,12 +372,12 @@ function Reader({ id, close, onChanged }: ReaderProps) {
         </> : <>
           <div className="comic-reader-bar comic-paging">
             <Button size="sm" variant="outline" onClick={() => turn(-1)}
-              disabled={turnComicPage(comic.page, comic.pages.length, comic.spread, -1) === comic.page}>上一页</Button>
+              disabled={turnComicPage(comic.page, comic.pages.length, spread, -1) === comic.page}>上一页</Button>
             <span className="comic-page-count" aria-live="polite">
               {positions.map((page) => page + 1).join("–")} / {comic.pages.length}
             </span>
             <Button size="sm" variant="outline" onClick={() => turn(1)}
-              disabled={turnComicPage(comic.page, comic.pages.length, comic.spread, 1) === comic.page}>下一页</Button>
+              disabled={turnComicPage(comic.page, comic.pages.length, spread, 1) === comic.page}>下一页</Button>
             <form className="comic-jump" onSubmit={(event) => {
               event.preventDefault();
               if (jump) select(Number(jump) - 1);
@@ -342,7 +386,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
                 placeholder="页码" value={jump} onChange={(event) => setJump(event.target.value)} />
               <Button size="sm" variant="outline" type="submit" disabled={!jump}>跳转</Button>
             </form>
-            <label><input type="checkbox" checked={comic.spread} onChange={(event) => void change({ spread: event.target.checked }, true)} /> 双页模式</label>
+            <label><input type="checkbox" checked={spread} onChange={(event) => changeSpread(event.target.checked)} /> 双页模式</label>
             <label>阅读方向 <select value={comic.rtl ? "rtl" : "ltr"} onChange={(event) => void change({ rtl: event.target.value === "rtl" }, true)}>
               <option value="ltr">从左到右</option>
               <option value="rtl">从右到左</option>

@@ -6,13 +6,14 @@ from ..bridge_contracts import RANDOM_FEED_ACTIONS, validate_request
 
 
 class RandomFeedBridge:
-    def __init__(self, feed, playback, window, url, privacy, allowed_navigation):
+    def __init__(self, feed, playback, window, url, privacy, allowed_navigation, audio=None):
         self._feed = feed
         self._playback = playback
         self._window = window
         self._url = url
         self._privacy = privacy
         self._allowed_navigation = allowed_navigation
+        self._audio = audio
         self._lock = Lock()
         self._token = None
         self._closed = False
@@ -65,12 +66,15 @@ class RandomFeedBridge:
             item = self._feed.step(request['direction'])
             if request['direction'] != 'current':
                 self._revoke()
-            return {**item, 'privacy': self._privacy}
+            return {**item, 'privacy': self._privacy or bool(self._audio and self._audio.playback_audio()['private'])}
         if action == 'random_feed_play':
             ticket = self._feed.play(request['revision'], lambda candidate: self._playback.issue(candidate, self._url))
             self._revoke()
             self._token = ticket['token']
-            return ticket
+            audio = self._audio.playback_audio() if self._audio else {}
+            return {**ticket, **audio, 'private': self._privacy or bool(audio.get('private'))}
+        if action == 'video_volume':
+            return bool(self._audio and not self._privacy and self._audio.save_playback_volume(request['volume']))
         if request['token'] == self._token:
             self._revoke()
         return True

@@ -10,17 +10,29 @@ export function useMasonry(
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root || !enabled) return;
+    root.classList.add("masonry-ready");
+    return () => {
+      root.classList.remove("masonry-ready");
+      root.querySelectorAll<HTMLElement>(`:scope > ${cardSelector}`).forEach((card) =>
+        card.style.removeProperty("grid-row-end"),
+      );
+    };
+  }, [ref, enabled, cardSelector]);
+
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root || !enabled) return;
     const cards = [
       ...root.querySelectorAll<HTMLElement>(`:scope > ${cardSelector}`),
     ];
     if (!cards.length) return;
+    root.classList.add("masonry-ready");
     let frame = 0,
       disposed = false;
-    root.classList.add("masonry-ready");
-    const layout = (preserve: boolean) => {
+    const layout = () => {
       if (disposed) return;
       const anchor =
-        preserve && window.scrollY > 0
+        window.scrollY > 0
           ? cards.find((c) => {
               const r = c.getBoundingClientRect();
               return r.bottom > 80 && r.top < window.innerHeight;
@@ -39,10 +51,10 @@ export function useMasonry(
         if (Math.abs(delta) > 1) window.scrollBy(0, delta);
       }
     };
-    layout(false);
+    layout();
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => layout(true));
+      frame = requestAnimationFrame(layout);
     });
     observer.observe(root);
     cards.forEach((c) => observer.observe(c));
@@ -50,8 +62,6 @@ export function useMasonry(
       disposed = true;
       observer.disconnect();
       cancelAnimationFrame(frame);
-      root.classList.remove("masonry-ready");
-      cards.forEach((c) => c.style.removeProperty("grid-row-end"));
     };
   }, [ref, enabled, identity, cardSelector]);
 }

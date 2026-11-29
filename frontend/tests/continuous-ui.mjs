@@ -136,8 +136,10 @@ try {
   assert.equal(await localGrid.locator(".local-card").count(), 24);
   await localFooter.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelectorAll(".local-grid .local-card").length >= 48);
+  assert.ok(await page.evaluate(() => window.scrollY > 300), "first append stays down the list");
   await localFooter.scrollIntoViewIfNeeded();
   await localFooter.getByText("已加载全部 · 62 项").waitFor();
+  assert.ok(await page.evaluate(() => window.scrollY > 300), "second append stays down the list");
   assert.equal(await localGrid.locator(".local-card").count(), 62);
 
   const offsets = await page.evaluate(() => window.x2ltContinuousFixture.history

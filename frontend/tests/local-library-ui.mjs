@@ -67,6 +67,9 @@ try {
       locations: [{ id: 9, state: "available", label: "原件", managed: false, manageable: true }],
     };
     const comic = { ...image, id: 12, title: "夜航漫画", kind: "comic" };
+    const alternateComic = { ...comic, id: 13, title: "晨航漫画" };
+    const comicsOnly = new URLSearchParams(location.search).has("comic_fixture");
+    const comicProgress = {};
     const video = { ...image, id: 18, title: "旅行片段", kind: "video" };
     const photo = { ...image, id: 20, title: "山谷剪影" };
     const png =
@@ -170,6 +173,7 @@ try {
             return response(true);
           }
           if (action === "local_library") {
+            if (comicsOnly) return response({ items: [comic, alternateComic], total: 2, offset: 0 });
             if (new URLSearchParams(location.search).has("telegram_fixture")) {
               const first = { ...image, id: 34 };
               const second = { ...video, id: 35 };
@@ -190,6 +194,21 @@ try {
                 (!payload.query || [item.title, item.body].some((text) => text?.includes(payload.query))),
             );
             return response({ items, total: items.length, offset: 0 });
+          }
+          if (action === "local_comic_get" || action === "local_comic_update") {
+            const { id } = payload;
+            if (typeof payload.page === "number") comicProgress[id] = payload.page;
+            return response({
+              id, title: id === 12 ? comic.title : alternateComic.title,
+              pages: Array.from({ length: 4 }, (_, i) => ({ id: String(i), name: `页 ${i + 1}` })),
+              page: comicProgress[id] ?? 0, rtl: false, cover: null,
+              reader_spread: localStorage.getItem("fixture-comic-spread") === "true",
+            });
+          }
+          if (action === "local_comic_page") return response(png);
+          if (action === "settings" && typeof payload.comic_spread === "boolean") {
+            localStorage.setItem("fixture-comic-spread", String(payload.comic_spread));
+            return response({ comic_spread: payload.comic_spread });
           }
           if (action === "local_group_change") {
             if (payload.operation === "undo") {
@@ -450,6 +469,27 @@ try {
   assert.equal(await page.getByText("当前扫描频道", { exact: true }).count(), 0);
   await forwarded.getByRole("button", { name: "查看原消息" }).click();
   assert.deepEqual(await request("tg_open_source"), { id: 34, library_id: "main", content_id: 72 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1&comic_fixture=1`);
+  await page.getByRole("button", { name: "进入测试媒体库" }).click();
+  const comicCard = (title) => page.locator(".local-card").filter({ hasText: title });
+  const reader = page.getByRole("dialog", { name: "漫画阅读器" });
+  const spread = reader.getByRole("checkbox", { name: "双页模式" });
+  await comicCard("夜航漫画").locator(".local-preview").click();
+  await spread.check();
+  await reader.getByRole("button", { name: "下一页", exact: true }).click();
+  await reader.getByText("2–3 / 4").waitFor();
+  await reader.getByRole("button", { name: "全屏", exact: true }).click();
+  await page.waitForFunction(() => document.fullscreenElement?.getAttribute("role") === "dialog");
+  await reader.getByText("2–3 / 4").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await reader.getByText("2–3 / 4").waitFor();
+  await reader.getByRole("button", { name: "关闭弹窗" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "进入测试媒体库" }).click();
+  await comicCard("晨航漫画").locator(".local-preview").click();
+  await spread.waitFor();
+  assert.equal(await spread.isChecked(), true);
   assert.deepEqual(errors, []);
   console.log("本地导入、预览、集合管理、跨库引用和 Telegram 消息卡片通过");
 } finally {

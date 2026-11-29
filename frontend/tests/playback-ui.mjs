@@ -89,7 +89,8 @@ try {
       id: "main", name: "播放测试库", path: location.output,
       online: true, default: true, quota_bytes: 0, message_count: 1, media_count: 1,
     };
-    const settings = { theme: "light", accent: "#397863", privacy_mode: true };
+    const settings = { theme: "light", accent: "#397863", privacy_mode: localStorage.getItem("fixture-privacy") !== "off" };
+    let savedVolume = Number(localStorage.getItem("fixture-volume") ?? "70");
     const task = {
       id: "404", handle: "fixture", author: "fixture", display_name: "播放样本",
       title: "播放样本", text: "示例", updated: 0, ignored: false, media: [location],
@@ -123,9 +124,14 @@ try {
       if (action === "local_library") return ok({ items: [local], total: 1, offset: 0 });
       if (action === "local_media_preview" || action === "preview") return ok(png);
       if (action === "video_open") {
-        const result = { url: playUrl, token: "clip-" + ++token };
+        const result = { url: playUrl, token: "clip-" + ++token, private: settings.privacy_mode, volume: savedVolume };
         if (window.__holdVideo) await new Promise((resolve) => { window.__finishVideo = resolve; });
         return ok(result);
+      }
+      if (action === "video_volume") {
+        savedVolume = payload.volume;
+        localStorage.setItem("fixture-volume", String(savedVolume));
+        return ok(true);
       }
       return ok(null);
     } };
@@ -185,8 +191,30 @@ try {
   await close.click();
   await page.evaluate(() => window.__finishVideo());
   await page.waitForFunction(() => window.__calls.some((entry) => entry.action === "video_close" && entry.payload.token === "clip-4"));
+  async function openInMode(privateMode) {
+    await page.evaluate((value) => localStorage.setItem("fixture-privacy", value ? "on" : "off"), privateMode);
+    await page.reload();
+    await recent.click();
+    if (privateMode) await recent.click();
+    await playing();
+    const video = page.locator(".playback-stage video");
+    assert.equal(await video.evaluate((element) => element.muted), privateMode);
+    return video;
+  }
+  let video = await openInMode(false);
+  await video.evaluate((element) => { element.volume = 0.5; });
+  await close.click();
+  await page.waitForFunction(() => localStorage.getItem("fixture-volume") === "50");
+  video = await openInMode(true);
+  await video.evaluate((element) => { element.muted = false; element.volume = 0.6; });
+  await close.click();
+  assert.equal((await actionCalls("video_volume")).length, 0);
+  await openInMode(true);
+  await close.click();
+  video = await openInMode(false);
+  assert.equal(await video.evaluate((element) => element.volume), 0.5);
   assert.deepEqual(errors, []);
-  console.log("PASS ArtPlayer lazy load and decoding, overview/X/local clicks, privacy, fallback and ticket release");
+  console.log("PASS ArtPlayer decoding, overview/X/local clicks, private mute, persisted volume, fallback and ticket release");
 } finally {
   await browser?.close();
   media.close();

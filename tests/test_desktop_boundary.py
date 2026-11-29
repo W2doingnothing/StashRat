@@ -1,11 +1,42 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from local_video.desktop import bind_bridge,allowed_navigation,successful_completion
 from local_video.services.random_window import RandomFeedBridge
+from local_video.services.window_size import DEFAULT_SIZE, bind_window_size, read_window_size
 
 
 class DesktopBoundaryTests(unittest.TestCase):
+    def test_window_keeps_last_normal_size_and_fits_smaller_screen(self):
+        class ResizeEvent:
+            def __iadd__(self, callback):
+                self.finished = callback
+                return self
+
+        def size(width, height):
+            return SimpleNamespace(Width=width, Height=height)
+
+        form = SimpleNamespace(ResizeEnd=ResizeEvent(), WindowState='normal', Width=1010, Height=710)
+        forms = SimpleNamespace(
+            FormWindowState=SimpleNamespace(Normal='normal'),
+            Screen=SimpleNamespace(FromControl=lambda form: SimpleNamespace(WorkingArea=size(1100, 760))),
+        )
+        with TemporaryDirectory() as folder, patch.dict('sys.modules', {
+            'System.Drawing': SimpleNamespace(Size=size), 'System.Windows.Forms': forms,
+        }):
+            path = Path(folder) / 'window-size.json'
+            self.assertEqual(read_window_size(path), DEFAULT_SIZE)
+            window = SimpleNamespace(native=form)
+            bind_window_size(window, path, (1400, 850))
+            self.assertEqual((form.Size.Width, form.Size.Height), (1100, 760))
+            form.ResizeEnd.finished(form, None)
+            self.assertEqual(read_window_size(path), (1010, 710))
+            form.WindowState, form.Width, form.Height = 'maximized', 1100, 760
+            form.ResizeEnd.finished(form, None)
+            self.assertEqual(read_window_size(path), (1010, 710))
+
     def test_cancelled_navigation_keeps_existing_bridge_callbacks(self):
         original=Mock();completed=successful_completion(original)
         completed('sender',SimpleNamespace(IsSuccess=False));original.assert_not_called()

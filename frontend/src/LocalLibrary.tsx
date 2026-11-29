@@ -1459,6 +1459,7 @@ export function LocalLibrary({
   }, [libraryId, query, tagKey, untagged, isMixed]);
   const continuous = useContinuousPages({
     enabled: infiniteScroll, scope: filter, revision: `${revision}:${reload}`,
+    grid,
     pageSize, key: libraryRowKey,
     load: async (requested) => {
       const page = await loadPage(requested);

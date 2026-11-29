@@ -13,6 +13,7 @@ APP_ICONS = (DEFAULT_APP_ICON, 'black-white-pixel', 'black-white-illustration', 
 
 DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent='#397863',
                 app_icon=DEFAULT_APP_ICON,
+                comic_spread=False, video_volume=70,
                 username='', quality='best', connections=4, max_mb=0, telegram_task_limit=0,
                 telegram_concurrency=1,
                 media_mode='all', request_strategy='conservative', infinite_scroll=False,
@@ -61,6 +62,10 @@ class SettingsService:
         except FileNotFoundError: saved = {}
         if not isinstance(saved, dict): raise ValueError('设置文件格式无效')
         self.values = {**DEFAULTS, **saved}
+        if type(self.values['comic_spread']) is not bool:
+            self.values['comic_spread'] = DEFAULTS['comic_spread']
+        if type(self.values['video_volume']) is not int or not 0 <= self.values['video_volume'] <= 100:
+            self.values['video_volume'] = DEFAULTS['video_volume']
         if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 4:
             self.values['telegram_concurrency'] = DEFAULTS['telegram_concurrency']
         if self.values['app_icon'] not in APP_ICONS:
@@ -86,7 +91,7 @@ class SettingsService:
             self.credential_error = '原有凭证无法解密，请重新导入；未覆盖原凭证'
 
     def public(self):
-        return {key:self.values[key] for key in DEFAULTS}
+        return {key:self.values[key] for key in DEFAULTS if key != 'video_volume'}
 
     def redact(self, value):
         return redact(value, self.credentials.values())
@@ -94,6 +99,18 @@ class SettingsService:
     def save(self, patch):
         with self.lock:
             return self._save(patch)
+
+    def playback_audio(self):
+        with self.lock:
+            return dict(private=self.values['privacy_mode'], volume=self.values['video_volume'])
+
+    def save_playback_volume(self, volume):
+        with self.lock:
+            if self.values['privacy_mode']:
+                return False
+            if volume != self.values['video_volume']:
+                self._save({'video_volume': volume})
+            return True
 
     def rebind_output(self, source, target):
         with self.lock:
@@ -121,6 +138,9 @@ class SettingsService:
                 or type(values['x_scan_limit']) is not int or not 1 <= values['x_scan_limit'] <= 500):
             raise ValueError('推特自动扫描设置无效')
         if type(values['privacy_mode']) is not bool: raise ValueError('隐私模式开关无效')
+        if type(values['comic_spread']) is not bool: raise ValueError('双页模式设置无效')
+        if type(values['video_volume']) is not int or not 0 <= values['video_volume'] <= 100:
+            raise ValueError('视频音量无效')
         if type(values['confirm_removal']) is not bool: raise ValueError('移除确认开关无效')
         if type(values['infinite_scroll']) is not bool: raise ValueError('连续加载开关无效')
         if 'overview_layout' in patch:

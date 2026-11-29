@@ -135,6 +135,7 @@ class DesktopService:
             **{name: (lambda p, action=name: self._media.open(action, p))
                for name in ('open_profile', 'open_tweet', 'open_folder', 'open_media')},
             'video_open': self._open_video, 'video_close': self._playback.revoke,
+            'video_volume': lambda p: self._settings_service.save_playback_volume(p['volume']),
             'random_feed_launch': self._launch_random_feed,
             'clear_previews': self._clear_previews, 'preview': self._media.preview,
             'avatar': lambda p: self._media.asset('avatar', p),
@@ -151,7 +152,7 @@ class DesktopService:
             'local_media_edit': self._edit_local_media,
             'local_media_open': self._local.open, 'local_media_preview': self._local.preview,
             'local_media_link': self._local.link, 'local_media_relocate': self._local.relocate,
-            'local_media_remove': self._local.remove, 'local_comic_get': self._local.comic_get,
+            'local_media_remove': self._local.remove, 'local_comic_get': self._comic_get,
             'local_comic_page': self._local.comic_page, 'local_comic_update': self._local.comic_update,
             'cloud_status': self._cloud.status, 'cloud_login': self._cloud.login,
             'cloud_pick_upload': self._cloud.pick_upload, 'cloud_start_upload': self._cloud.start_upload,
@@ -364,7 +365,10 @@ class DesktopService:
     def _open_video(self, p):
         if self._window is None:
             raise ValueError('仅支持从桌面媒体库播放')
-        return self._playback.issue(p,self._window.real_url or '')
+        return {**self._playback.issue(p,self._window.real_url or ''), **self._settings_service.playback_audio()}
+
+    def _comic_get(self, p):
+        return {**self._local.comic_get(p), 'reader_spread': self._settings['comic_spread']}
 
     def _launch_random_feed(self, p):
         if self._create_random_player is None:
