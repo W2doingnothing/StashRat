@@ -130,8 +130,12 @@ try {
   assert.equal(await page.getByText("当前下载", { exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: /^未完成/ }).count(), 0);
   assert.equal(await page.locator(".media-tile.unfinished").count(), 0);
-  await page.getByLabel("添加标签 123").fill("聚类筛选");
-  await page.getByLabel("添加标签 123").press("Enter");
+  await page.getByRole("button", { name: "添加标签 123" }).click();
+  const picker = page.getByRole("dialog", { name: "添加标签" });
+  await picker.getByRole("searchbox", { name: "搜索标签" }).fill("聚类筛选");
+  await picker.getByRole("button", { name: "新建 #聚类筛选" }).click();
+  await picker.getByRole("button", { name: "保存标签" }).click();
+  await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "按作者聚类", exact: true }).click();
   await page.locator(".author-card").first().waitFor();
   assert.equal(await page.locator(".author-card").count(), 2);

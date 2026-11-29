@@ -114,6 +114,7 @@ class DesktopService:
             'author_preferences': self._queries.author_preferences,
             'poll': lambda p: self._runtime.poll(),
             'tags_set': self._queries.set_tags, 'tag_rename': self._queries.rename_tag,
+            'tag_picker': self._queries.tag_picker,
             'tag_delete': self._queries.delete_tag,
             'library_cover': self._media.set_cover,
             'settings': self._save_settings,

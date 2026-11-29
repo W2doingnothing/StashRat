@@ -137,16 +137,6 @@
 .message-tags > small {
   color: var(--text-muted);
 }
-.message-tags input {
-  width: 100%;
-  min-width: 0;
-  background: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px;
-  font-size: 12px;
-}
 .tag-chips {
   display: flex;
   flex-wrap: wrap;
@@ -279,9 +269,6 @@
   }
   .tweet-card > .tweet-footer {
     order: 3;
-  }
-  .message-tags input {
-    max-width: 160px;
   }
 }
 @media (max-width: 700px) {

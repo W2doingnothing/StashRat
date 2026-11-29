@@ -1,0 +1,59 @@
+.tag-picker {
+  display: grid;
+  gap: 12px;
+}
+
+.tag-picker > input {
+  width: 100%;
+  padding: 8px 10px;
+}
+
+.tag-picker-section {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.tag-picker-section legend {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tag-picker-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.tag-picker-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.tag-picker .tag-chip {
+  overflow-wrap: anywhere;
+}
+
+.tag-picker-option:has(:checked) {
+  background: var(--surface-2);
+}
+
+.tag-picker-section > button {
+  margin-top: 6px;
+}
+
+.tag-picker-count {
+  margin-right: auto;
+  color: var(--muted);
+}

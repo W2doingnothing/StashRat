@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import time
 
-from .catalog import normalize_tag
+from .catalog import normalize_tag, remember_added_tags
 from .images import is_alias
 
 
@@ -201,9 +201,11 @@ class LocalCollection:
         self.entry(entry)
         tags = dict(normalize_tag(name) for name in names)
         with self.lock, self.db:
+            previous = {row[0] for row in self.db.execute('SELECT normalized FROM local_tags WHERE entry=?', (entry,))}
             self.db.execute('DELETE FROM local_tags WHERE entry=?', (entry,))
             self.db.executemany('INSERT INTO local_tags VALUES(?,?,?)',
                                 ((entry, key, name) for key, name in tags.items()))
+            remember_added_tags(self.db, tags, previous)
 
     def set_link(self, entry, library, linked):
         self.entry(entry)

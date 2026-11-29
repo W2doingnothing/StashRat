@@ -103,7 +103,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.10 原型",
+    version: "0.8.11 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -159,6 +159,7 @@ function initial(): Snapshot {
   };
 }
 let state = initial();
+let recentTags: string[] = [];
 let authorPreferences: Record<string, Record<string, AuthorPreference>> = {};
 let veto = new Set<string>();
 let active = new Set<number>();
@@ -166,6 +167,7 @@ let events: Event[] = [];
 try {
   const saved = JSON.parse(localStorage.getItem("x2lt-ui-preferences") || "{}");
   if (saved.tags) state.tasks.forEach((t) => (t.tags = saved.tags[t.id] || []));
+  if (Array.isArray(saved.recentTags)) recentTags = saved.recentTags.filter((tag: unknown) => typeof tag === "string");
   if (saved.settings) state.settings = { ...state.settings, ...saved.settings };
   if (saved.authorPreferences) authorPreferences = saved.authorPreferences;
   if (saved.libraries) {
@@ -180,6 +182,7 @@ const persist = () =>
     "x2lt-ui-preferences",
     JSON.stringify({
       tags: Object.fromEntries(state.tasks.map((t) => [t.id, t.tags || []])),
+      recentTags,
       settings: state.settings,
       libraries: state.libraries,
       default_library: state.default_library,
@@ -695,6 +698,19 @@ const demo: Bridge = {
         });
         data = before;
         persist();
+      } else if (action === "tag_picker") {
+        const output = state.libraries.find((lib) => lib.id === p.library_id)?.path;
+        const choices = new Map<string, { name: string; normalized: string; count: number }>();
+        for (const task of state.tasks) {
+          const inLibrary = !output || task.media.some((item) => item.output === output);
+          for (const name of task.tags ?? []) {
+            const key = name.toLowerCase();
+            const tag = choices.get(key) ?? { name, normalized: key, count: 0 };
+            if (inLibrary) tag.count += 1;
+            choices.set(key, tag);
+          }
+        }
+        data = { tags: [...choices.values()], recent: recentTags.filter((key) => choices.has(key)) };
       } else if (action === "tags_set") {
         const task = state.tasks.find((t) => t.id === p.id);
         if (!task) throw Error("推文不存在");
@@ -706,9 +722,12 @@ const demo: Bridge = {
           tags.some((v) => !/^[-_\p{L}\p{N}]{1,32}$/u.test(v))
         )
           throw Error("标签须为 1–32 个字母、数字、下划线或连字符，最多 20 个");
+        const old = new Set((task.tags ?? []).map((tag) => tag.toLowerCase()));
         task.tags = [
           ...new Map(tags.map((v) => [v.toLowerCase(), v])).values(),
         ];
+        const added = task.tags.map((tag) => tag.toLowerCase()).filter((key) => !old.has(key)).reverse();
+        recentTags = [...new Set([...added, ...recentTags])].slice(0, 64);
         persist();
       } else if (action === "tag_rename" || action === "tag_delete") {
         const name = String(p.old || p.name).toLowerCase();

@@ -578,7 +578,9 @@ try {
   await page.getByLabel("暂停时间").fill("05:00");
   await page.getByText("下载时段跨到次日。").waitFor();
   await page.getByRole("button", { name: "保存下载时段" }).click();
-  await page.getByLabel("关闭窗口时收到系统托盘").check();
+  const closeWindow = page.getByLabel("关闭窗口时");
+  assert.equal(await closeWindow.inputValue(), "exit");
+  await closeWindow.selectOption("tray");
   await page.getByRole("button", { name: "添加扫描规则" }).click();
   await page.getByLabel("扫描来源", { exact: true }).selectOption("channel");
   await page.getByLabel("频道", { exact: true }).selectOption("-1000000000042");

@@ -103,12 +103,12 @@ try {
     .evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length);
   assert.equal(columns, 3);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByLabel("添加标签 125").fill("堆叠测试");
-  await page.getByLabel("添加标签 125").press("Enter");
-  await page.waitForFunction(
-    () =>
-      document.querySelector('input[aria-label="添加标签 125"]')?.value === "",
-  );
+  await page.getByRole("button", { name: "添加标签 125" }).click();
+  const picker = page.getByRole("dialog", { name: "添加标签" });
+  await picker.getByRole("searchbox", { name: "搜索标签" }).fill("堆叠测试");
+  await picker.getByRole("button", { name: "新建 #堆叠测试" }).click();
+  await picker.getByRole("button", { name: "保存标签" }).click();
+  await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "按来源分类", exact: true }).click();
   await page
     .getByRole("button", { name: "筛选标签 堆叠测试", exact: true })

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 W2doingnothing
 """Rebuildable message projection; jobs remain the download authority."""
 from pathlib import Path
+from time import time_ns
 import unicodedata
 
 
@@ -20,6 +21,13 @@ def normalize_tag(value):
     ):
         raise ValueError('标签须为 1–32 个字母、数字、下划线或连字符')
     return name.casefold(), name
+
+
+def remember_added_tags(db, tags, previous):
+    now = time_ns()
+    db.executemany('''INSERT INTO tag_recent(normalized,used_at) VALUES(?,?)
+        ON CONFLICT(normalized) DO UPDATE SET used_at=excluded.used_at''',
+        ((key, now + position) for position, key in enumerate(tags) if key not in previous))
 
 
 class Catalog:
@@ -43,6 +51,7 @@ class Catalog:
                 CREATE TABLE IF NOT EXISTS catalog_message_tags (
                     platform TEXT NOT NULL, message_id TEXT NOT NULL, tag TEXT NOT NULL,
                     PRIMARY KEY(platform,message_id,tag));
+                CREATE TABLE IF NOT EXISTS tag_recent (normalized TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS catalog_tag_messages ON catalog_message_tags(tag,platform,message_id);
                 CREATE INDEX IF NOT EXISTS catalog_author_messages ON catalog_messages(platform,author_key,message_id);
                 CREATE TABLE IF NOT EXISTS catalog_author_preferences (
@@ -116,10 +125,13 @@ class Catalog:
         with self.lock, self.db:
             if not self.db.execute('SELECT 1 FROM catalog_messages WHERE platform=? AND message_id=?', (platform, str(message_id))).fetchone():
                 raise ValueError('消息不存在')
+            previous = {row[0] for row in self.db.execute(
+                'SELECT tag FROM catalog_message_tags WHERE platform=? AND message_id=?', (platform, str(message_id)))}
             self.db.execute('DELETE FROM catalog_message_tags WHERE platform=? AND message_id=?', (platform, str(message_id)))
             for key, name in normalized.items():
                 self.db.execute('INSERT OR IGNORE INTO catalog_tags VALUES(?,?)', (key, name))
                 self.db.execute('INSERT INTO catalog_message_tags VALUES(?,?,?)', (platform, str(message_id), key))
+            remember_added_tags(self.db, reversed(normalized), previous)
 
     def rename_tag(self, old, new):
         oldkey, _ = normalize_tag(old)

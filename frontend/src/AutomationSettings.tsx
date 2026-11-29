@@ -283,8 +283,16 @@ export function AutomationSettings({ settings, libraries, save, pending }: {
       </section>
       <section className="settings-card">
         <h2>后台运行</h2>
+        <div className="account-fields">
+          <label>关闭窗口时
+            <select value={settings.close_to_tray ? "tray" : "exit"} disabled={pending}
+              onChange={(event) => void save({ close_to_tray: event.currentTarget.value === "tray" })}>
+              <option value="exit">直接退出</option>
+              <option value="tray">收起到系统托盘</option>
+            </select>
+          </label>
+        </div>
         {([
-          ["close_to_tray", "关闭窗口时收到系统托盘"],
           ["start_with_windows", "登录 Windows 后自动启动"],
           ["startup_to_tray", "启动时收进系统托盘"],
         ] as const).map(([key, label]) => (

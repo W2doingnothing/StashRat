@@ -44,10 +44,15 @@ try {
     .getByRole("button", { name: "进入日常收藏", exact: true })
     .click({ timeout: 3000 });
   assert.equal(await page.locator(".tweet-card").count(), 2);
-  await page.getByLabel("添加标签 123").fill("旅行");
-  await page.getByLabel("添加标签 123").press("Enter");
-  await page.getByLabel("添加标签 123").fill("参考");
-  await page.getByLabel("添加标签 123").press("Enter");
+  await page.getByRole("button", { name: "添加标签 123" }).click();
+  const picker = page.getByRole("dialog", { name: "添加标签" });
+  const tagSearch = picker.getByRole("searchbox", { name: "搜索标签" });
+  await tagSearch.fill("旅行");
+  await tagSearch.press("Enter");
+  await tagSearch.fill("参考");
+  await tagSearch.press("Enter");
+  await picker.getByRole("button", { name: "保存标签" }).click();
+  await picker.waitFor({ state: "hidden" });
   await page
     .getByRole("button", { name: "筛选标签 旅行", exact: true })
     .click();
@@ -88,8 +93,15 @@ try {
       .then((t) => t.includes("1 个视频 · 0 张图片")),
   );
   await page.getByRole("button", { name: "进入日常收藏", exact: true }).click();
-  await page.getByLabel("添加标签 125").fill("共享");
-  await page.getByLabel("添加标签 125").press("Enter");
+  await page.getByRole("button", { name: "添加标签 125" }).click();
+  await picker.getByRole("group", { name: "推荐" }).getByRole("checkbox", { name: "#参考" }).waitFor();
+  await tagSearch.fill("＃旅行");
+  assert.equal(await picker.getByRole("button", { name: "新建 #旅行" }).count(), 0);
+  await picker.getByRole("checkbox", { name: "#旅行", exact: true }).check();
+  await tagSearch.fill("共享");
+  await picker.getByRole("button", { name: "新建 #共享" }).click();
+  await picker.getByRole("button", { name: "保存标签" }).click();
+  await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "总览", exact: true }).first().click();
   await page.getByRole("button", { name: "进入灵感归档", exact: true }).click();
   assert.equal(await page.locator(".tweet-card").count(), 1);
@@ -117,6 +129,11 @@ try {
     ),
   );
   await page.getByRole("button", { name: "确认删除标签", exact: true }).click();
+  await page.getByRole("button", { name: "添加标签 125" }).click();
+  await tagSearch.fill("旅行");
+  await picker.getByRole("checkbox", { name: "#旅行", exact: true }).uncheck();
+  await picker.getByRole("button", { name: "保存标签" }).click();
+  await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "未打标签", exact: true }).click();
   assert.equal(await page.locator(".tweet-card").count(), 1);
   await page.getByRole("button", { name: "总览", exact: true }).first().click();
@@ -327,14 +344,17 @@ try {
   await longPage.goto(url);
   await openDownloads(longPage);
   await longPage.locator(".tweet-card").first().waitFor();
-  const longInput = longPage.locator(".tweet-card").first().locator("input");
+  const longCard = longPage.locator(".tweet-card").first();
+  await longCard.getByRole("button", { name: /添加标签/ }).click();
+  const longPicker = longPage.getByRole("dialog", { name: "添加标签" });
+  const longInput = longPicker.getByRole("searchbox", { name: "搜索标签" });
   for (let i = 0; i < 20; i++) {
     await longInput.fill("长" + "标签".repeat(14) + String(i));
     await longInput.press("Enter");
-    await longPage.waitForFunction(
-      () => document.querySelector(".tweet-card input").value === "",
-    );
   }
+  await longPicker.getByRole("button", { name: "保存标签" }).click();
+  await longPicker.waitFor({ state: "hidden" });
+  assert.equal(await longCard.locator(".tag-chips .tag-chip").count(), 20);
   const cardBox = await longPage.locator(".tweet-card").first().boundingBox();
   const railBox = await longPage
     .locator(".tweet-card")

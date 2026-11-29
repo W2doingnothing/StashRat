@@ -7,6 +7,7 @@ import { Modal } from "./components/ui/dialog";
 import { EmojiPicker, validEmoji } from "./EmojiPicker";
 import { Plus } from "lucide-react";
 import { ProtectedImage } from "./Privacy";
+import { TagPickerButton } from "./TagPicker";
 import "./collections.css";
 let workers = 0;
 const jobs: Array<() => void> = [];
@@ -96,27 +97,17 @@ export function Avatar({
 export function Tags({
   tweet,
   options,
+  libraryId,
   action,
   onFilter,
 }: {
   tweet: Tweet;
   options: { name: string; count: number }[];
+  libraryId?: string;
   action: Action;
   onFilter: (tag: string) => void;
 }) {
-  const [value, setValue] = useState("");
   const tags = tweet.tags || [];
-  async function add() {
-    if (!value.trim()) return;
-    if (
-      await action(
-        "tags_set",
-        { id: tweet.id, tags: [...tags, value.trim()] },
-        "标签已保存",
-      )
-    )
-      setValue("");
-  }
   return (
     <aside className="message-tags">
       <small>标签</small>
@@ -126,15 +117,12 @@ export function Tags({
             <button onClick={() => onFilter(tag)}>#{tag}</button>
             <button
               aria-label={`移除标签 ${tag}`}
-              onClick={async () => {
-                if (
-                  await action(
+              onClick={() => {
+                void action(
                     "tags_set",
                     { id: tweet.id, tags: tags.filter((t) => t !== tag) },
                     "标签已移除",
-                  )
-                ) {
-                }
+                );
               }}
             >
               ×
@@ -142,31 +130,9 @@ export function Tags({
           </span>
         ))}
       </div>
-      <input
-        aria-label={`添加标签 ${tweet.id}`}
-        value={value}
-        placeholder="＋ 添加标签"
-        list={"tags-" + tweet.id}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === ",") {
-            e.preventDefault();
-            void add();
-          }
-        }}
-      />
-      <datalist id={"tags-" + tweet.id}>
-        {options
-          .filter((t) => !tags.includes(t.name))
-          .map((t) => (
-            <option key={t.name} value={t.name} />
-          ))}
-      </datalist>
-      {value && (
-        <button className="text-btn" onClick={add}>
-          添加
-        </button>
-      )}
+      <TagPickerButton tags={tags} options={options} libraryId={libraryId}
+        label={`添加标签 ${tweet.id}`}
+        onSave={(next) => action("tags_set", { id: tweet.id, tags: next }, "标签已保存")} />
     </aside>
   );
 }

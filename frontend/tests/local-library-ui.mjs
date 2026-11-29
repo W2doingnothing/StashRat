@@ -132,6 +132,10 @@ try {
               tag_options: [],
             });
           if (action === "poll") return response({ events: [], busy: false });
+          if (action === "tag_picker") return response({
+            tags: [{ name: "旅行", normalized: "旅行", count: 0 }],
+            recent: ["旅行"],
+          });
           if (action === "library_update") {
             Object.assign(library, payload);
             return response(library);
@@ -435,8 +439,12 @@ try {
   await picture.getByRole("button", { name: "关闭弹窗" }).click();
   await card.getByRole("button", { name: "本地媒体详情" }).click();
   const details = page.getByRole("dialog", { name: "图片详情" });
-  await details.getByRole("textbox", { name: "标签" }).fill("#旅行，假日");
-  await details.getByRole("button", { name: "保存标签" }).click();
+  await details.getByRole("button", { name: "＋ 添加标签" }).click();
+  const tagPicker = page.getByRole("dialog", { name: "添加标签" });
+  await tagPicker.getByRole("group", { name: "推荐" }).getByRole("checkbox", { name: "#旅行" }).check();
+  await tagPicker.getByRole("searchbox", { name: "搜索标签" }).fill("假日");
+  await tagPicker.getByRole("button", { name: "新建 #假日" }).click();
+  await tagPicker.getByRole("button", { name: "保存标签" }).click();
   await details.getByText("标签已保存").waitFor();
   assert.deepEqual(await request("local_media_tags"), {
     id: 8,

@@ -41,12 +41,44 @@ class QueryService:
     def set_tags(self,p):
         self.store.catalog.set_tags(p['id'],p['tags']);self.runtime.emit({'type':'changed'});return True
 
+    def tag_picker(self, p):
+        library = self.libraries.manager.get(p['library_id']) if p.get('library_id') else None
+        scoped = {} if library else None
+        if library:
+            for row in self.store.catalog.tags(library['path']) + self.local.tag_options(library['id']):
+                key = normalize_tag(row['name'])[0]
+                scoped[key] = scoped.get(key, 0) + row['count']
+        with self.store.lock:
+            tags = [dict(row) for row in self.store.db.execute('''
+                WITH choices AS (
+                    SELECT normalized, name, 0 local FROM catalog_tags
+                    UNION ALL SELECT normalized, MIN(name), 1 FROM local_tags GROUP BY normalized
+                ), names AS (
+                    SELECT normalized, COALESCE(MIN(CASE WHEN local=0 THEN name END), MIN(name)) name
+                    FROM choices GROUP BY normalized
+                )
+                SELECT n.normalized,n.name FROM names n ORDER BY n.normalized
+            ''')]
+            recents = [row[0] for row in self.store.db.execute(
+                'SELECT normalized FROM tag_recent ORDER BY used_at DESC LIMIT 64')]
+        if scoped is not None:
+            for tag in tags:
+                tag['count'] = scoped.get(tag['normalized'], 0)
+        return dict(tags=tags, recent=recents)
+
     def rename_tag(self,p):
         key = normalize_tag(p['old'])[0]
         if self.local is None or self.local.one('SELECT 1 FROM catalog_tags WHERE normalized=?', (key,)):
             self.store.catalog.rename_tag(p['old'],p['new'])
         if self.local is not None:
             self.local.rename_tag(p['old'],p['new'])
+        new_key = normalize_tag(p['new'])[0]
+        if new_key != key:
+            with self.store.lock, self.store.db:
+                self.store.db.execute('''INSERT INTO tag_recent SELECT ?,used_at FROM tag_recent WHERE normalized=?
+                    ON CONFLICT(normalized) DO UPDATE SET used_at=MAX(tag_recent.used_at,excluded.used_at)''',
+                    (new_key, key))
+                self.store.db.execute('DELETE FROM tag_recent WHERE normalized=?', (key,))
         self.runtime.emit({'type':'changed'})
         return True
 
@@ -54,6 +86,8 @@ class QueryService:
         self.store.catalog.delete_tag(p['name'])
         if self.local is not None:
             self.local.delete_tag(p['name'])
+        with self.store.lock, self.store.db:
+            self.store.db.execute('DELETE FROM tag_recent WHERE normalized=?', (normalize_tag(p['name'])[0],))
         self.runtime.emit({'type':'changed'})
         return True
 

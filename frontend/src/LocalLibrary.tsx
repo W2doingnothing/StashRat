@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEven
 import { call } from "./api";
 import { enqueuePreview } from "./Collections";
 import { ComicReader } from "./ComicReader";
+import { TagPickerButton } from "./TagPicker";
 import { ContinuousFooter, useContinuousPages } from "./ContinuousPages";
 import { MediaStack, useStackPreviewReady } from "./MediaStack";
 import { LibraryCard, LibraryCardSource } from "./LibraryCard";
@@ -892,7 +893,6 @@ function LocalDetails({
   changed: () => void;
   managing: boolean;
 }) {
-  const [tags, setTags] = useState(item.tags.join("，"));
   const [target, setTarget] = useState("");
   const [confirm, setConfirm] = useState<"membership" | Location | null>(null);
   const [busy, setBusy] = useState(false);
@@ -926,18 +926,6 @@ function LocalDetails({
     } finally {
       setBusy(false);
     }
-  }
-  function saveTags(e: FormEvent) {
-    e.preventDefault();
-    const values = tags
-      .split(/[，,\n]+/)
-      .map((tag) => tag.trim().replace(/^#+/, ""))
-      .filter(Boolean);
-    void perform(
-      "local_media_tags",
-      { id: item.id, tags: [...new Set(values)] },
-      { update: true, message: "标签已保存" },
-    );
   }
   async function renameFile(e: FormEvent) {
     e.preventDefault();
@@ -986,19 +974,12 @@ function LocalDetails({
           <span>本地导入</span>
           <span>{bytes(item.bytes)}</span>
         </div>
-        <form className="local-actions" onSubmit={saveTags}>
-          <input
-            className="local-tags-input"
-            aria-label="标签"
-            placeholder="标签，用逗号分隔"
-            value={tags}
-            disabled={busy}
-            onChange={(e) => setTags(e.target.value)}
-          />
-          <Button type="submit" size="sm" variant="outline" disabled={busy}>
-            保存标签
-          </Button>
-        </form>
+        <div className="local-actions">
+          {item.tags.map((tag) => <span className="tag-chip" key={tag}>#{tag}</span>)}
+          <TagPickerButton tags={item.tags} libraryId={libraryId} disabled={busy}
+            onSave={(tags) => perform("local_media_tags", { id: item.id, tags },
+              { update: true, message: "标签已保存" })} />
+        </div>
         <section className="local-detail-section">
           <strong>文件位置</strong>
           {item.locations.map((location) => (

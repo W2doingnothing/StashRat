@@ -66,6 +66,7 @@ ACTIONS={
     'resources':dict(kind=S,query=S,tags=TAGS,offset=I,limit=I), 'resource_overview':dict(stats=B,recent=B),
     'author_preferences':dict(library_id=ID,keys=Field(list,required=True,items=str,max_length=100),starred=B,in_other=B,archived=B,restore=Field(list,items=dict,max_length=100)),
     'poll':{}, 'tags_set':dict(id=ID,tags=Field(list,required=True,items=str,max_length=20)),
+    'tag_picker':dict(library_id=OPT),
     'tag_rename':dict(old=ID,new=ID),'tag_delete':dict(name=ID),
     'library_cover':dict(id=ID,kind=ID,value=S,emoji=S),
     'settings':SETTING_FIELDS,

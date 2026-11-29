@@ -1065,6 +1065,7 @@ function Workspace() {
         <Tags
           tweet={t}
           options={data!.tag_options || []}
+          libraryId={scope || library || data!.default_library || undefined}
           action={action}
           onFilter={(tag) => {
             setTagFilters((prev) =>

@@ -10,6 +10,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from local_video.desktop_service import DesktopService
+from local_video.discovery import Video
 from local_video.local_import_files import fingerprint
 
 
@@ -113,6 +114,25 @@ class LibraryRootScanTests(unittest.TestCase):
         self.assertFalse(self.service.call('local_comic_get', {'id': identifier})['data']['remember_progress'])
         self.assertTrue(self.service.call('settings', {'comic_remember_progress': True})['ok'])
         self.assertEqual(self.service.call('local_comic_get', {'id': identifier})['data']['page'], 2)
+
+    def test_tag_picker_combines_libraries_and_records_successful_additions(self):
+        self.png(self.folder / 'picked.png', 'red')
+        self.confirm(self.scan()[0])
+        identifier = self.entries()[0]['id']
+        other = self.service._libraries.get()
+        self.service._store.enqueue(Video('123', '1', 'fixture', 'https://video.twimg.com/sample.mp4',
+                                          'https://x.com/fixture/status/123'), other['path'], 'best')
+        self.assertTrue(self.service.call('tags_set', {'id': '123', 'tags': ['Archive']})['ok'])
+        self.assertTrue(self.service.call('local_media_tags', {'id': identifier, 'tags': ['旅行']})['ok'])
+        self.assertTrue(self.service.call('tags_set', {'id': '123', 'tags': ['#Archive']})['ok'])
+        data = self.service.call('tag_picker', {'library_id': self.library})['data']
+        self.assertEqual(data['recent'][:2], ['旅行', 'archive'])
+        self.assertEqual({row['name']: row['count'] for row in data['tags']}, {'Archive': 0, '旅行': 1})
+        self.assertTrue(self.service.call('tag_rename', {'old': 'Archive', 'new': '素材'})['ok'])
+        self.assertTrue(self.service.call('tag_delete', {'name': '旅行'})['ok'])
+        data = self.service.call('tag_picker', {'library_id': other['id']})['data']
+        self.assertEqual(data['recent'], ['素材'])
+        self.assertEqual(data['tags'], [{'normalized': '素材', 'name': '素材', 'count': 1}])
 
     def test_recursive_originals_relocation_file_operations_and_scan_exclusions(self):
         source = self.folder / 'sub' / 'picture.png'
