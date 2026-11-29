@@ -2143,6 +2143,11 @@ function Workspace() {
                         onChange={(event) => void save({ infinite_scroll: event.currentTarget.checked })} />
                       瀑布流连续加载
                     </label>
+                    <label className="privacy-setting">
+                      <input type="checkbox" checked={data.settings.comic_remember_progress !== false} disabled={transition}
+                        onChange={(event) => void save({ comic_remember_progress: event.currentTarget.checked })} />
+                      记住漫画阅读进度
+                    </label>
                   </>
                 ) : settingsTab === "libraries" ? (
                   <>

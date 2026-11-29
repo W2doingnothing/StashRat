@@ -13,7 +13,7 @@ APP_ICONS = (DEFAULT_APP_ICON, 'black-white-pixel', 'black-white-illustration', 
 
 DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent='#397863',
                 app_icon=DEFAULT_APP_ICON,
-                comic_spread=False, video_volume=70,
+                comic_spread=False, comic_remember_progress=True, video_volume=70,
                 username='', quality='best', connections=4, max_mb=0, telegram_task_limit=0,
                 telegram_concurrency=1,
                 media_mode='all', request_strategy='conservative', infinite_scroll=False,
@@ -62,8 +62,9 @@ class SettingsService:
         except FileNotFoundError: saved = {}
         if not isinstance(saved, dict): raise ValueError('设置文件格式无效')
         self.values = {**DEFAULTS, **saved}
-        if type(self.values['comic_spread']) is not bool:
-            self.values['comic_spread'] = DEFAULTS['comic_spread']
+        for key in ('comic_spread', 'comic_remember_progress'):
+            if type(self.values[key]) is not bool:
+                self.values[key] = DEFAULTS[key]
         if type(self.values['video_volume']) is not int or not 0 <= self.values['video_volume'] <= 100:
             self.values['video_volume'] = DEFAULTS['video_volume']
         if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 4:
@@ -139,6 +140,7 @@ class SettingsService:
             raise ValueError('推特自动扫描设置无效')
         if type(values['privacy_mode']) is not bool: raise ValueError('隐私模式开关无效')
         if type(values['comic_spread']) is not bool: raise ValueError('双页模式设置无效')
+        if type(values['comic_remember_progress']) is not bool: raise ValueError('漫画阅读进度设置无效')
         if type(values['video_volume']) is not int or not 0 <= values['video_volume'] <= 100:
             raise ValueError('视频音量无效')
         if type(values['confirm_removal']) is not bool: raise ValueError('移除确认开关无效')

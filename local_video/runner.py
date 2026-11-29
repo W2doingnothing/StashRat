@@ -19,6 +19,10 @@ from .security import redact
 from .transfer import Downloader, Paused, file_hash
 
 
+class InstanceAlreadyRunning(RuntimeError):
+    pass
+
+
 class InstanceLock:
     def __init__(self, path):
         import msvcrt
@@ -33,7 +37,7 @@ class InstanceLock:
             msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             self.handle.close()
-            raise RuntimeError('本地下载器已经在运行，请使用已打开的窗口') from None
+            raise InstanceAlreadyRunning('本地下载器已经在运行，请使用已打开的窗口') from None
 
     def close(self):
         self.handle.close()

@@ -16,6 +16,7 @@ type Comic = {
   page: number;
   spread: boolean;
   reader_spread?: boolean;
+  remember_progress?: boolean;
   rtl: boolean;
   cover: string | null;
 };
@@ -30,6 +31,7 @@ type Change = {
 // A reader can be closed and reopened before its last progress write finishes.
 const writing = new Map<number, Promise<Comic>>();
 let writingSpread = Promise.resolve<unknown>(undefined);
+const externalCover = { id: "__custom__", name: "封面" };
 function saveComic(id: number, change: Change) {
   const previous = writing.get(id);
   const next = Promise.resolve(previous).catch(() => {}).then(() =>
@@ -53,7 +55,9 @@ function useComicImages(id: number, enabled: boolean) {
       cache.set(pageId, saved);
       return saved;
     }
-    const result = call<string | null>("local_comic_page", {
+    const result = pageId === externalCover.id
+      ? call<string | null>("local_media_preview", { id, large: true })
+      : call<string | null>("local_comic_page", {
       id,
       page_id: pageId,
       ...(thumbnail ? { thumbnail: true } : {}),
@@ -134,6 +138,8 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   const [comic, setComic] = useState<Comic>();
   const [spread, setSpread] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [openingCover, setOpeningCover] = useState(false);
+  const rememberProgress = useRef(true);
   const surface = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +159,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     window.clearTimeout(timer.current);
     const change = pending.current;
     pending.current = undefined;
-    if (change === undefined) return;
+    if (change === undefined || !rememberProgress.current) return;
     void saveComic(id, { page: change }).catch((exception: Error) => {
       if (mounted.current) setError(exception.message);
     });
@@ -166,7 +172,10 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       call<Comic>("local_comic_get", { id }),
     ).then((value) => {
       if (active) {
-        setComic(value);
+        rememberProgress.current = value.remember_progress !== false;
+        const cover = Math.max(0, value.pages.findIndex((page) => page.id === value.cover));
+        setOpeningCover(!rememberProgress.current);
+        setComic(rememberProgress.current ? value : { ...value, page: cover });
         setSpread(value.reader_spread ?? value.spread);
       }
     })
@@ -182,7 +191,9 @@ function Reader({ id, close, onChanged }: ReaderProps) {
 
   useEffect(() => {
     function fullscreenChanged() {
-      setFullscreen(document.fullscreenElement === surface.current);
+      const current = document.fullscreenElement === surface.current;
+      setFullscreen(current);
+      if (current) viewport.current?.focus({ preventScroll: true });
     }
     document.addEventListener("fullscreenchange", fullscreenChanged);
     return () => document.removeEventListener("fullscreenchange", fullscreenChanged);
@@ -207,18 +218,27 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   }
 
   function select(page: number) {
-    if (!comic || !Number.isInteger(page) || page === comic.page || page < 0 || page >= comic.pages.length) return;
+    if (!comic || !Number.isInteger(page) || page < 0 || page >= comic.pages.length) return;
+    if (page === comic.page && !openingCover) return;
     setComic({ ...comic, page });
+    setOpeningCover(false);
     setJump("");
-    pending.current = page;
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(flushProgress, 250);
+    if (rememberProgress.current) {
+      pending.current = page;
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(flushProgress, 250);
+    }
   }
 
-  const positions = comic ? comicPages(comic.page, comic.pages.length, spread) : [];
+  const positions = comic ? comicPages(comic.page, comic.pages.length, spread && !openingCover) : [];
+  const showExternalCover = openingCover && comic?.cover === externalCover.id;
 
   function turn(direction: number) {
     if (!comic) return;
+    if (showExternalCover) {
+      if (direction > 0) select(0);
+      return;
+    }
     select(turnComicPage(comic.page, comic.pages.length, spread, direction));
   }
 
@@ -239,7 +259,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       node.removeEventListener("wheel", scroll);
       node.removeEventListener("pointerleave", reset);
     };
-  }, [comic, hidden, editing, spread]);
+  }, [comic, hidden, editing, spread, openingCover]);
 
   useEffect(() => {
     if (!comic || hidden || editing) return;
@@ -256,7 +276,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     }
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [comic, hidden, editing, spread]);
+  }, [comic, hidden, editing, spread, openingCover]);
 
   useEffect(() => {
     if (!comic || hidden || editing || !positions.length) return;
@@ -268,7 +288,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       }
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [comic, hidden, editing, spread]);
+  }, [comic, hidden, editing, spread, openingCover]);
 
   async function change(change: Change, optimistic = false) {
     flushProgress();
@@ -281,7 +301,10 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     try {
       const updated = await saveComic(id, change);
       if (mounted.current && !optimistic) {
-        setComic(updated);
+        const currentPage = comic?.pages[comic.page]?.id;
+        setComic(rememberProgress.current ? updated : {
+          ...updated, page: Math.max(0, updated.pages.findIndex((page) => page.id === currentPage)),
+        });
         setOrder(updated.pages);
         onChanged?.();
       }
@@ -328,6 +351,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
           {editing ? <Button size="sm" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
             {dirty ? "放弃未保存的页序并返回" : "返回阅读"}
           </Button> : <Button size="sm" variant="outline" onClick={() => {
+            if (fullscreen) void document.exitFullscreen().catch(() => {});
             setOrder(comic.pages);
             setEditing(true);
           }}>编排与封面</Button>}
@@ -372,12 +396,12 @@ function Reader({ id, close, onChanged }: ReaderProps) {
         </> : <>
           <div className="comic-reader-bar comic-paging">
             <Button size="sm" variant="outline" onClick={() => turn(-1)}
-              disabled={turnComicPage(comic.page, comic.pages.length, spread, -1) === comic.page}>上一页</Button>
+              disabled={showExternalCover || turnComicPage(comic.page, comic.pages.length, spread, -1) === comic.page}>上一页</Button>
             <span className="comic-page-count" aria-live="polite">
-              {positions.map((page) => page + 1).join("–")} / {comic.pages.length}
+              {showExternalCover ? "封面" : positions.map((page) => page + 1).join("–")} / {comic.pages.length}
             </span>
             <Button size="sm" variant="outline" onClick={() => turn(1)}
-              disabled={turnComicPage(comic.page, comic.pages.length, spread, 1) === comic.page}>下一页</Button>
+              disabled={!showExternalCover && turnComicPage(comic.page, comic.pages.length, spread, 1) === comic.page}>下一页</Button>
             <form className="comic-jump" onSubmit={(event) => {
               event.preventDefault();
               if (jump) select(Number(jump) - 1);
@@ -394,8 +418,9 @@ function Reader({ id, close, onChanged }: ReaderProps) {
           </div>
           <div ref={viewport} className={`comic-viewport${positions.length > 1 ? " comic-spread" : ""}${comic.rtl ? " comic-rtl" : ""}`}
             tabIndex={0} aria-label="漫画画面">
-            {positions.map((position) => <ComicPageImage key={comic.pages[position].id}
-              page={comic.pages[position]} load={loadImage} />)}
+            {showExternalCover ? <ComicPageImage page={externalCover} load={loadImage} /> :
+              positions.map((position) => <ComicPageImage key={comic.pages[position].id}
+                page={comic.pages[position]} load={loadImage} />)}
             {!positions.length && <span>没有可阅读的页面</span>}
           </div>
         </>}

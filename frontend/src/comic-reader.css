@@ -15,9 +15,11 @@
   height: 100%;
   max-width: none;
   max-height: none;
+  padding: 0;
   transform: none;
   border: 0;
   border-radius: 0;
+  background: var(--media-bg);
 }
 
 .modal:fullscreen .comic-reader {
@@ -28,9 +30,33 @@
 }
 
 .modal:fullscreen .comic-viewport {
-  flex: 1;
+  position: absolute;
+  inset: 0;
   height: auto;
   min-height: 0;
+  border-radius: 0;
+  outline: none;
+}
+
+.modal:fullscreen .dialog-header,
+.modal:fullscreen .comic-reader-bar,
+.modal:fullscreen .comic-reader-error {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+}
+
+.modal:fullscreen .dialog-header,
+.modal:fullscreen .comic-reader-bar {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.modal:fullscreen:has(.dialog-header:hover, .dialog-header:focus-within,
+    .comic-reader-bar:hover, .comic-reader-bar:focus-within) :is(.dialog-header, .comic-reader-bar) {
+  opacity: 1;
 }
 
 .comic-reader-bar,

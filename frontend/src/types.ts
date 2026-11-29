@@ -12,6 +12,7 @@ export type TelegramScanRule = {
   interval: number;
 };
 export type Settings = {
+  comic_remember_progress?: boolean;
   confirm_removal: boolean;
   privacy_mode: boolean;
   infinite_scroll?: boolean;

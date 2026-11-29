@@ -69,7 +69,6 @@ try {
     const comic = { ...image, id: 12, title: "夜航漫画", kind: "comic" };
     const alternateComic = { ...comic, id: 13, title: "晨航漫画" };
     const comicsOnly = new URLSearchParams(location.search).has("comic_fixture");
-    const comicProgress = {};
     const video = { ...image, id: 18, title: "旅行片段", kind: "video" };
     const photo = { ...image, id: 20, title: "山谷剪影" };
     const png =
@@ -118,6 +117,7 @@ try {
                 accent: "#397863",
                 username: "fixture",
                 privacy_mode: false,
+                comic_remember_progress: localStorage.getItem("fixture-comic-progress") !== "false",
                 confirm_removal: true,
               },
               has_credentials: true,
@@ -197,18 +197,24 @@ try {
           }
           if (action === "local_comic_get" || action === "local_comic_update") {
             const { id } = payload;
-            if (typeof payload.page === "number") comicProgress[id] = payload.page;
+            const remember = localStorage.getItem("fixture-comic-progress") !== "false";
+            if (remember && typeof payload.page === "number") localStorage.setItem(`fixture-page-${id}`, String(payload.page));
             return response({
               id, title: id === 12 ? comic.title : alternateComic.title,
               pages: Array.from({ length: 4 }, (_, i) => ({ id: String(i), name: `页 ${i + 1}` })),
-              page: comicProgress[id] ?? 0, rtl: false, cover: null,
+              page: Number(localStorage.getItem(`fixture-page-${id}`) ?? "0"), rtl: false, cover: null,
               reader_spread: localStorage.getItem("fixture-comic-spread") === "true",
+              remember_progress: remember,
             });
           }
           if (action === "local_comic_page") return response(png);
           if (action === "settings" && typeof payload.comic_spread === "boolean") {
             localStorage.setItem("fixture-comic-spread", String(payload.comic_spread));
             return response({ comic_spread: payload.comic_spread });
+          }
+          if (action === "settings" && typeof payload.comic_remember_progress === "boolean") {
+            localStorage.setItem("fixture-comic-progress", String(payload.comic_remember_progress));
+            return response(payload);
           }
           if (action === "local_group_change") {
             if (payload.operation === "undo") {
@@ -480,6 +486,11 @@ try {
   await reader.getByText("2–3 / 4").waitFor();
   await reader.getByRole("button", { name: "全屏", exact: true }).click();
   await page.waitForFunction(() => document.fullscreenElement?.getAttribute("role") === "dialog");
+  const fullscreenFillsViewport = () => page.evaluate(() => {
+    const frame = document.querySelector(".comic-viewport").getBoundingClientRect();
+    return frame.x === 0 && frame.y === 0 && frame.width === innerWidth && frame.height === innerHeight;
+  });
+  assert.equal(await fullscreenFillsViewport(), true);
   await reader.getByText("2–3 / 4").waitFor();
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.fullscreenElement);
@@ -490,6 +501,20 @@ try {
   await comicCard("晨航漫画").locator(".local-preview").click();
   await spread.waitFor();
   assert.equal(await spread.isChecked(), true);
+  await reader.getByRole("button", { name: "关闭弹窗" }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByRole("checkbox", { name: "记住漫画阅读进度" }).uncheck();
+  await page.reload();
+  await page.getByRole("button", { name: "进入测试媒体库" }).click();
+  await comicCard("夜航漫画").locator(".local-preview").click();
+  await reader.getByText("1 / 4").waitFor();
+  await reader.getByRole("button", { name: "下一页", exact: true }).click();
+  await reader.getByText("2–3 / 4").waitFor();
+  await reader.getByRole("button", { name: "关闭弹窗" }).click();
+  assert.equal(await request("local_comic_update"), undefined);
+  await comicCard("夜航漫画").locator(".local-preview").click();
+  await reader.getByText("1 / 4").waitFor();
   assert.deepEqual(errors, []);
   console.log("本地导入、预览、集合管理、跨库引用和 Telegram 消息卡片通过");
 } finally {

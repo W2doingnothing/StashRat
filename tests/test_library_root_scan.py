@@ -99,6 +99,21 @@ class LibraryRootScanTests(unittest.TestCase):
         self.assertEqual([page['id'] for page in state['pages']], [*order, 'chapter 1/3.png'])
         self.assertEqual((state['cover'], state['page']), (order[1], 1))
 
+    def test_disabling_comic_progress_preserves_last_saved_position(self):
+        self.service._libraries.update(self.library, scan_mode='comic')
+        book = self.folder / 'book'
+        for page, color in enumerate(('red', 'blue', 'green')):
+            self.png(book / f'{page}.png', color)
+        self.confirm(self.scan()[0])
+        identifier = self.entries()[0]['id']
+        update = lambda page: self.service.call('local_comic_update', {'id': identifier, 'page': page})['data']
+        self.assertEqual(update(2)['page'], 2)
+        self.assertTrue(self.service.call('settings', {'comic_remember_progress': False})['ok'])
+        self.assertEqual(update(1)['page'], 2)
+        self.assertFalse(self.service.call('local_comic_get', {'id': identifier})['data']['remember_progress'])
+        self.assertTrue(self.service.call('settings', {'comic_remember_progress': True})['ok'])
+        self.assertEqual(self.service.call('local_comic_get', {'id': identifier})['data']['page'], 2)
+
     def test_recursive_originals_relocation_file_operations_and_scan_exclusions(self):
         source = self.folder / 'sub' / 'picture.png'
         self.png(source, 'red')

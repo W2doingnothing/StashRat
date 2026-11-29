@@ -4,17 +4,19 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
 import time
 from urllib.parse import urlsplit,urlencode
 
 from .desktop_service import DesktopService
-from .runner import InstanceLock
+from .runner import InstanceAlreadyRunning, InstanceLock
 from .security import private_directory
 from .services.random_window import RandomFeedBridge
 from .services.settings import APP_ICONS, DEFAULT_APP_ICON
 from .services.window_size import DEFAULT_SIZE, MIN_SIZE, bind_window_size, read_window_size
+from .services.window_activation import activate_existing_window, register_window
 
 
 def allowed_navigation(url,expected):
@@ -175,7 +177,15 @@ def main(data_dir=None,smoke=False):
     import webview
     home=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
     data=private_directory(data_dir or Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'X2TLocalVideo')
-    lock=InstanceLock(data/'instance.lock')
+    try:
+        lock=InstanceLock(data/'instance.lock')
+    except InstanceAlreadyRunning:
+        if activate_existing_window(data):
+            return 0
+        try:
+            lock=InstanceLock(data/'instance.lock')
+        except InstanceAlreadyRunning:
+            return 0
     service=None
     try:
         index=Path(__file__).resolve().parent/'web/index.html'
@@ -238,8 +248,11 @@ def main(data_dir=None,smoke=False):
         webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
         webview.settings['ALLOW_DOWNLOADS']=False
         blocked_navigation=[]
+        activation_requested = threading.Event()
         if os.name == 'nt':
             window.events.before_show += lambda: bind_window_size(window, size_path, preferred_size)
+            window.events.before_show += lambda: register_window(
+                window, data, tray.show if tray else activation_requested.set)
         window.events.before_show += lambda: install_navigation_guard(window, window.real_url, blocked_navigation.append)
         smoke_started=threading.Event()
         def loaded():
@@ -353,6 +366,12 @@ def main(data_dir=None,smoke=False):
                                      for value, minimum, limit in zip(preferred_size, MIN_SIZE, (area.Width, area.Height)))
                     report['window_size'] = (form.Width, form.Height) == expected
                     report['success'] = report['success'] and report['window_size']
+                if os.name == 'nt':
+                    launch = [sys.executable] if getattr(sys, 'frozen', False) else [sys.executable, '-m', 'local_video']
+                    repeat = subprocess.run([*launch, '--smoke-desktop', str(data)], timeout=10,
+                                            creationflags=subprocess.CREATE_NO_WINDOW, check=False)
+                    report['second_launch'] = repeat.returncode == 0 and activation_requested.wait(2)
+                    report['success'] = report['success'] and report['second_launch']
                 if playback_fixture_id is not None:
                     report['success']=report['success'] and all(
                         report[key].get('ok') is True for key in ('playback', 'random_feed'))

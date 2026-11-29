@@ -153,7 +153,7 @@ class DesktopService:
             'local_media_open': self._local.open, 'local_media_preview': self._local.preview,
             'local_media_link': self._local.link, 'local_media_relocate': self._local.relocate,
             'local_media_remove': self._local.remove, 'local_comic_get': self._comic_get,
-            'local_comic_page': self._local.comic_page, 'local_comic_update': self._local.comic_update,
+            'local_comic_page': self._local.comic_page, 'local_comic_update': self._comic_update,
             'cloud_status': self._cloud.status, 'cloud_login': self._cloud.login,
             'cloud_pick_upload': self._cloud.pick_upload, 'cloud_start_upload': self._cloud.start_upload,
             'cloud_jobs': self._cloud.jobs,
@@ -368,7 +368,13 @@ class DesktopService:
         return {**self._playback.issue(p,self._window.real_url or ''), **self._settings_service.playback_audio()}
 
     def _comic_get(self, p):
-        return {**self._local.comic_get(p), 'reader_spread': self._settings['comic_spread']}
+        return {**self._local.comic_get(p), 'reader_spread': self._settings['comic_spread'],
+                'remember_progress': self._settings['comic_remember_progress']}
+
+    def _comic_update(self, p):
+        if not self._settings['comic_remember_progress'] and 'page' in p:
+            p = {key: value for key, value in p.items() if key != 'page'}
+        return self._local.comic_update(p)
 
     def _launch_random_feed(self, p):
         if self._create_random_player is None:
