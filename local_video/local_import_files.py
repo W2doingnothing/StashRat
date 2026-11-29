@@ -101,7 +101,7 @@ def _open_file(path):
             raise ValueError('读取期间源文件发生变化')
 
 
-def _directory_files(root, recursive, cancel, limit=MAX_SCAN_ENTRIES, skip=None, on_error=None):
+def _directory_files(root, recursive, cancel, limit=MAX_SCAN_ENTRIES, skip=None, on_error=None, inventory=None):
     pending = [root]
     seen = 0
     while pending:
@@ -109,28 +109,41 @@ def _directory_files(root, recursive, cancel, limit=MAX_SCAN_ENTRIES, skip=None,
         current = pending.pop()
         selected = []
         try:
-            with os.scandir(_safe_path(current)) as entries:
-                for entry in entries:
-                    seen += 1
-                    if seen > limit:
-                        raise ValueError('目录内容过多，请分批导入')
-                    _cancel(cancel)
-                    path = Path(entry.path)
-                    if is_alias(path) or (skip and skip(path)):
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        if recursive:
-                            selected.append((path, True))
-                    elif entry.is_file(follow_symlinks=False):
-                        selected.append((path, False))
+            safe = _safe_path(current)
+            signature = _signature(safe.stat()) if inventory is not None else None
+            cached = inventory.get(current) if inventory is not None else None
+            if cached and cached[0] == signature:
+                _, count, selected = cached
+                seen += count
+                if seen > limit:
+                    raise ValueError('目录内容过多，请分批导入')
+            else:
+                start = seen
+                with os.scandir(safe) as entries:
+                    for entry in entries:
+                        seen += 1
+                        if seen > limit:
+                            raise ValueError('目录内容过多，请分批导入')
+                        _cancel(cancel)
+                        path = Path(entry.path)
+                        if is_alias(path) or (skip and skip(path)):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if recursive:
+                                selected.append((path, True))
+                        elif entry.is_file(follow_symlinks=False):
+                            selected.append((path, False))
+                selected.sort(key=lambda row: _natural_name(row[0].name))
+                if inventory is not None and signature == _signature(safe.stat()):
+                    inventory[current] = (signature, seen - start, selected)
         except OSError as exc:
             if not on_error:
                 raise
             on_error(current, exc)
-        for path, folder in reversed(sorted(selected, key=lambda row: _natural_name(row[0].name))):
+        for path, folder in reversed(selected):
             if folder:
                 pending.append(path)
-        for path, folder in sorted(selected, key=lambda row: _natural_name(row[0].name)):
+        for path, folder in selected:
             if not folder:
                 yield path
 
@@ -315,7 +328,8 @@ def scan(paths, kind, recursive=False, batch=False, cancel=None, on_error=None):
                                bytes=info.st_size, extension=ext, pages=[])
 
 
-def scan_root(root, kind, include_loose, cancel, on_error, excluded_path, on_skipped):
+def scan_root(root, kind, include_loose, cancel, on_error, excluded_path, on_skipped,
+              *, unchanged=None, inventory=None):
     """Index a configured library without following links or expanding archives."""
     root = selected_path(root)
     if not root.is_dir():
@@ -327,7 +341,8 @@ def scan_root(root, kind, include_loose, cancel, on_error, excluded_path, on_ski
 
     page_folders = {}
     invalid_folders = set()
-    for path in _directory_files(root, True, cancel, skip=skip, on_error=on_error):
+    for path in _directory_files(root, True, cancel, skip=skip, on_error=on_error, inventory=inventory):
+        _cancel(cancel)
         extension = _extension(path)
         image = extension in IMAGE_EXTENSIONS
         if not image and extension not in (COMIC_EXTENSIONS if kind == 'comic' else VIDEO_EXTENSIONS):
@@ -336,6 +351,8 @@ def scan_root(root, kind, include_loose, cancel, on_error, excluded_path, on_ski
             on_skipped()
             continue
         try:
+            if unchanged and (kind != 'comic' or not image) and unchanged(path):
+                continue
             if kind == 'media':
                 yield dict(path=str(path),kind='image' if image else 'video',title=path.stem,
                            bytes=_safe_path(path).stat().st_size,extension=extension,pages=[])

@@ -88,7 +88,7 @@ ACTIONS={
     'clear_previews':{},'preview':dict(job_id=JOB),'avatar':dict(id=ID),'cover':dict(id=ID),
     'local_pick':dict(kind=ID,selection=ID),
     'local_scan':dict(selection=ID,library_id=ID,kind=ID,storage=ID,recursive=B,batch=B),
-    'local_library_scan':dict(library_id=ID,include_loose=B),
+    'local_library_scan':dict(library_id=ID,include_loose=B,reconcile=B),
     'local_scan_exclusions':dict(library_id=ID),'local_scan_restore':dict(library_id=ID,id=JOB),
     'local_file_manage':dict(library_id=ID,id=JOB,location_id=JOB,name=S,move=B),
     'local_group_change':dict(library_id=ID,operation=ID,group_id=I,target_id=I,

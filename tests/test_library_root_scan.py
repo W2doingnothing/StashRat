@@ -10,6 +10,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from local_video.desktop_service import DesktopService
+from local_video.local_import_files import fingerprint
 
 
 class LibraryRootScanTests(unittest.TestCase):
@@ -49,6 +50,55 @@ class LibraryRootScanTests(unittest.TestCase):
         self.local.start({'id': job})
         return self.wait(job, 'completed')
 
+    def test_incremental_scan_skips_existing_and_reoffers_unconfirmed_media(self):
+        old = self.folder / 'nested' / 'already.png'
+        self.png(old, 'red')
+        self.confirm(self.scan()[0])
+        new = self.folder / 'nested' / 'new.png'
+        self.png(new, 'blue')
+        with patch('local_video.services.local_library.fingerprint', wraps=fingerprint) as hashed:
+            job, preview = self.scan()
+            self.assertEqual([row['title'] for row in preview['items']], ['new'])
+            self.assertEqual([call.args[0] for call in hashed.call_args_list], [new])
+        self.local.cancel({'id': job})
+        self.local.scan_inventories.clear()
+        job, preview = self.scan()
+        self.assertEqual([row['title'] for row in preview['items']], ['new'])
+        self.confirm(job)
+        self.assertEqual(self.scan()[1]['items'], [])
+        self.assertEqual(self.scan(reconcile=True)[1]['missing'], 0)
+
+    def test_drive_root_requires_an_explicit_subfolder(self):
+        volume = Path(self.folder.anchor)
+        self.png(self.folder / 'picked.png', 'red')
+        library = self.service._libraries.get(self.library)
+        with patch.object(self.service._libraries, 'get', return_value={**library, 'path': str(volume)}), \
+                patch.object(self.service._native, 'choose_folder', side_effect=[None, str(volume), str(self.folder)]):
+            self.assertIsNone(self.local.scan_library({'library_id': self.library}))
+            with self.assertRaisesRegex(ValueError, '子文件夹'):
+                self.local.scan_library({'library_id': self.library})
+            _, preview = self.scan()
+            self.assertEqual([row['title'] for row in preview['items']], ['picked'])
+
+    def test_incremental_comic_append_retains_order_cover_and_entry(self):
+        self.service._libraries.update(self.library, scan_mode='comic')
+        book = self.folder / 'book'
+        self.png(book / 'chapter 1' / '1.png', 'red')
+        self.png(book / 'chapter 1' / '2.png', 'blue')
+        self.confirm(self.scan()[0])
+        identifier = self.entries()[0]['id']
+        order = ['chapter 1/2.png', 'chapter 1/1.png']
+        self.local.comic_update({'id': identifier, 'order': order, 'cover': order[1], 'page': 1})
+        self.assertEqual(self.scan()[1]['items'], [])
+        self.png(book / 'chapter 1' / '3.png', 'green')
+        job, preview = self.scan()
+        self.assertEqual([row['update_pages'] for row in preview['items']], [1])
+        self.confirm(job)
+        self.assertEqual([item['id'] for item in self.entries()], [identifier])
+        state = self.local.comic_get({'id': identifier})
+        self.assertEqual([page['id'] for page in state['pages']], [*order, 'chapter 1/3.png'])
+        self.assertEqual((state['cover'], state['page']), (order[1], 1))
+
     def test_recursive_originals_relocation_file_operations_and_scan_exclusions(self):
         source = self.folder / 'sub' / 'picture.png'
         self.png(source, 'red')
@@ -66,7 +116,7 @@ class LibraryRootScanTests(unittest.TestCase):
 
         renamed = source.with_name('moved.png')
         source.rename(renamed)
-        job, status = self.scan()
+        job, status = self.scan(reconcile=True)
         self.assertEqual(status['already'], 1)
         self.assertEqual(status['missing'], 1)
         self.confirm(job)
@@ -125,7 +175,7 @@ class LibraryRootScanTests(unittest.TestCase):
         self.assertTrue((self.folder / '分类' / '新书' / 'extra.cbz').is_file())
         self.assertTrue(next(item for item in self.entries() if item['title'] == 'extra')['locations'][0]['manageable'])
         loose_job, preview = self.scan(include_loose=True)
-        self.assertEqual({i['title'] for i in preview['items']}, {'新书', '另一本', 'extra', 'library'})
+        self.assertEqual({i['title'] for i in preview['items']}, {'library'})
         self.confirm(loose_job)
         loose = next(item for item in self.entries() if item['title'] == 'library')
         self.assertFalse(loose['locations'][0]['manageable'])

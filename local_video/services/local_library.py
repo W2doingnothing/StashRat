@@ -31,6 +31,7 @@ class LocalLibraryService:
         self.preview_cache = None
         self.picks = OrderedDict()
         self.jobs = OrderedDict()
+        self.scan_inventories = OrderedDict()
         self.lock = threading.RLock()
         self.preview_slots = threading.BoundedSemaphore(3)
         self.reader_slots = threading.BoundedSemaphore(2)
@@ -78,10 +79,19 @@ class LocalLibraryService:
         root = selected_path(library['path'])
         if not root.is_dir():
             raise ValueError('媒体库目录不可用')
+        folder = root
+        if root == Path(root.anchor):
+            picked = self.native.choose_folder()
+            if not picked:
+                return None
+            folder = selected_path(picked)
+            if root not in folder.parents or not folder.is_dir():
+                raise ValueError('请选择媒体库盘符内的具体子文件夹')
         with self.lock:
             return self.begin_scan(library['id'], dict(
                 kind=library.get('scan_mode','media'),storage='reference',library_scan=True,
-                include_loose=p.get('include_loose',False)), (root,))
+                library_root=root, reconcile=p.get('reconcile',False),
+                include_loose=p.get('include_loose',False)), (folder,))
 
     def begin_scan(self, library, options, paths):
         if any(j['stage'] in ('scanning','importing') for j in self.jobs.values()):
@@ -96,9 +106,9 @@ class LocalLibraryService:
         self.launch(job, self.do_scan)
         return {'id': identifier}
 
-    def protected_downloads(self, root):
+    def protected_downloads(self, root, output=None):
         paths, digests = set(), set()
-        for row in self.collection.rows('SELECT * FROM jobs WHERE output=?', (str(root),)):
+        for row in self.collection.rows('SELECT * FROM jobs WHERE output=?', (str(output or root),)):
             if row.get('sha256'):
                 digests.add(row['sha256'])
             for value in (row.get('local_path'), row.get('relocation_source')):
@@ -118,7 +128,7 @@ class LocalLibraryService:
 
     def validate_scan_target(self, job, library):
         if job['options'].get('library_scan') and (
-                selected_path(library['path']) != job['paths'][0]
+                selected_path(library['path']) != job['options']['library_root']
                 or library.get('scan_mode','media') != job['options']['kind']):
             raise ValueError('媒体库路径或扫描模式已更改，请重新扫描')
 
@@ -127,6 +137,7 @@ class LocalLibraryService:
         paths = job['paths']
         seen = set()
         directory_scan = p.get('library_scan', False)
+        incremental = directory_scan and not p['reconcile']
 
         def scan_error(path, exc):
             with self.lock:
@@ -142,25 +153,62 @@ class LocalLibraryService:
 
         try:
             protected_hashes = set()
+            known = {}
             if directory_scan:
-                protected_paths, protected_hashes = self.protected_downloads(paths[0])
+                protected_paths, protected_hashes = self.protected_downloads(paths[0], p['library_root'])
+                inventory = None
+                key = (job['library'], paths[0])
+                if incremental:
+                    known = self.collection.scan_locations(job['library'])
+                    inventory = self.scan_inventories.setdefault(key, {})
+                    self.scan_inventories.move_to_end(key)
+                    if len(self.scan_inventories) > 4:
+                        self.scan_inventories.popitem(last=False)
+                else:
+                    self.scan_inventories.pop(key, None)
+
+                def unchanged(path):
+                    row = known.get(path_key(path))
+                    if not row or row['directory'] or is_alias(path):
+                        return False
+                    if json.dumps(file_signature(path)) != row['sig']:
+                        return False
+                    with self.lock:
+                        job['excluded' if row['excluded'] else 'already'] += 1
+                    return True
+
                 source = scan_root(paths[0],p['kind'],p['include_loose'],job['cancel'],scan_error,
-                                   protected_paths.__contains__,skip)
-                missing = sum(self.collection.state(row) != 'available' for row in self.collection.rows(
-                    """SELECT l.* FROM local_locations l JOIN local_memberships m ON m.entry=l.entry
-                       WHERE l.owner=? AND m.library=?""", (job['library'],job['library'])))
-                with self.lock:
-                    job['missing'] = missing
+                                   protected_paths.__contains__,skip, unchanged=unchanged if incremental else None,
+                                   inventory=inventory)
+                if not incremental:
+                    missing = sum(self.collection.state(row) != 'available' for row in self.collection.rows(
+                        """SELECT l.* FROM local_locations l JOIN local_memberships m ON m.entry=l.entry
+                           WHERE l.owner=? AND m.library=?""", (job['library'],job['library'])))
+                    with self.lock:
+                        job['missing'] = missing
             else:
                 source = scan(paths,p['kind'],p.get('recursive',False),p.get('batch',False),job['cancel'],scan_error)
             for item in source:
                 if job['cancel'].is_set():
                     raise Paused('扫描已取消')
+                path = Path(item['path'])
+                update = None
+                previous = known.get(path_key(path))
+                if previous and previous['directory'] and item['kind'] == 'comic':
+                    if previous['excluded']:
+                        skip()
+                        continue
+                    before = {page['id']: page['size'] for page in json.loads(previous['pages'])}
+                    after = {page['id']: page['size'] for page in item['pages']}
+                    if not before.items() < after.items():
+                        with self.lock:
+                            job['already'] += 1
+                        continue
+                    update = (previous['entry'], previous['digest'], len(after) - len(before))
                 with self.lock:
                     if job['total'] >= 25000:
                         raise ValueError('本次导入超过 25000 项，请分批选择')
                     job['total'] += 1
-                path = Path(item['path'])
                 identifier = uuid4().hex
                 try:
                     signature = file_signature(path)
@@ -192,7 +240,7 @@ class LocalLibraryService:
                 needs_copy = p['storage'] == 'copy' and first and not self.managed_copy(prior, job['library'])
                 with self.lock:
                     job['entries'][identifier] = dict(item, id=identifier, duplicate=duplicate, digest=content_hash,
-                                                      signature=signature, approved=approved)
+                                                      signature=signature, approved=approved, comic_update=update)
                     job['done'] += 1
                     job['duplicate'] += int(duplicate)
                     job['already'] += int(already)
@@ -224,7 +272,8 @@ class LocalLibraryService:
                                       'already','missing','excluded')} | dict(
                 failed=len(job['failures']), failures=job['failures'][:500],
                 retryable=retryable,
-                items=[{k: item[k] for k in ('id','title','kind','bytes','duplicate')}
+                items=[{k: item[k] for k in ('id','title','kind','bytes','duplicate')} |
+                       ({'update_pages': item['comic_update'][2]} if item['comic_update'] else {})
                        for item in list(job['entries'].values())[:500]])
 
     def start(self, p):
@@ -283,7 +332,8 @@ class LocalLibraryService:
 
     def do_import(self, job):
         try:
-            protected = self.protected_downloads(job['paths'][0]) if job['options'].get('library_scan') else None
+            protected = (self.protected_downloads(job['paths'][0], job['options']['library_root'])
+                         if job['options'].get('library_scan') else None)
         except Exception as exc:
             with self.lock:
                 job['error'], job['stage'] = self.public_error(exc), 'failed'
@@ -330,7 +380,10 @@ class LocalLibraryService:
                 entry = self.collection.by_digest(item['kind'],item['digest'])
                 if entry and self.collection.excluded(library['id'],entry['id']):
                     return
-            self.collection.add(item,item['digest'],path,item['approved'],library['id'],scanned,scanned)
+            if item['comic_update']:
+                self.collection.append_comic_pages(library['id'], path, item)
+            else:
+                self.collection.add(item,item['digest'],path,item['approved'],library['id'],scanned,scanned)
             return
         prior = self.collection.by_digest(item['kind'], item['digest'])
         if self.managed_copy(prior, library['id']):

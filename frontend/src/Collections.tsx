@@ -383,7 +383,7 @@ export function Collections({
               </Button>
               {onScan && (
                 <Button size="sm" disabled={!l.online} onClick={() => onScan(l)}>
-                  扫描此库
+                  扫描新增
                 </Button>
               )}
             </div>

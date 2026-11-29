@@ -121,6 +121,7 @@ type ImportJob = {
     kind: Kind;
     bytes: number;
     duplicate: boolean;
+    update_pages?: number;
   }[];
   error?: string;
   failures?: { id: string; title: string; error: string }[];
@@ -250,13 +251,14 @@ export function LocalImportDialog({
       if (choice) setPicked(choice);
     });
   }
-  function scan() {
+  function scan(reconcile = false) {
     if (!scanCurrentPath && !picked) return;
     void perform(async () => {
       const result = scanCurrentPath
-        ? await call<{ id: string }>("local_library_scan", {
+        ? await call<{ id: string } | null>("local_library_scan", {
             library_id: library.id,
             include_loose: library.scan_mode === "comic" && includeLoose,
+            ...(reconcile ? { reconcile: true } : {}),
           })
         : await call<{ id: string }>("local_scan", {
             selection: picked?.id,
@@ -266,7 +268,7 @@ export function LocalImportDialog({
             recursive: selectionMode === "folder" && recursive,
             batch: kind === "comic" && selectionMode === "folder" && batch,
           });
-      setId(result.id);
+      if (result) setId(result.id);
     });
   }
   function start(retry = false, itemId?: string) {
@@ -303,6 +305,7 @@ export function LocalImportDialog({
               <strong>{library.scan_mode === "comic" ? "漫画" : "图片 / 视频"}</strong>
               <PrivateText compact text={library.path} />
             </div>
+            {/^[a-z]:[\\/]*$/i.test(library.path) && <p>扫描时请选择盘符内的具体文件夹。</p>}
             {library.scan_mode === "comic" && (
               <label className="local-check">
                 <input
@@ -315,7 +318,13 @@ export function LocalImportDialog({
               </label>
             )}
             <div className="local-actions">
-              <Button disabled={busy || !library.online} onClick={scan}>开始扫描</Button>
+              <Button disabled={busy || !library.online} onClick={() => scan()}>扫描新增</Button>
+              <details>
+                <summary>更多</summary>
+                <Button variant="outline" disabled={busy || !library.online} onClick={() => scan(true)}>
+                  重新核对目录
+                </Button>
+              </details>
             </div>
           </>
         ) : !id ? (
@@ -404,7 +413,7 @@ export function LocalImportDialog({
               )}
             </div>
             <div className="local-actions">
-              <Button disabled={!picked || busy} onClick={scan}>
+              <Button disabled={!picked || busy} onClick={() => scan()}>
                 扫描
               </Button>
             </div>
@@ -463,12 +472,13 @@ export function LocalImportDialog({
                     <PrivateText compact text={item.title} />
                     <span>
                       {kindLabel[item.kind] || item.kind} · {bytes(item.bytes)}
-                      {item.duplicate ? " · 重复" : ""}
+                      {item.update_pages ? ` · 新增 ${item.update_pages} 页` : item.duplicate ? " · 重复" : ""}
                     </span>
                   </li>
                 ))}
               </ul>
             )}
+            {scanCurrentPath && stage === "preview" && !candidateCount && <p>没有待导入的新增内容。</p>}
             {!!status?.failures?.length && (
               <ul className="local-import-list">
                 {status.failures.map((item, index) => (

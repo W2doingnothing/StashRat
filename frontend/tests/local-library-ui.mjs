@@ -248,10 +248,12 @@ try {
   await editLibrary.getByRole("button", { name: "保存媒体库" }).click();
   await editLibrary.waitFor({ state: "hidden" });
   assert.equal((await request("library_update")).scan_mode, "comic");
-  await libraryCard.getByRole("button", { name: "扫描此库" }).click();
+  await libraryCard.getByRole("button", { name: "扫描新增" }).click();
   const scanLibrary = page.getByRole("dialog", { name: "扫描 测试媒体库" });
+  await scanLibrary.getByText("更多", { exact: true }).click();
+  await scanLibrary.getByRole("button", { name: "重新核对目录" }).waitFor();
   await scanLibrary.getByLabel("将根目录的散图合成一本漫画").check();
-  await scanLibrary.getByRole("button", { name: "开始扫描" }).click();
+  await scanLibrary.getByRole("button", { name: "扫描新增" }).click();
   await scanLibrary.getByText("确认导入", { exact: true }).waitFor();
   assert.deepEqual(await request("local_library_scan"), {
     library_id: "main",

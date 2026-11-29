@@ -86,6 +86,36 @@ class LocalCollection:
     def by_digest(self, kind, digest):
         return self.one('SELECT * FROM local_entries WHERE kind=? AND digest=?', (kind, digest))
 
+    def scan_locations(self, library):
+        return {row['path_key']: row for row in self.rows("""
+            SELECT l.entry,l.path_key,l.directory,l.sig,e.digest,e.pages,x.entry IS NOT NULL AS excluded
+            FROM local_locations l JOIN local_entries e ON e.id=l.entry
+            LEFT JOIN local_memberships m ON m.entry=l.entry AND m.library=?
+            LEFT JOIN local_scan_exclusions x ON x.entry=l.entry AND x.library=?
+            WHERE m.entry IS NOT NULL OR x.entry IS NOT NULL
+            """, (library, library))}
+
+    def append_comic_pages(self, library, path, item):
+        identifier, digest, _ = item['comic_update']
+        with self.lock, self.db:
+            entry = self.entry(identifier)
+            location = self.one("""SELECT l.id FROM local_locations l
+                JOIN local_memberships m ON m.entry=l.entry WHERE l.entry=? AND l.path_key=? AND m.library=?
+                """, (identifier, path_key(path), library))
+            if entry['kind'] != 'comic' or entry['digest'] != digest or not location:
+                raise ValueError('漫画记录已更改，请重新扫描')
+            if len(self.location_rows(identifier)) != 1 or self.by_digest('comic', item['digest']):
+                raise ValueError('此漫画存在多个文件位置或相同版本，无法直接更新')
+            existing = [page['id'] for page in json.loads(entry['pages'])]
+            order = json.loads(entry['page_order']) or existing
+            old_pages = set(existing)
+            order.extend(page['id'] for page in item['pages'] if page['id'] not in old_pages)
+            self.db.execute("""UPDATE local_entries SET digest=?,bytes=?,pages=?,page_order=? WHERE id=?""",
+                            (item['digest'], item['bytes'], json.dumps(item['pages'], ensure_ascii=False),
+                             json.dumps(order, ensure_ascii=False), identifier))
+            self.db.execute('UPDATE local_locations SET sig=? WHERE id=?',
+                            (json.dumps(file_signature(path)), location['id']))
+
     def add(self, item, digest, path, root, library, managed, scanned=False, model_content=None):
         if item['kind'] != 'comic' and model_content is None:
             model = self.store.model
