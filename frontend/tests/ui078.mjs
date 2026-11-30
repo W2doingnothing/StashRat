@@ -92,6 +92,10 @@ try {
       })),
     }));
     window.__requests = [];
+    const profiles = { active: "first", accounts: [
+      { id: "first", username: "fixture", configured: true },
+      { id: "second", username: "alternate", configured: true },
+    ] };
     window.pywebview = {
       api: {
         async call(action, p = {}) {
@@ -105,10 +109,11 @@ try {
                   theme: "light",
                   accent: "#397863",
                   privacy_mode: false,
-                  username: "fixture",
+                  username: profiles.accounts.find(({ id }) => id === profiles.active)?.username ?? "",
                   confirm_removal: true,
                 },
                 has_credentials: true,
+                x_profiles: structuredClone(profiles),
                 credential_error: "",
                 libraries: [library],
                 default_library: "main",
@@ -133,6 +138,14 @@ try {
                 image_count: 0,
               },
             };
+          if (action === "x_account_save") {
+            profiles.accounts.push({ id: "third", username: p.username, configured: true });
+            return { ok: true, data: true };
+          }
+          if (action === "x_account_select") {
+            profiles.active = p.id;
+            return { ok: true, data: true };
+          }
           return { ok: true, data: null };
         },
       },
@@ -143,13 +156,14 @@ try {
   await page.getByRole("button", { name: "同步点赞", exact: true }).click();
   const sync = page.getByRole("dialog", { name: "同步点赞", exact: true });
   await sync.getByLabel("同步范围").selectOption("all");
+  await sync.getByLabel("推特账号").selectOption("second");
   await sync.getByRole("button", { name: "开始同步", exact: true }).click();
   await sync.waitFor({ state: "hidden" });
   assert.deepEqual(
     await page.evaluate(
       () => window.__requests.filter((r) => r.action === "start").at(-1).p,
     ),
-    { mode: "all", library_id: "main" },
+    { mode: "all", library_id: "main", x_account_id: "second" },
   );
   await page.getByRole("button", { name: "链接下载", exact: true }).click();
   await page.getByLabel("推文链接").fill("https://x.com/fixture/status/123");
@@ -163,6 +177,17 @@ try {
     ),
     "link",
   );
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "账号与下载", exact: true }).click();
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const accountEditor = page.getByRole("dialog", { name: "添加推特账号" });
+  await accountEditor.getByLabel("推特用户名").fill("third");
+  await accountEditor.getByLabel("auth_token").fill("fixture-cookie");
+  await accountEditor.getByLabel("ct0", { exact: true }).fill("fixture-csrf");
+  await accountEditor.getByRole("button", { name: "保存账号" }).click();
+  const newAccount = page.getByRole("listitem").filter({ hasText: "@third" });
+  await newAccount.getByRole("button", { name: "设为默认" }).click();
+  await newAccount.getByText("默认账号").waitFor();
   await page.getByRole("button", { name: "总览", exact: true }).click();
   await page
     .getByRole("button", { name: "进入合成布局库", exact: true })

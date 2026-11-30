@@ -2179,7 +2179,7 @@ function Workspace() {
                     settings={data.settings}
                     save={save}
                     action={action}
-                    hasCredentials={data.has_credentials}
+                    profiles={data.x_profiles}
                   />
                 )}
               </>
@@ -2220,6 +2220,7 @@ function Workspace() {
           transition={transition}
           hasCredentials={data.has_credentials}
           username={data.settings.username}
+          profiles={data.x_profiles}
           configure={() => {
             setAdding(null);
             navigate("settings");

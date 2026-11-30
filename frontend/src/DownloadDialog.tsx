@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { bytes, type Action } from "./Preferences";
-import type { Library } from "./types";
+import type { Library, XProfiles } from "./types";
 
 export type DownloadMode = "likes" | "link" | null;
 export function DownloadDialog({
@@ -16,6 +16,7 @@ export function DownloadDialog({
   transition,
   hasCredentials,
   username,
+  profiles,
   configure,
   downloaded,
 }: {
@@ -29,17 +30,21 @@ export function DownloadDialog({
   transition: boolean;
   hasCredentials: boolean;
   username: string;
+  profiles?: XProfiles;
   configure: () => void;
   downloaded: () => void;
 }) {
   const [url, setUrl] = useState(""),
-    [range, setRange] = useState("latest");
+    [range, setRange] = useState("latest"),
+    [accountId, setAccountId] = useState("");
   useEffect(() => {
     setUrl("");
     setRange("latest");
-  }, [mode]);
+    setAccountId(profiles?.active ?? "");
+  }, [mode, profiles?.active]);
   const ready = !!library && !!current?.online && !busy && !transition;
-  const account = hasCredentials && !!username;
+  const selected = profiles?.accounts.find((item) => item.id === accountId);
+  const account = selected ? selected.configured && Boolean(selected.username) : hasCredentials && Boolean(username);
   return (
     <Modal
       open={mode !== null}
@@ -50,10 +55,12 @@ export function DownloadDialog({
         onSubmit={async (e) => {
           e.preventDefault();
           if (!ready || (mode === "likes" ? !account : !url.trim())) return;
-          const payload =
-            mode === "likes"
+          const payload = {
+            ...(mode === "likes"
               ? { mode: range, library_id: library }
-              : { mode: "link", url: url.trim(), library_id: library };
+              : { mode: "link", url: url.trim(), library_id: library }),
+            ...(selected ? { x_account_id: selected.id } : {}),
+          };
           if (
             await action(
               "start",
@@ -66,13 +73,22 @@ export function DownloadDialog({
           }
         }}
       >
+        {!!profiles?.accounts.length && <label>推特账号
+          <select value={selected?.id ?? profiles.active} onChange={(event) => setAccountId(event.currentTarget.value)}>
+            {profiles.accounts.map((item) => <option key={item.id} value={item.id}>
+              {item.username ? `@${item.username.replace(/^@/, "")}` : "原有账号"}
+              {item.id === profiles.active ? "（默认）" : ""}
+              {!item.configured ? "（未配置）" : ""}
+            </option>)}
+          </select>
+        </label>}
         {mode === "likes" ? (
           <>
-            <p>
+            {!profiles?.accounts.length && <p>
               {username
                 ? `账号 @${username.replace(/^@/, "")}`
                 : "请先配置 X 账号"}
-            </p>
+            </p>}
             {!account && (
               <Button type="button" variant="outline" onClick={configure}>
                 设置账号与凭证

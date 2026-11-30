@@ -14,10 +14,10 @@ import {
   Pencil,
   Palette,
   SlidersHorizontal,
-  KeyRound,
   Unplug,
 } from "lucide-react";
-import type { Library, Settings, Payload } from "./types";
+import type { Library, Settings, Payload, XProfiles } from "./types";
+import { XAccounts } from "./XAccounts";
 import { call, desktop } from "./api";
 import { applyTheme, themeColors, contrast } from "./theme";
 import { appIcons, appIconUrl, resolveAppIcon } from "./app-icons";
@@ -688,39 +688,30 @@ export function AccountPanel({
   settings,
   save,
   action,
-  hasCredentials,
+  profiles,
 }: {
   settings: Settings;
   save: (p: Payload) => Promise<boolean>;
   action: Action;
-  hasCredentials: boolean;
+  profiles?: XProfiles;
 }) {
   const [draft, setDraft] = useState(settings),
-    [sizeUnit, setSizeUnit] = useState(1),
-    [auth, setAuth] = useState(""),
-    [ct0, setCt0] = useState(""),
-    [proxy, setProxy] = useState("");
+    [sizeUnit, setSizeUnit] = useState(1);
   useEffect(() => setDraft(settings), [settings]);
   return (
     <section className="settings-card">
       <h2>账号与下载</h2>
+      <XAccounts profiles={profiles} action={action} />
+      <hr />
       <form
         className="account-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const { username, quality, connections, max_mb, telegram_task_limit, telegram_concurrency, media_mode, request_strategy } = draft;
-          await save({ username, quality, connections, max_mb, telegram_task_limit: telegram_task_limit ?? 0,
+          const { quality, connections, max_mb, telegram_task_limit, telegram_concurrency, media_mode, request_strategy } = draft;
+          await save({ quality, connections, max_mb, telegram_task_limit: telegram_task_limit ?? 0,
             telegram_concurrency: telegram_concurrency ?? 1, media_mode, request_strategy });
         }}
       >
-        <label>
-          X 用户名
-          <input
-            value={draft.username}
-            onChange={(e) => setDraft({ ...draft, username: e.target.value })}
-            placeholder="用户名，不含 @"
-          />
-        </label>
         <div className="form-columns">
           <label>
             媒体类型
@@ -808,93 +799,6 @@ export function AccountPanel({
         <Button type="submit">保存下载设置</Button>
       </form>
       <hr />
-      <h3>
-        登录凭证{" "}
-        <span className="status success">
-          {hasCredentials ? "已保存" : "未配置"}
-        </span>
-      </h3>
-      <div className="account-form">
-        <label>
-          auth_token
-          <input
-            type="password"
-            value={auth}
-            autoComplete="off"
-            onChange={(e) => setAuth(e.target.value)}
-            placeholder="不回显已保存的凭证"
-          />
-        </label>
-        <label>
-          ct0
-          <input
-            type="password"
-            value={ct0}
-            autoComplete="off"
-            onChange={(e) => setCt0(e.target.value)}
-          />
-        </label>
-        <label>
-          代理地址
-          <input
-            type="password"
-            value={proxy}
-            autoComplete="off"
-            onChange={(e) => setProxy(e.target.value)}
-            placeholder="留空保留原配置"
-          />
-        </label>
-        <div className="row-actions">
-          <Button
-            onClick={async () => {
-              const p: Payload = {};
-              if (auth) p.auth_token = auth;
-              if (ct0) p.ct0 = ct0;
-              if (proxy) p.proxy = proxy;
-              if (await action("credentials", p, "凭证已加密保存")) {
-                setAuth("");
-                setCt0("");
-                setProxy("");
-              }
-            }}
-          >
-            <KeyRound size={15} />
-            保存凭证
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() =>
-              action("import_legacy", {}, "配置已导入并加密，旧文件保留")
-            }
-          >
-            导入已有配置
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() =>
-              action(
-                "credentials",
-                { proxy: "" },
-                "代理已禁用，后续任务使用直连",
-              )
-            }
-          >
-            禁用代理
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() =>
-              action(
-                "credentials",
-                { auth_token: "", ct0: "" },
-                "登录凭证已清除",
-              )
-            }
-          >
-            清除登录
-          </Button>
-        </div>
-      </div>
       <Button
         variant="outline"
         size="sm"

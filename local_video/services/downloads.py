@@ -51,9 +51,12 @@ class DownloadService:
     def start(self,p,*,automatic=False,scan_limit=None):
         if self.runtime.busy():raise ValueError('已有操作正在运行，请先暂停')
         mode=p.get('mode','continue');settings=self.run_settings(p.get('library_id'));source=None;force=None
+        account_id, accounts, credentials, username = self.settings.x_snapshot(p.get('x_account_id'))
+        settings.update(username=username, proxy=credentials.get('proxy', ''),
+                        _x_account_id=account_id, _x_accounts=accounts)
         if mode not in ('continue','link','latest','all','verify','force','enrich'):raise ValueError('下载操作无效')
         if mode in ('latest','all'):
-            if not self.settings.credentials.get('auth_token'):raise ValueError('请先保存或导入 X 登录凭证')
+            if not credentials.get('auth_token'):raise ValueError('请先保存或导入 X 登录凭证')
             source=likes_url(settings['username'])
         if scan_limit is not None and not Path(settings['output']).is_dir():
             raise ValueError('目标媒体库离线，请恢复后重试')
@@ -73,7 +76,7 @@ class DownloadService:
                 self.likes_result = {'state': 'ready' if result['phase'] == 'completed' else result['phase'],
                                      'found': result['discovered_media'], 'queued': result['queued'],
                                      'error': '' if result['phase'] == 'completed' else result['message']}
-        self.runtime.runner=self.runner_factory(self.store,settings,dict(self.settings.credentials),emit)
+        self.runtime.runner=self.runner_factory(self.store,settings,credentials,emit)
         kwargs={'source':source,'limit':50 if mode=='latest' else 0,'recheck':mode=='verify','force_id':force}
         if automatic:
             kwargs['automatic'] = True

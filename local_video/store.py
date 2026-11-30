@@ -44,6 +44,8 @@ class Store:
             self.db.execute('ALTER TABLE jobs ADD COLUMN force_download INTEGER DEFAULT 0')
             self.db.commit()
 
+        if 'x_account_id' not in {row[1] for row in self.db.execute('PRAGMA table_info(jobs)')}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN x_account_id TEXT NOT NULL DEFAULT ''")
         columns = {row[1] for row in self.db.execute('PRAGMA table_info(jobs)')}
         for name, default in [('media_type','video'),('extension','mp4'),('tweet_text',''),('preview_url','')]:
             if name not in columns:
@@ -141,11 +143,11 @@ class Store:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM jobs WHERE output=? AND state='completed' ORDER BY id DESC", (str(Path(output).resolve()),))]
 
-    def enqueue(self, video, output, quality, baseline=None):
+    def enqueue(self, video, output, quality, baseline=None, x_account_id=''):
         values = asdict(video)
         if video.media_type == "image":
             quality = "image"
-        values.update(output=str(Path(output).resolve()), quality=quality, updated=time.time())
+        values.update(output=str(Path(output).resolve()), quality=quality, updated=time.time(), x_account_id=x_account_id)
         with self.lock, self.db:
             if baseline is not None and self.ignore_versions.get(video.tweet_id,0) != baseline.get(video.tweet_id,0):
                 # Legacy ignore still queues newly discovered media for a later explicit continue.
@@ -155,9 +157,15 @@ class Store:
             if self.is_ignored(video.tweet_id):
                 return None
             self.db.execute("UPDATE jobs SET state='pending',local_path='',relocation_source='',bytes=0,sha256='',verification='',error='' WHERE tweet_id=? AND media_id=? AND output=? AND quality=? AND state='removed'", (video.tweet_id,video.media_id,values['output'],quality))
-            self.db.execute('''INSERT INTO jobs(tweet_id,media_id,author,url,source,width,height,output,quality,updated,media_type,extension,tweet_text,preview_url)
-                VALUES(:tweet_id,:media_id,:author,:url,:source,:width,:height,:output,:quality,:updated,:media_type,:extension,:tweet_text,:preview_url)
-                ON CONFLICT(tweet_id,media_id,output,quality) DO UPDATE SET url=excluded.url, updated=excluded.updated,
+            self.db.execute('''INSERT INTO jobs(tweet_id,media_id,author,url,source,width,height,output,quality,updated,media_type,extension,tweet_text,preview_url,x_account_id)
+                VALUES(:tweet_id,:media_id,:author,:url,:source,:width,:height,:output,:quality,:updated,:media_type,:extension,:tweet_text,:preview_url,:x_account_id)
+                ON CONFLICT(tweet_id,media_id,output,quality) DO UPDATE SET
+                url=CASE WHEN jobs.state='downloading' OR (jobs.state!='failed' AND jobs.x_account_id!=''
+                    AND jobs.x_account_id!=excluded.x_account_id) THEN jobs.url ELSE excluded.url END,
+                updated=excluded.updated,
+                x_account_id=CASE WHEN excluded.x_account_id!='' AND jobs.state NOT IN ('completed','downloading')
+                    AND (jobs.x_account_id='' OR jobs.state='failed')
+                    THEN excluded.x_account_id ELSE jobs.x_account_id END,
                 state=jobs.state, tweet_text=CASE WHEN excluded.tweet_text!='' THEN excluded.tweet_text ELSE jobs.tweet_text END, preview_url=CASE WHEN excluded.preview_url!='' THEN excluded.preview_url ELSE jobs.preview_url END''', values)
             self.catalog.upsert(video.tweet_id, video.author, video.author_id, video.display_name, video.avatar_url)
             return self.db.execute('SELECT id FROM jobs WHERE tweet_id=? AND media_id=? AND output=? AND quality=?', (video.tweet_id, video.media_id, values['output'], quality)).fetchone()[0]

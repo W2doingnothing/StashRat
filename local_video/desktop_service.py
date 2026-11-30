@@ -126,6 +126,9 @@ class DesktopService:
             'library_cover': self._media.set_cover,
             'settings': self._save_settings,
             'credentials': self._settings_service.update_credentials,
+            'x_account_save': self._settings_service.save_x_account,
+            'x_account_select': lambda p: self._settings_service.select_x_account(p['id']),
+            'x_account_remove': self._remove_x_account,
             'import_legacy': lambda p: self._settings_service.import_existing(),
             'choose_folder': lambda p: self._native.choose_folder(),
             'library_add': self._library_service.add, 'library_update': self._library_service.update,
@@ -224,6 +227,19 @@ class DesktopService:
             importing = any(job['stage'] in ('scanning', 'importing') for job in self._local.jobs.values())
         cloud_worker = self._cloud.worker
         return not importing and not (cloud_worker and cloud_worker.is_alive())
+
+    def _remove_x_account(self, p):
+        if self._downloads.downloading() or self._downloads.scanning_likes():
+            raise ValueError('请先暂停或完成当前推特下载')
+        identifier = p['id']
+        with self._store.lock:
+            pending = self._store.db.execute("""SELECT 1 FROM jobs
+                WHERE state IN ('pending','paused','downloading','failed')
+                  AND (x_account_id=? OR (x_account_id='' AND ?='legacy')) LIMIT 1""",
+                (identifier, identifier)).fetchone()
+        if pending:
+            raise ValueError('此账号还有未完成的推特任务')
+        return self._settings_service.select_x_account(identifier, remove=True)
 
     def _save_settings(self, request):
         previous_icon = self._settings['app_icon']

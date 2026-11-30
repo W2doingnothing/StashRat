@@ -42,6 +42,10 @@ export type Settings = {
   media_mode: string;
   request_strategy: string;
 };
+export type XProfiles = {
+  active: string;
+  accounts: { id: string; username: string; configured: boolean }[];
+};
 export type Library = {
   emoji?: string;
   scan_mode?: "media" | "comic";
@@ -155,6 +159,7 @@ export type Snapshot = {
   version: string;
   settings: Settings;
   has_credentials: boolean;
+  x_profiles?: XProfiles;
   credential_error: string;
   libraries: Library[];
   default_library: string | null;

@@ -57,6 +57,9 @@ class Runner:
         self.store = store
         self.settings = dict(settings)
         self.credentials = dict(credentials)
+        self.account_credentials = settings.get('_x_accounts', {})
+        self.secrets = (*self.credentials.values(), *(account.get(key, '') for account in self.account_credentials.values()
+                         for key in ('auth_token', 'ct0')))
         self.emit = emit
         self.cancel = threading.Event()
         self.ignore_baseline = self.store.ignore_snapshot()
@@ -75,7 +78,16 @@ class Runner:
             return bool(set(ids).intersection(self._active_jobs))
 
     def _message(self, text):
-        self.emit({'type': 'message', 'text': redact(text, self.credentials.values())})
+        self.emit({'type': 'message', 'text': redact(text, self.secrets)})
+
+    def _credentials_for(self, row):
+        identifier = row.get('x_account_id') or ('legacy' if 'legacy' in self.account_credentials else '')
+        if not identifier:
+            return self.credentials
+        account = self.account_credentials.get(identifier)
+        if account is None:
+            raise ValueError('该任务的推特账号已移除，请重新添加账号并重新扫描')
+        return {key: account.get(key, '') for key in ('auth_token', 'ct0')}
 
     def _place_download(self, row, cancel):
         manager = self.settings.get('_storage_guard')
@@ -162,7 +174,7 @@ class Runner:
                 if ('HTTP 403' not in str(exc) and 'HTTP 404' not in str(exc)) or cancel.is_set():
                     raise
                 self._message('媒体地址失效，正在重新解析此推文')
-                refreshed = next((v for v in discover(row['source'], self.credentials, self.settings.get('proxy', ''), cancel, quality=row['quality'], media_mode=row.get('media_type','video')) if v.media_id == row['media_id'] and v.media_type == row.get('media_type','video')), None)
+                refreshed = next((v for v in discover(row['source'], self._credentials_for(row), self.settings.get('proxy', ''), cancel, quality=row['quality'], media_mode=row.get('media_type','video')) if v.media_id == row['media_id'] and v.media_type == row.get('media_type','video')), None)
                 if not refreshed:
                     raise RuntimeError('无法重新解析对应视频') from None
                 validate_media_url(refreshed.url, row.get("media_type","video"))
@@ -191,13 +203,13 @@ class Runner:
             return 'successful'
         except Paused as exc:
             if self.store.get_many([job_id])[0]['state'] in ('removed','removing'): return 'skipped'
-            message=redact(str(exc),self.credentials.values())
+            message=redact(str(exc),self.secrets)
             self.store.set_state(job_id, 'completed' if recheck else 'paused', message, **({k: row[k] for k in ('bytes', 'sha256', 'verification')} if recheck else {}))
             if not self.cancel.is_set():self._message(message)
             self.emit({'type':'run_paused','text':message})
             return 'paused'
         except Exception as exc:
-            message = redact(str(exc), self.credentials.values())
+            message = redact(str(exc), self.secrets)
             self.store.set_state(job_id, 'completed' if recheck else 'failed', message, **({k: row[k] for k in ('bytes', 'sha256', 'verification')} if recheck else {}))
             self._message(message)
             return 'failed'
@@ -208,7 +220,7 @@ class Runner:
         try:
             existing = self.store.tweet_rows(row['tweet_id'])
             count = 0
-            for media in discover(row['source'], self.credentials, self.settings.get('proxy',''), self.cancel, media_mode='all'):
+            for media in discover(row['source'], self._credentials_for(row), self.settings.get('proxy',''), self.cancel, media_mode='all'):
                 for saved in existing:
                     if media.tweet_id == saved['tweet_id'] and media.media_id == saved['media_id'] and media.media_type == saved.get('media_type','video'):
                         self.store.update_metadata(saved['id'],media)
@@ -220,7 +232,7 @@ class Runner:
             self.emit({'type':'run_paused','text':'补全预览已暂停'})
         except Exception as exc:
             self._message(f'补全预览失败：{exc}')
-            self.emit({'type':'run_failed','text':redact(str(exc),self.credentials.values())})
+            self.emit({'type':'run_failed','text':redact(str(exc),self.secrets)})
         finally:
             self.emit({'type':'finished'})
 
@@ -254,7 +266,7 @@ class Runner:
                 try:outcomes[job_id]=future.result() or 'successful'
                 except Exception as exc:
                     outcomes[job_id]='failed'
-                    message=redact(str(exc),self.credentials.values())
+                    message=redact(str(exc),self.secrets)
                     self._message(message);self.emit({'type':'run_failed','text':message})
                 completed.add(job_id)
             futures.difference_update(finished)
@@ -292,7 +304,8 @@ class Runner:
                         key=(video.tweet_id,video.media_id,video.media_type)
                         if key in discovered_media:continue
                         discovered_media.add(key);discovered_tweets.add(video.tweet_id)
-                        job_id = self.store.enqueue(video, self.settings['output'], self.settings.get('quality', 'best'), baseline=self.ignore_baseline)
+                        job_id = self.store.enqueue(video, self.settings['output'], self.settings.get('quality', 'best'),
+                                                    baseline=self.ignore_baseline, x_account_id=self.settings.get('_x_account_id', ''))
                         if job_id is None:
                             skipped_discovery.add(('ignored',key));stats()
                             continue
@@ -319,7 +332,7 @@ class Runner:
             self.emit({'type':'run_paused','text':'已暂停；下次点继续未完成即可续传'})
         except Exception as exc:
             self._message(f'任务中断：{exc}')
-            self.emit({'type':'run_failed','text':redact(str(exc),self.credentials.values())})
+            self.emit({'type':'run_failed','text':redact(str(exc),self.secrets)})
         finally:
             collect_finished()
             stats()

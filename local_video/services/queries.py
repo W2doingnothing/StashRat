@@ -109,6 +109,7 @@ class QueryService:
                 'library_cards': self.groups is not None,
                 'library_storage': self.groups is not None,
                 'has_credentials':bool(self.settings.credentials.get('auth_token')),
+                'x_profiles':self.settings.x_accounts(),
                 'credential_error':self.settings.credential_error,'libraries':libraries,
                 'default_library':self.libraries.manager.default_id,'tag_options':tag_options,
                 'operation':self.runtime.operation.snapshot(),'busy':self.runtime.busy()}

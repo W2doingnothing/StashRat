@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 import threading
+from uuid import uuid4
 from ..policy import normalize_proxy, REQUEST_STRATEGIES
 from ..security import atomic_json, import_legacy, redact
 from .telegram_automation import telegram_scan_rules
@@ -24,6 +25,7 @@ DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent=
                 x_scan_library='', x_scan_interval=60, x_scan_limit=100)
 
 RANDOM_LIBRARY_LIMIT = 1000
+X_USERNAME = re.compile(r'[A-Za-z0-9_]{1,30}')
 
 
 def random_video_libraries(value):
@@ -89,7 +91,21 @@ class SettingsService:
         self.values.pop('proxy', None)
         self.values.pop('quality_label', None)
         self.credential_error = ''
-        try: self.credentials = self.vault.load()
+        self._x_profiles = None
+        try:
+            self.credentials = self.vault.load()
+            if not isinstance(self.credentials, dict):
+                raise ValueError('账号凭证格式无效')
+            if 'x_accounts' in self.credentials:
+                profiles = self.credentials
+                accounts = profiles['x_accounts']
+                if (not isinstance(accounts, dict) or 'active' not in profiles or any(not isinstance(account, dict) or
+                        set(account) - {'username', 'auth_token', 'ct0'} or
+                        not isinstance(account.get('username'), str) or any(not isinstance(account.get(key, ''), str)
+                            for key in ('auth_token', 'ct0')) for account in accounts.values()) or
+                        profiles.get('active', '') not in {*accounts, ''} or not isinstance(profiles.get('proxy', ''), str)):
+                    raise ValueError('账号凭证格式无效')
+                self._publish_x_profiles(profiles)
         except Exception:
             self.credentials = {}
             self.credential_error = '原有凭证无法解密，请重新导入；未覆盖原凭证'
@@ -98,7 +114,84 @@ class SettingsService:
         return {key:self.values[key] for key in DEFAULTS if key != 'video_volume'}
 
     def redact(self, value):
-        return redact(value, self.credentials.values())
+        _, accounts, credentials, _ = self.x_snapshot()
+        return redact(value, [*credentials.values(), *(account.get(key, '') for account in accounts.values()
+                            for key in ('auth_token', 'ct0'))])
+
+    def _legacy_account(self):
+        if not (self.values['username'] or self.credentials.get('auth_token') or self.credentials.get('ct0')):
+            return {}
+        return {'legacy': {'username': self.values['username'],
+                           **{key: self.credentials.get(key, '') for key in ('auth_token', 'ct0')}}}
+
+    def x_snapshot(self, identifier=None):
+        with self.lock:
+            accounts = self._x_profiles['x_accounts'] if self._x_profiles is not None else self._legacy_account()
+            active = self._x_profiles['active'] if self._x_profiles is not None else 'legacy' if accounts else ''
+            selected = identifier or active
+            if identifier and identifier not in accounts:
+                raise ValueError('找不到所选推特账号')
+            account = accounts.get(selected, {})
+            options = {key: dict(value) for key, value in accounts.items()}
+            credentials = {**self.credentials} if not identifier else {
+                'proxy': self.credentials.get('proxy', ''), **{key: account.get(key, '') for key in ('auth_token', 'ct0')}}
+            return selected, options, credentials, account.get('username', self.values['username'])
+
+    def x_accounts(self):
+        active, accounts, _, _ = self.x_snapshot()
+        return dict(active=active, accounts=[dict(id=key, username=value['username'],
+                    configured=bool(value.get('auth_token'))) for key,value in accounts.items()])
+
+    def _publish_x_profiles(self, profiles):
+        self._x_profiles = profiles
+        active = profiles['x_accounts'].get(profiles['active'], {})
+        self.credentials = {'proxy': profiles.get('proxy', ''),
+                            **{key: active.get(key, '') for key in ('auth_token', 'ct0')}}
+        self.values = {**self.values, 'username': active.get('username', '')}
+
+    def _write_x_profiles(self, accounts, active, proxy):
+        profiles = {'x_accounts': accounts, 'active': active, 'proxy': proxy}
+        try:
+            self.vault.save(profiles)
+        except Exception:
+            raise ValueError('无法加密保存推特账号') from None
+        self._publish_x_profiles(profiles)
+        self.credential_error = ''
+
+    def save_x_account(self, patch):
+        with self.lock:
+            if self.credential_error:
+                raise ValueError('请先恢复已有推特凭证')
+            active, accounts, credentials, _ = self.x_snapshot()
+            key = patch.get('id')
+            if key and key not in accounts:
+                raise ValueError('找不到所选推特账号')
+            username = patch['username'].strip().removeprefix('@')
+            if not X_USERNAME.fullmatch(username):
+                raise ValueError('推特用户名格式无效')
+            if any(other != key and account['username'].lstrip('@').casefold() == username.casefold()
+                   for other, account in accounts.items()):
+                raise ValueError('此推特账号已添加')
+            tokens = {**accounts.get(key, {})}
+            for field in ('auth_token', 'ct0'):
+                if field in patch:
+                    tokens[field] = patch[field].strip()
+            if not key and not tokens.get('auth_token'):
+                raise ValueError('请输入此账号的 auth_token')
+            key = key or ('legacy' if self._x_profiles is None and not accounts else uuid4().hex)
+            accounts[key] = {**tokens, 'username': username}
+            self._write_x_profiles(accounts, active or key, credentials.get('proxy', ''))
+            return True
+
+    def select_x_account(self, identifier, *, remove=False):
+        with self.lock:
+            active, accounts, credentials, _ = self.x_snapshot(identifier)
+            if remove:
+                del accounts[identifier]
+                current = self.x_accounts()['active']
+                active = current if current in accounts else next(iter(accounts), '')
+            self._write_x_profiles(accounts, active, credentials.get('proxy', ''))
+            return True
 
     def save(self, patch):
         with self.lock:
@@ -162,16 +255,30 @@ class SettingsService:
             raise ValueError('Telegram 同时下载文件数须为 1 到 4')
         if values['request_strategy'] not in REQUEST_STRATEGIES.values(): raise ValueError('请求策略无效')
         if not isinstance(values['username'],str) or values['username'] and not re.fullmatch(r'@?[A-Za-z0-9_]{1,30}',values['username']): raise ValueError('账号格式无效')
+        if self._x_profiles is not None and values['username'] != self.values['username']:
+            raise ValueError('请在推特账号列表中修改用户名')
         atomic_json(self.path,values)
         self.values = values
         return self.public()
 
     def update_credentials(self, patch):
+        with self.lock:
+            return self._update_credentials(patch)
+
+    def _update_credentials(self, patch):
         if not isinstance(patch,dict) or set(patch)-{'auth_token','ct0','proxy'}: raise ValueError('凭证格式无效')
         values = dict(self.credentials)
         for key,value in patch.items():
             if not isinstance(value,str) or len(value)>8192: raise ValueError('凭证格式无效')
             values[key] = normalize_proxy(value) if key=='proxy' else value.strip()
+        if self._x_profiles is not None:
+            active, accounts, _, _ = self.x_snapshot()
+            if active:
+                accounts[active] = {**accounts[active], **{key: values[key] for key in ('auth_token','ct0')}}
+            elif any(values[key] for key in ('auth_token','ct0')):
+                raise ValueError('请先添加推特账号')
+            self._write_x_profiles(accounts, active, values.get('proxy', ''))
+            return True
         try:
             self.vault.save(values)
         except Exception as exc:
@@ -185,6 +292,11 @@ class SettingsService:
         base = self.home if (self.home/'cookies.txt').exists() else self.home.parent
         values = import_legacy(base)
         if not values.get('auth_token'): raise ValueError('未在软件目录或上一级找到登录凭证')
+        if self._x_profiles is not None:
+            _, accounts, _, _ = self.x_snapshot()
+            name = values.get('username', '').lstrip('@')
+            key = next((key for key, account in accounts.items() if account['username'].casefold() == name.casefold()), None)
+            return self.save_x_account(dict(username=name, id=key, auth_token=values['auth_token'], ct0=values.get('ct0', '')))
         self.update_credentials({k:values.get(k,'') for k in ('auth_token','ct0','proxy')})
         self.save({'username':values.get('username','')})
         return True

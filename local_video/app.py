@@ -54,6 +54,11 @@ class App:
         except Exception:
             credentials = {}
             root.after(100, lambda: messagebox.showwarning('无法解密凭证', '保存的凭证不能由当前 Windows 用户解密，请重新导入。', parent=root))
+        self.x_profiles = credentials if 'x_accounts' in credentials else None
+        if self.x_profiles is not None:
+            active = self.x_profiles['x_accounts'].get(self.x_profiles['active'], {})
+            settings['username'] = active.get('username', '')
+            credentials = {**active, 'proxy': self.x_profiles.get('proxy', '')}
         self.username = tk.StringVar(value=settings.get('username', ''))
         self.proxy = tk.StringVar(value=credentials.get('proxy', ''))
         self.auth = tk.StringVar(value=credentials.get('auth_token', ''))
@@ -119,7 +124,19 @@ class App:
     def save(self, notify=True):
         try:
             settings = self._settings()
-            self.vault.save(self._credentials())
+            credentials = self._credentials()
+            if self.x_profiles is None:
+                self.vault.save(credentials)
+            else:
+                accounts = dict(self.x_profiles['x_accounts'])
+                active = self.x_profiles['active']
+                if active or settings['username'] or credentials['auth_token']:
+                    active = active or 'legacy'
+                    accounts[active] = {key: credentials[key] for key in ('auth_token', 'ct0')} | {
+                        'username': settings['username']}
+                profiles = {'x_accounts': accounts, 'active': active, 'proxy': credentials['proxy']}
+                self.vault.save(profiles)
+                self.x_profiles = profiles
             atomic_json(self.settings_file, {key: value for key, value in settings.items() if key != 'proxy'})
             self.shell.refresh_summary()
             if notify:
@@ -175,6 +192,12 @@ class App:
             self.total_text.set('准备任务…')
             self.file_text.set('等待文件…')
 
+    def _make_runner(self, settings):
+        if self.x_profiles is not None:
+            settings = {**settings, '_x_account_id': self.x_profiles['active'],
+                        '_x_accounts': self.x_profiles['x_accounts']}
+        return Runner(self.store, settings, self._credentials(), self.events.put)
+
     def start(self, mode):
         if self.worker and self.worker.is_alive():
             return
@@ -200,7 +223,7 @@ class App:
                 return
             self.rates.clear()
             self.discovering = bool(source)
-            self.runner = Runner(self.store, settings, self._credentials(), self.events.put)
+            self.runner = self._make_runner(settings)
             if (self.data_dir/'libraries.json').exists():
                 from .libraries import LibraryManager
                 self.runner.settings['_storage_guard']=LibraryManager(self.data_dir/'libraries.json')
@@ -238,7 +261,7 @@ class App:
         if not rows:
             return
         try:
-            self.runner = Runner(self.store, self._settings(), self._credentials(), self.events.put)
+            self.runner = self._make_runner(self._settings())
             self.discovering = False
             self._busy(True)
             self.status.set('正在补全此推文正文和封面；不新增下载')

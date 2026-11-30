@@ -103,7 +103,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.13 原型",
+    version: "0.8.14 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -1043,7 +1043,7 @@ const demo: Bridge = {
           l.id === p.id ? { ...l, online: !l.online } : l,
         );
         persist();
-      } else if (action === "credentials" || action === "import_legacy")
+      } else if (["credentials", "import_legacy", "x_account_save", "x_account_select", "x_account_remove"].includes(action))
         throw Error("原型不保存凭证，请在正式桌面版中配置");
       else data = true;
       return { ok: true, data: structuredClone(data) };
