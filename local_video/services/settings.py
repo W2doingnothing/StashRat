@@ -40,14 +40,17 @@ def overview_layout(value):
         if not isinstance(value,str) or len(value)>1024:
             raise ValueError()
         modules = json.loads(value)
-        if not isinstance(modules,list) or len(modules)!=3:
+        original = {'stats','recent','libraries'}
+        allowed = original | {'random','downloads'}
+        if not isinstance(modules,list) or len(modules) not in (3, 5):
             raise ValueError()
         for item in modules:
             if (not isinstance(item,dict) or item.keys() != {'id','visible','width'}
-                    or item['id'] not in ('stats','recent','libraries') or type(item['visible']) is not bool
+                    or not isinstance(item['id'], str) or item['id'] not in allowed or type(item['visible']) is not bool
                     or item['width'] not in ('half','full')):
                 raise ValueError()
-        if len({item['id'] for item in modules}) != 3:
+        ids = {item['id'] for item in modules}
+        if len(ids) != len(modules) or not original <= ids:
             raise ValueError()
     except ValueError:
         raise ValueError('总览布局无效') from None

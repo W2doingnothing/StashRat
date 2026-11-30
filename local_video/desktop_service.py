@@ -30,6 +30,7 @@ from .services.scheduler import DesktopScheduler, XLikesAutomation
 from .services.telegram import TelegramService
 from .services.telegram_automation import TelegramAutomation
 from .services.telegram_transport import TelegramTransportError
+from .services.overview import random_media, x_download_totals
 
 
 _STORAGE_WRITES = frozenset({
@@ -113,6 +114,10 @@ class DesktopService:
             'removal_retry': self._tools.retry_removal,
             'resources': self._queries.resources,
             'resource_overview': lambda p: self._queries.resources(p, overview=True),
+            'overview_random': lambda p: random_media(self._store, self._libraries, self._local.collection,
+                                                      min(3, max(1, p.get('limit', 3))), set(p.get('exclude', []))),
+            'overview_downloads': self._overview_downloads,
+            'saved_image': self._media.saved_image,
             'author_preferences': self._queries.author_preferences,
             'poll': lambda p: self._runtime.poll(),
             'tags_set': self._queries.set_tags, 'tag_rename': self._queries.rename_tag,
@@ -195,6 +200,7 @@ class DesktopService:
             if self._closed: raise ValueError('窗口正在关闭')
             if action in ('bootstrap', 'snapshot', 'library_cards', 'resources', 'resource_overview', 'library_refresh',
                           'preview', 'avatar', 'cover', 'cloud_status', 'cloud_login',
+                          'overview_random', 'overview_downloads', 'saved_image',
                           'local_media_preview', 'local_comic_page', 'library_migration_plan',
                           'library_migration_status') or (
                               isinstance(action, str) and action.startswith('tg_') and action not in _STORAGE_WRITES):
@@ -253,6 +259,11 @@ class DesktopService:
         except TelegramTransportError:
             # The account page can report the session error without stopping X automation.
             return False
+
+    def _overview_downloads(self, p):
+        states, active = x_download_totals(self._store)
+        return dict(x=states, x_ids=active, x_active=self._downloads.downloading(),
+                    telegram=self._telegram._queue.download_totals())
 
     def _scheduled_downloads(self, attempted):
         with self._lock:

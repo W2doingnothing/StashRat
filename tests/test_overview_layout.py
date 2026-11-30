@@ -48,3 +48,30 @@ class OverviewTests(unittest.TestCase):
             self.assertTrue(self.service.call('resource_overview',{'stats':False,'recent':False})['ok'])
             page.assert_not_called()
             summary.assert_not_called()
+
+    def test_random_media_supports_comics_and_respects_excluded_cards(self):
+        library = self.service._libraries.get()
+        folder = Path(library['path'])
+        folder.mkdir(parents=True, exist_ok=True)
+        from PIL import Image
+        for i, kind in enumerate(('image', 'movie', 'comic')):
+            path = folder / f'{kind}.png'
+            Image.new('RGB', (2, 2), (i, 0, 0)).save(path)
+            self.service._local.collection.add(
+                dict(kind='image' if kind != 'comic' else 'comic', title=kind, extension='png',
+                     bytes=path.stat().st_size, pages=[]), str(i), path, folder, library['id'], False)
+        sampled = self.service.call('overview_random', {'limit':3})['data']
+        self.assertEqual({item['title'] for item in sampled}, {'image','movie','comic'})
+        exclude = [item['key'] for item in sampled[:2]]
+        next_card = self.service.call('overview_random', {'limit':1, 'exclude':exclude})['data']
+        self.assertEqual(next_card, sampled[2:])
+
+    def test_overview_reports_pending_telegram_bytes_without_resuming_task(self):
+        library = self.service._libraries.get()
+        queue = self.service._telegram._queue
+        queue.set_manual_hold(True)
+        queue.add([dict(peer_id='saved:1', message_id='1', media_id='2', kind='video',
+                        extension='mp4', size=10240)], library['id'])
+        data = self.service.call('overview_downloads')['data']
+        self.assertEqual(data['telegram'], dict(states={'paused':1}, speed=0, remaining=10240, unknown=0))
+        self.assertFalse(data['x_active'])

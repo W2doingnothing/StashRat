@@ -103,7 +103,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.12 原型",
+    version: "0.8.13 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -354,6 +354,35 @@ const demo: Bridge = {
         });
         events.push({ type: "changed" });
         data = keys.length;
+      } else if (action === "overview_random") {
+        const excluded = new Set(p.exclude as string[] ?? []);
+        const cards = new Map<string, { key: string; id: number; source: string; kind: string;
+          title: string; library: string; platform: string }>();
+        for (const task of state.tasks) {
+          for (const media of task.media) {
+            const library = state.libraries.find((item) => item.path === media.output && item.online);
+            const key = `x:${task.id}:${media.media_id}`;
+            if (!library || media.state !== "completed" || excluded.has(key) || cards.has(key)) continue;
+            cards.set(key, { key, id: media.id, source: "x", kind: media.media_type,
+              title: task.title, library: library.name, platform: "X" });
+          }
+        }
+        const choices = [...cards.values()];
+        for (let i = choices.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [choices[i], choices[j]] = [choices[j], choices[i]];
+        }
+        data = choices.slice(0, Number(p.limit || 3));
+      } else if (action === "overview_downloads") {
+        const x: Record<string, number> = {};
+        const x_ids: number[] = [];
+        for (const task of state.tasks.filter((item) => !item.ignored)) {
+          for (const media of task.media) {
+            x[media.state] = (x[media.state] ?? 0) + 1;
+            if (media.state === "downloading") x_ids.push(media.id);
+          }
+        }
+        data = { x, x_ids, x_active: state.busy, telegram: { states: {}, speed: 0, remaining: 0, unknown: 0 } };
       } else if (action === "resources" || action === "resource_overview") {
         const all = resources();
         if (action === "resource_overview")

@@ -55,6 +55,9 @@ RANDOM_FEED_ACTIONS={
     'random_feed_close':{},
 }
 ACTIONS={
+    'overview_random':dict(limit=I,exclude=Field(list,items=str,max_length=8)),
+    'overview_downloads':{},
+    'saved_image':dict(job_id=JOB),
     'bootstrap':{},
     'snapshot':SNAPSHOT,
     'library_cards':dict(library_id=ID,query=S,tags=TAGS,untagged=B,offset=I,limit=I),

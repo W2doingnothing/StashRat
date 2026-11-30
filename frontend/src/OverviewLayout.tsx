@@ -7,6 +7,8 @@ const names = {
   stats: "媒体统计",
   recent: "最近添加",
   libraries: "媒体库",
+  random: "随机媒体",
+  downloads: "下载任务",
 } as const;
 
 type ModuleId = keyof typeof names;
@@ -17,13 +19,15 @@ const defaults: Module[] = [
   { id: "stats", visible: true, width: "full" },
   { id: "recent", visible: true, width: "full" },
   { id: "libraries", visible: true, width: "full" },
+  { id: "random", visible: true, width: "full" },
+  { id: "downloads", visible: true, width: "full" },
 ];
 
 export function parseOverviewLayout(value?: string): Module[] {
   if (!value) return defaults;
   try {
     const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed) || parsed.length !== defaults.length)
+    if (!Array.isArray(parsed) || ![3, defaults.length].includes(parsed.length))
       return defaults;
     const ids = new Set<ModuleId>();
     const result: Module[] = [];
@@ -35,7 +39,8 @@ export function parseOverviewLayout(value?: string): Module[] {
       ids.add(entry.id);
       result.push({ id: entry.id, visible: entry.visible, width: entry.width });
     }
-    return result;
+    if (!["stats", "recent", "libraries"].every((id) => ids.has(id as ModuleId))) return defaults;
+    return [...result, ...defaults.filter((item) => !ids.has(item.id))];
   } catch {
     return defaults;
   }

@@ -64,3 +64,12 @@ class MediaService:
             finally:image.close()
         except Exception:return None
         finally:self.preview_lock.release()
+
+    def saved_image(self,p):
+        from ..images import read_image
+        rows=self.store.get_many([p['job_id']])
+        if not rows or rows[0]['media_type']!='image' or rows[0]['state']!='completed':
+            raise ValueError('找不到已保存的图片')
+        with read_image(destination_for(rows[0]),size=(1600,1600)) as image, BytesIO() as buffer:
+            image.save(buffer,format='JPEG',quality=88)
+            return 'data:image/jpeg;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii')

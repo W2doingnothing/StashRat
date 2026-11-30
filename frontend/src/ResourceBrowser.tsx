@@ -11,6 +11,10 @@ import { PrivateText, usePrivateReveal } from "./Privacy";
 import { art } from "./art";
 import { bytes } from "./Preferences";
 import { OverviewLayout, parseOverviewLayout } from "./OverviewLayout";
+import { OverviewMedia } from "./OverviewMedia";
+import { OverviewDownloads } from "./OverviewDownloads";
+import type { Progress } from "./progress";
+import type { Operation } from "./types";
 import "./resources.css";
 export type ResourceKind = "all" | "video" | "image";
 type Overview = ResourcePage & { video_count?: number; image_count?: number };
@@ -117,6 +121,8 @@ export function ResourceBrowser({
   overviewLayout,
   onSaveLayout,
   librarySection,
+  progress,
+  operation,
 }: {
   libraries: Library[];
   kind: ResourceKind | null;
@@ -129,6 +135,8 @@ export function ResourceBrowser({
   overviewLayout?: string;
   onSaveLayout: (value: string) => Promise<boolean>;
   librarySection: ReactNode;
+  progress: Record<number, Progress>;
+  operation: Operation | null;
 }) {
   const play = usePlayback();
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -308,7 +316,8 @@ export function ResourceBrowser({
       aria-label={kind === null ? "收藏概览" : "所有资源"}
     >
       {kind === null ? (
-        active && <OverviewLayout layout={layout} modules={{ stats: statistics, recent, libraries: librarySection }}
+        active && <OverviewLayout layout={layout} modules={{ stats: statistics, recent, libraries: librarySection,
+          random: <OverviewMedia revision={revision} />, downloads: <OverviewDownloads progress={progress} operation={operation} /> }}
           onSave={onSaveLayout} />
       ) : (
         <>

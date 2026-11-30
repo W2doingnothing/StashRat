@@ -14,7 +14,7 @@ type Session = { url: string; token: string } & PlaybackAudio;
 type Request = { target: Target; sequence: number };
 type View = "loading" | "ready" | "manual" | "error";
 
-const PlaybackContext = createContext<((target: Target) => void) | null>(null);
+const PlaybackContext = createContext<((target: Target, onClose?: () => void) => void) | null>(null);
 
 export function usePlayback() {
   const play = useContext(PlaybackContext);
@@ -26,7 +26,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<Request | null>(null);
   const sequence = useRef(0);
   const opener = useRef<{ element: HTMLElement | null; scroll: number } | null>(null);
-  const play = useCallback((target: Target) => {
+  const afterClose = useRef<(() => void) | undefined>(undefined);
+  const play = useCallback((target: Target, onClose?: () => void) => {
+    afterClose.current = onClose;
     opener.current = {
       element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       scroll: window.scrollY,
@@ -37,7 +39,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const closed = sequence.current;
     const prior = opener.current;
     opener.current = null;
+    const callback = afterClose.current;
+    afterClose.current = undefined;
     setRequest(null);
+    callback?.();
     requestAnimationFrame(() => {
       if (!prior || closed !== sequence.current) return;
       if (prior.element?.isConnected) prior.element.focus({ preventScroll: true });

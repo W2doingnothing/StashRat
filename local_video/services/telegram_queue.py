@@ -44,6 +44,7 @@ class _DownloadError(ValueError):
 class _Transfer:
     received: int
     speed: int = 0
+    updated: float = 0
     cancel: threading.Event = field(default_factory=threading.Event)
     delete_partial: bool = False
 
@@ -188,6 +189,25 @@ class TelegramQueue:
                                    library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                    **{key: item[key] for key in TASK_CARD_FIELDS if key in item}))
             return result
+
+    def download_totals(self):
+        with self.condition:
+            rows = self._rows("""SELECT state,COUNT(*) count,
+                COALESCE(SUM(MAX(0,total-received)),0) remaining, SUM(total<=0) unknown
+                FROM telegram_downloads WHERE hidden=0 AND state!='canceled' GROUP BY state""")
+            stats = {row['state']: row['count'] for row in rows}
+            unfinished = [row for row in rows if row['state'] != 'completed']
+            remaining = sum(row['remaining'] for row in unfinished)
+            now = time.monotonic()
+            speed = 0
+            for identifier, transfer in self.active.items():
+                if now - transfer.updated < 2:
+                    speed += transfer.speed
+                if checkpoint := self._rows("""SELECT total,received FROM telegram_downloads
+                    WHERE id=? AND state='downloading' AND total>0""", (identifier,)):
+                    remaining -= max(0, min(checkpoint[0]['total'], transfer.received) - checkpoint[0]['received'])
+            return dict(states=stats, speed=speed, remaining=max(0, remaining),
+                        unknown=sum(row['unknown'] for row in unfinished))
 
     def move_pending(self, source, destination, saved_media):
         """Retarget paused tasks that have no on-disk staging data."""
@@ -626,6 +646,7 @@ class TelegramQueue:
                                 transfer.received = received
                                 if report:
                                     transfer.speed = round((received - offset) / (now - start))
+                                    transfer.updated = now
                             if report:
                                 last_report = now
                             transfer.check_cancel()

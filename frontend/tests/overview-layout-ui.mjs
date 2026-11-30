@@ -37,6 +37,10 @@ try {
       theme: "light", accent: "#397863", privacy_mode: false,
       overview_layout: localStorage.getItem("fixture-overview-layout") || "",
     };
+    const samples = ["合成漫画", "合成图片", "合成电报", "另一张图片"].map((title, i) => ({
+      key: `local:${i + 1}`, source: "local", id: i + 1, title, library: library.name,
+      kind: i === 0 ? "comic" : "image", platform: i === 2 ? "Telegram" : "本地导入",
+    }));
     window.layoutCalls = [];
     window.pywebview = { api: { async call(action, payload = {}) {
       const ok = (data) => ({ ok: true, data });
@@ -52,6 +56,12 @@ try {
         total: payload.recent === false ? 0 : 1, offset: 0,
       });
       if (action === "resources") return ok({ resources: [resource], total: 1, offset: 0 });
+      if (action === "overview_random") return ok(samples.filter((item) => !(payload.exclude ?? []).includes(item.key)).slice(0, payload.limit));
+      if (action === "overview_downloads") return ok({
+        x: { completed: 2, paused: 1 }, x_ids: [], x_active: false,
+        telegram: { states: { completed: 1, downloading: 2 }, speed: 1024, remaining: 122880, unknown: 0 },
+      });
+      if (action === "local_media_preview") return ok("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'/%3E");
       if (action === "settings") {
         Object.assign(settings, payload);
         localStorage.setItem("fixture-overview-layout", settings.overview_layout);
@@ -61,13 +71,16 @@ try {
       return ok(null);
     } } };
   });
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1`);
   const grid = page.locator(".overview-layout-grid");
   const overviewModules = () => grid.locator(":scope > [data-module]").evaluateAll(
     (nodes) => nodes.map((node) => [node.dataset.module, node.dataset.width]),
   );
+  const newModules = [["random", "full"], ["downloads", "full"]];
   await grid.getByText("合成视频", { exact: true }).waitFor();
-  assert.deepEqual(await overviewModules(), [["stats", "full"], ["recent", "full"], ["libraries", "full"]]);
+  assert.deepEqual(await overviewModules(), [["stats", "full"], ["recent", "full"], ["libraries", "full"], ...newModules]);
   await page.getByRole("button", { name: "编辑布局", exact: true }).click();
   const editor = page.getByRole("region", { name: "编辑总览布局" });
   await editor.getByRole("button", { name: "下移媒体统计" }).press("Enter");
@@ -81,7 +94,7 @@ try {
   );
   await editor.getByRole("button", { name: "保存布局", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
-  assert.deepEqual(await overviewModules(), [["libraries", "half"], ["stats", "half"]]);
+  assert.deepEqual(await overviewModules(), [["libraries", "half"], ["stats", "half"], ...newModules]);
   await page.waitForFunction(() => window.layoutCalls.some(
     ({ action, payload }) => action === "resource_overview" && payload.stats === true && payload.recent === false,
   ));
@@ -92,10 +105,12 @@ try {
   assert.equal(narrowColumns, 1);
   await page.reload();
   await grid.getByRole("region", { name: "媒体统计" }).waitFor();
-  assert.deepEqual(await overviewModules(), [["libraries", "half"], ["stats", "half"]]);
+  assert.deepEqual(await overviewModules(), [["libraries", "half"], ["stats", "half"], ...newModules]);
   await page.getByRole("button", { name: "编辑布局", exact: true }).click();
   await editor.getByLabel("显示媒体统计").uncheck();
   await editor.getByLabel("显示媒体库").uncheck();
+  await editor.getByLabel("显示随机媒体").uncheck();
+  await editor.getByLabel("显示下载任务").uncheck();
   await page.evaluate(() => { window.layoutCalls.length = 0; });
   await editor.getByRole("button", { name: "保存布局", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
@@ -104,17 +119,36 @@ try {
   await page.getByRole("button", { name: "编辑布局", exact: true }).waitFor();
   assert.deepEqual(await overviewModules(), []);
   assert.equal(await page.evaluate(() => window.layoutCalls.some(
-    ({ action }) => action === "resource_overview",
+    ({ action }) => ["resource_overview", "overview_random", "overview_downloads"].includes(action),
   )), false);
   await page.getByRole("button", { name: "编辑布局", exact: true }).click();
   await editor.getByRole("button", { name: "恢复默认", exact: true }).click();
   await editor.getByRole("button", { name: "保存布局", exact: true }).click();
   await grid.getByText("合成视频", { exact: true }).waitFor();
-  assert.deepEqual(await overviewModules(), [["stats", "full"], ["recent", "full"], ["libraries", "full"]]);
+  assert.deepEqual(await overviewModules(), [["stats", "full"], ["recent", "full"], ["libraries", "full"], ...newModules]);
   await grid.getByRole("button", { name: "查看全部", exact: true }).click();
   await page.getByLabel("搜索资源").waitFor();
   await page.getByRole("button", { name: "总览", exact: true }).last().click();
   await grid.getByText("合成视频", { exact: true }).waitFor();
+  const cards = grid.locator('[data-module="random"] [data-random-key]');
+  const keys = () => cards.evaluateAll((nodes) => nodes.map((node) => node.dataset.randomKey));
+  await cards.nth(2).waitFor();
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  await grid.getByText("约 2 分钟").waitFor();
+  await cards.nth(1).hover();
+  await page.clock.runFor(16000);
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  await cards.nth(1).click();
+  const image = page.getByRole("dialog", { name: "图片预览" });
+  await image.getByRole("img").waitFor();
+  await page.clock.runFor(16000);
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  await image.getByRole("button", { name: "关闭弹窗" }).click();
+  await page.mouse.move(1, 1);
+  await page.clock.runFor(3800);
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  await page.clock.runFor(12500);
+  assert.deepEqual(await keys(), ["local:2", "local:3", "local:4"]);
   console.log("PASS dashboard customization, selective data, layout persistence, narrow view, reset and back navigation");
 } finally {
   await browser?.close();

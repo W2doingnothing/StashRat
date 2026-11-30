@@ -1982,6 +1982,8 @@ function Workspace() {
                 overviewLayout={data.settings.overview_layout}
                 onSaveLayout={(value) => save({ overview_layout: value })}
                 librarySection={libraryCards}
+                progress={progress}
+                operation={operation}
               />
             </div>
             {page === "archive" && !scope && libraryCards}
