@@ -3,8 +3,10 @@
 """Queue orchestration. Background workers never touch Tk widgets."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from contextlib import closing
 import os
 from pathlib import Path
+from queue import Empty, Full, Queue
 import re
 import threading
 import time
@@ -236,7 +238,64 @@ class Runner:
         finally:
             self.emit({'type':'finished'})
 
-    def run(self, source=None, limit=0, recheck=False, force_id=None, *, automatic=False, scan_only=False):
+    def _likes_events(self, sources, limit):
+        events = Queue(maxsize=64)
+        stopped = threading.Event()
+        scan_cancel = threading.Event()
+
+        def publish(event):
+            while not stopped.is_set():
+                try:
+                    events.put(event, timeout=.2)
+                    return True
+                except Full:
+                    pass
+            return False
+
+        def scan(account, source):
+            state, error = 'paused', ''
+            try:
+                if self.cancel.is_set() or stopped.is_set():
+                    return
+                publish((account, 'scanning', None))
+                for video in discover(source, self._credentials_for({'x_account_id': account}),
+                                      self.settings.get('proxy', ''), scan_cancel, limit=limit,
+                                      quality=self.settings.get('quality', 'best'),
+                                      media_mode=self.settings.get('media_mode', 'video'),
+                                      isolated=len(sources) > 1):
+                    if self.cancel.is_set() or not publish((account, 'item', video)):
+                        return
+                state = 'paused' if self.cancel.is_set() else 'ready'
+            except Paused:
+                pass
+            except Exception as exc:
+                if not self.cancel.is_set():
+                    state, error = 'failed', redact(str(exc), self.secrets)
+            finally:
+                publish((account, state, error))
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='x-likes') as workers:
+            try:
+                for account, source in sources:
+                    workers.submit(scan, account, source)
+                remaining = len(sources)
+                while remaining:
+                    if self.cancel.is_set():
+                        scan_cancel.set()
+                    try:
+                        event = events.get(timeout=.2)
+                    except Empty:
+                        yield None
+                        continue
+                    if event[1] in {'ready', 'failed', 'paused'}:
+                        remaining -= 1
+                    yield event
+            finally:
+                stopped.set()
+                scan_cancel.set()
+
+    def run(self, source=None, limit=0, recheck=False, force_id=None, *, automatic=False,
+            scan_only=False, likes_sources=()):
         self.ignore_baseline = self.store.ignore_snapshot()
         pending = deque()
         queued = set()
@@ -246,7 +305,7 @@ class Runner:
         discovered_tweets = set()
         discovered_media = set()
         skipped_discovery = set()
-        reading = bool(source)
+        reading = bool(source or likes_sources)
         last_stats = None
         futures = set()
         future_jobs = {}
@@ -291,34 +350,67 @@ class Runner:
             self.emit({'type': 'operation_progress', 'done': len(completed), 'total': len(scheduled), 'text': '校验' if recheck else '下载'})
             stats()
 
+        def enqueue(video, account):
+            key = (video.tweet_id, video.media_id, video.media_type)
+            if key in discovered_media:
+                return False
+            discovered_media.add(key)
+            discovered_tweets.add(video.tweet_id)
+            job_id = self.store.enqueue(video, self.settings['output'], self.settings.get('quality', 'best'),
+                                        baseline=self.ignore_baseline, x_account_id=account)
+            if job_id is None:
+                skipped_discovery.add(('ignored', key))
+                return False
+            self.emit({'type': 'changed', 'id': job_id})
+            if job_id in queued:
+                return False
+            row = self.store.get_many([job_id])[0]
+            if row['state'] == 'completed' and not row.get('force_download'):
+                skipped_discovery.add(job_id)
+                return False
+            if not scan_only:
+                pending.append(job_id)
+            queued.add(job_id)
+            return True
+
+        reports = {account: dict(state='queued', found=0, queued=0, skipped=0, error='')
+                   for account, _ in likes_sources}
+
+        def publish_report(account):
+            self.emit({'type': 'x_likes_progress', 'id': account, **reports[account]})
+
         try:
             if not scan_only:
                 pending.extend(self.store.runnable_ids(self.settings.get('output'), recheck, force_id, automatic=automatic))
             queued.update(pending)
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix='video-file') as pool:
                 submit_available(pool)
-                if source:
+                if reading:
                     self._message('正在读取视频列表；解析和下载使用同一代理')
                     start = time.monotonic()
-                    for video in discover(source, self.credentials, self.settings.get('proxy', ''), self.cancel, limit=limit, quality=self.settings.get('quality', 'best'), media_mode=self.settings.get('media_mode','video')):
-                        key=(video.tweet_id,video.media_id,video.media_type)
-                        if key in discovered_media:continue
-                        discovered_media.add(key);discovered_tweets.add(video.tweet_id)
-                        job_id = self.store.enqueue(video, self.settings['output'], self.settings.get('quality', 'best'),
-                                                    baseline=self.ignore_baseline, x_account_id=self.settings.get('_x_account_id', ''))
-                        if job_id is None:
-                            skipped_discovery.add(('ignored',key));stats()
-                            continue
-                        if job_id not in queued:
-                            row=self.store.get_many([job_id])[0]
-                            if row['state']=='completed' and not row.get('force_download'):
-                                skipped_discovery.add(job_id)
-                            else:
-                                if not scan_only:
-                                    pending.append(job_id)
-                                queued.add(job_id)
-                        self.emit({'type': 'changed', 'id': job_id})
-                        submit_available(pool)
+                    if likes_sources:
+                        with closing(self._likes_events(likes_sources, limit)) as events:
+                            for event in events:
+                                if event is not None:
+                                    account, state, value = event
+                                    report = reports[account]
+                                    if state == 'item':
+                                        if not self.cancel.is_set():
+                                            report['found'] += 1
+                                            result = 'queued' if enqueue(value, account) else 'skipped'
+                                            report[result] += 1
+                                    else:
+                                        report.update(state=state, error=value or '')
+                                    publish_report(account)
+                                submit_available(pool)
+                        if all(report['state'] == 'failed' for report in reports.values()):
+                            self.emit({'type': 'run_failed', 'text': '点赞扫描失败，请查看账号结果'})
+                    else:
+                        for video in discover(source, self.credentials, self.settings.get('proxy', ''), self.cancel,
+                                              limit=limit, quality=self.settings.get('quality', 'best'),
+                                              media_mode=self.settings.get('media_mode', 'video')):
+                            enqueue(video, self.settings.get('_x_account_id', ''))
+                            submit_available(pool)
                     self._message(f'读取列表耗时 {time.monotonic() - start:.1f} 秒')
                     self.emit({'type': 'discovery_finished'})
                     reading=False;stats()
@@ -334,6 +426,12 @@ class Runner:
             self._message(f'任务中断：{exc}')
             self.emit({'type':'run_failed','text':redact(str(exc),self.secrets)})
         finally:
+            for account, report in reports.items():
+                if report['state'] in {'queued', 'scanning'}:
+                    report['state'] = 'paused' if self.cancel.is_set() else 'failed'
+                    if report['state'] == 'failed':
+                        report['error'] = '点赞扫描中断'
+                    publish_report(account)
             collect_finished()
             stats()
             if self.cancel.is_set():self.emit({'type':'run_paused','text':'已暂停；已完成的媒体和分段保留'})

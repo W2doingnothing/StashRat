@@ -2,7 +2,7 @@
 """Fixed bridge command shapes. No reflection, coercion, or unknown fields."""
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
-from .services.settings import DEFAULTS, RANDOM_LIBRARY_LIMIT
+from .services.settings import DEFAULTS, RANDOM_LIBRARY_LIMIT, X_SCAN_ACCOUNT_LIMIT
 
 
 class SuccessResponse(TypedDict):
@@ -41,12 +41,14 @@ OPT=Field(str,nullable=True)
 STRINGS=Field(list,items=str,max_length=10000)
 TAGS=Field(list,items=str,max_length=20)
 IDS=Field(list,required=True,items=str,max_length=50)
+X_SCAN_ACCOUNTS=Field(list,items=str,max_length=X_SCAN_ACCOUNT_LIMIT)
 SNAPSHOT=dict(filter=S,query=S,offset=I,limit=I,library_id=OPT,tags=TAGS,untagged=B,collection=B,
               view=S,source_key=OPT,author_key=OPT,author_group=S,summary_only=B)
 SETTING_FIELDS={key:Field(type(value)) for key,value in DEFAULTS.items()}
 SETTING_FIELDS.pop('video_volume')
 SETTING_FIELDS['random_video_libraries']=Field(list,items=str,max_length=RANDOM_LIBRARY_LIMIT)
 SETTING_FIELDS['telegram_scan_rules']=Field(list,items=dict,max_length=64)
+SETTING_FIELDS['x_scan_account_ids']=X_SCAN_ACCOUNTS
 RANDOM_FEED_ACTIONS={
     'random_feed_step':dict(direction=Field(str,required=True,max_length=8)),
     'random_feed_play':dict(revision=Field(str,required=True,max_length=64)),
@@ -80,7 +82,8 @@ ACTIONS={
     'library_update':dict(id=ID,name=OPT,path=OPT,quota_bytes=Field(int,nullable=True),emoji=OPT,scan_mode=S),
     'library_default':dict(id=ID),'library_remove':dict(id=ID),'library_refresh':{},
     'ignore':dict(ids=IDS,ignored=B),'pause':{},
-    'start':dict(mode=S,library_id=OPT,url=S,job_id=I,x_account_id=OPT),
+    'start':dict(mode=S,library_id=OPT,url=S,job_id=I,x_account_id=OPT,x_account_ids=X_SCAN_ACCOUNTS),
+    'x_likes_status':{}, 'x_likes_retry':dict(id=ID),
     'organize':dict(library_id=OPT,rollback=B,search=B,custom_target=B),
     'library_migration_plan':dict(id=ID,path=ID),
     'library_migration_start':dict(id=ID,path=ID),

@@ -34,7 +34,7 @@ from .services.overview import random_media, x_download_totals
 
 
 _STORAGE_WRITES = frozenset({
-    'start', 'organize', 'removal_start', 'removal_retry',
+    'start', 'x_likes_retry', 'organize', 'removal_start', 'removal_retry',
     'library_add', 'library_update', 'library_remove',
     'local_import_start', 'local_import_retry', 'local_file_manage',
     'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
@@ -92,7 +92,7 @@ class DesktopService:
                                                self._scheduled_downloads, self._background_scans)
             self._x_likes = XLikesAutomation(lambda: self._settings, self._downloads.start_likes_scan,
                                            self._downloads.likes_status, self._likes_scanned,
-                                           self._data/'x-likes-automation.json')
+                                           self._data/'x-likes-automation.json', profiles=self._settings_service.x_accounts)
             self._handlers = self._build_handlers()
             if set(self._handlers) != set(ACTIONS):
                 raise RuntimeError('桌面接口注册不完整')
@@ -183,6 +183,8 @@ class DesktopService:
             'tg_backfill_resume': lambda p: self._telegram.resume_backfill(),
             'tg_automation_status': self._telegram_automation_status,
             'x_automation_status': lambda p: self._x_likes.status,
+            'x_likes_status': lambda p: self._downloads.manual_likes,
+            'x_likes_retry': lambda p: self._downloads.likes_retry(p['id']),
             'tg_scan_preview': self._telegram.scan_preview, 'tg_forward_avatar': self._telegram.forward_avatar,
             'tg_enqueue': self._telegram.enqueue, 'tg_jobs': self._telegram.jobs,
             'tg_disk_space': self._telegram.disk_space, 'tg_move_pending': self._telegram.move_pending,
@@ -218,6 +220,8 @@ class DesktopService:
         request = validate_request(action, payload)
         if action in _STORAGE_WRITES or action == 'settings' and 'output' in request:
             library = None if action == 'start' and request.get('mode') in ('force', 'enrich') else request.get('library_id')
+            if action == 'x_likes_retry' and self._downloads.manual_likes:
+                library = self._downloads.manual_likes['library_id']
             if self._migration.pending(library) or self._libraries.auto_flatten_pending(library):
                 raise ValueError('请先完成该媒体库的整库迁移或脱壳整理')
         return self._handlers[action](request)

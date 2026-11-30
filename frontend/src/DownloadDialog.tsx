@@ -3,6 +3,7 @@ import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { bytes, type Action } from "./Preferences";
 import type { Library, XProfiles } from "./types";
+import { XAccountChoices } from "./XLikesStatus";
 
 export type DownloadMode = "likes" | "link" | null;
 export function DownloadDialog({
@@ -36,15 +37,18 @@ export function DownloadDialog({
 }) {
   const [url, setUrl] = useState(""),
     [range, setRange] = useState("latest"),
-    [accountId, setAccountId] = useState("");
+    [accountId, setAccountId] = useState(""),
+    [likesIds, setLikesIds] = useState<string[]>([]);
   useEffect(() => {
     setUrl("");
     setRange("latest");
     setAccountId(profiles?.active ?? "");
+    setLikesIds(profiles?.active ? [profiles.active] : []);
   }, [mode, profiles?.active]);
   const ready = !!library && !!current?.online && !busy && !transition;
   const selected = profiles?.accounts.find((item) => item.id === accountId);
-  const account = selected ? selected.configured && Boolean(selected.username) : hasCredentials && Boolean(username);
+  const eligible = profiles?.accounts.filter((item) => item.configured && item.username && likesIds.includes(item.id)) ?? [];
+  const account = profiles?.accounts.length ? !!eligible.length : hasCredentials && Boolean(username);
   return (
     <Modal
       open={mode !== null}
@@ -59,7 +63,8 @@ export function DownloadDialog({
             ...(mode === "likes"
               ? { mode: range, library_id: library }
               : { mode: "link", url: url.trim(), library_id: library }),
-            ...(selected ? { x_account_id: selected.id } : {}),
+            ...(mode === "likes" && eligible.length ? { x_account_ids: eligible.map((item) => item.id) } : {}),
+            ...(mode === "link" && selected ? { x_account_id: selected.id } : {}),
           };
           if (
             await action(
@@ -73,7 +78,7 @@ export function DownloadDialog({
           }
         }}
       >
-        {!!profiles?.accounts.length && <label>推特账号
+        {mode === "link" && !!profiles?.accounts.length && <label>推特账号
           <select value={selected?.id ?? profiles.active} onChange={(event) => setAccountId(event.currentTarget.value)}>
             {profiles.accounts.map((item) => <option key={item.id} value={item.id}>
               {item.username ? `@${item.username.replace(/^@/, "")}` : "原有账号"}
@@ -84,6 +89,7 @@ export function DownloadDialog({
         </label>}
         {mode === "likes" ? (
           <>
+            {!!profiles?.accounts.length && <XAccountChoices profiles={profiles} selected={likesIds} change={setLikesIds} />}
             {!profiles?.accounts.length && <p>
               {username
                 ? `账号 @${username.replace(/^@/, "")}`

@@ -1012,6 +1012,28 @@ h1 {
   line-height: 1.8;
   margin-top: 10px;
 }
+.x-likes-accounts {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.x-likes-accounts legend {
+  padding-inline: 4px;
+}
+.x-likes-status {
+  margin-bottom: 16px;
+}
+.x-likes-status li,
+.x-likes-results li {
+  margin-top: 8px;
+}
+.x-likes-status li button {
+  margin-inline-start: 8px;
+}
 .overview-art {
   height: 260px;
   border-radius: 9px;

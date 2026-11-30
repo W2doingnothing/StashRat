@@ -62,6 +62,45 @@ class RunnerTests(unittest.TestCase):
 
 
 class IncrementalQueueTests(unittest.TestCase):
+    def test_isolated_discovery_surfaces_child_errors(self):
+        from threading import Event
+        from local_video.discovery import DiscoveryError, discover
+
+        with self.assertRaisesRegex(DiscoveryError, '无效的点赞时间线地址'):
+            list(discover('https://example.test/fixture/likes', {}, '', Event(), isolated=True))
+
+    def test_likes_scans_overlap_and_share_one_deduplicated_queue(self):
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp) / 'queue.db')) as store:
+            events = []
+            gate = Barrier(2, timeout=4)
+            video = Video('123', '1', 'fixture', 'https://video.twimg.com/a.mp4', 'https://x.com/fixture/status/123')
+            accounts = {name: {'auth_token': name} for name in ('first', 'second', 'third')}
+            runner = Runner(store, {'output': tmp, '_x_accounts': accounts}, {}, events.append)
+
+            def discover(source, credentials, *args, **kwargs):
+                name = source.split('/')[3]
+                self.assertEqual(credentials['auth_token'], name)
+                self.assertTrue(kwargs['isolated'])
+                if name in ('first', 'second'):
+                    gate.wait()
+                if name == 'second':
+                    raise ValueError('second credential expired')
+                yield video
+
+            sources = [(name, f'https://x.com/{name}/likes') for name in accounts]
+            with patch('local_video.runner.discover', side_effect=discover):
+                runner.run(likes_sources=sources, scan_only=True)
+            rows = store.list()
+            self.assertEqual(len(rows), 1)
+            self.assertIn(rows[0]['x_account_id'], ('first', 'third'))
+            reports = {event['id']: event for event in events if event['type'] == 'x_likes_progress'}
+            self.assertEqual([reports[name]['state'] for name in accounts], ['ready', 'failed', 'ready'])
+            self.assertEqual(sum(report['queued'] for report in reports.values()), 1)
+            self.assertEqual(sum(report['skipped'] for report in reports.values()), 1)
+            self.assertNotIn('second credential', reports['second']['error'])
+
     def test_scan_only_enqueues_without_starting_transfer_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp) / 'queue.db')) as store:
             saved, new = [Video(str(number), '1', 'fixture', 'https://video.twimg.com/a.mp4',

@@ -84,6 +84,27 @@ class TelegramScheduleTests(TestCase):
 
 
 class XLikesScheduleTests(TestCase):
+    def test_automatic_scan_retries_only_failed_account(self):
+        with TemporaryDirectory() as directory:
+            settings = dict(x_scan_on_start=True, x_scan_in_window=True, x_scan_limit=50,
+                            x_scan_interval=60, x_scan_account_ids=['one', 'two'])
+            profiles = {'active': 'one', 'accounts': [
+                {'id': key, 'username': key, 'configured': True} for key in ('one', 'two')]}
+            clock = Mock(return_value=1000)
+            start = Mock(return_value=True)
+            status = Mock(return_value={'state': 'partial', 'accounts': [
+                {'id': 'one', 'state': 'ready'}, {'id': 'two', 'state': 'failed'}]})
+            automation = XLikesAutomation(lambda: settings, start, status, Mock(),
+                                           Path(directory) / 'last.json', clock=clock, profiles=lambda: profiles)
+            automation.tick(True, True, 'main')
+            start.assert_called_once_with('main', 50, ['one', 'two'])
+            automation.tick(True, True, 'main')
+            self.assertEqual(start.call_count, 1)
+            clock.return_value = 1060
+            automation.tick(True, True, 'main')
+            start.assert_called_with('main', 50, ['two'])
+            self.assertEqual(start.call_count, 2)
+
     def test_startup_trigger_and_interval_share_scan_and_record_last_success(self):
         with TemporaryDirectory() as directory:
             settings = dict(x_scan_on_start=True, x_scan_in_window=True, x_scan_limit=120,

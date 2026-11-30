@@ -3,11 +3,13 @@
 """In-memory official-site extraction using gallery-dl's structured messages."""
 import copy
 from dataclasses import dataclass
+from multiprocessing import get_context
 import re
 import threading
 from urllib.parse import urlsplit, urljoin, parse_qs
 
 from .policy import likes_url, normalize_proxy, validate_image_url, validate_media_url, validate_source_url
+from .security import redact
 from .transfer import Paused
 
 _LOCK = threading.RLock()
@@ -133,7 +135,70 @@ def select_variant(variants, quality):
     return max(candidates, key=lambda v: v.get('bitrate', 0))
 
 
-def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mode='video'):
+def _discover_worker(output, cancel, url, credentials, proxy, limit, quality, media_mode):
+    with output:
+        try:
+            try:
+                for video in discover(url, credentials, proxy, cancel, limit, quality, media_mode):
+                    output.send(('media', video))
+                result = ('done', None)
+            except Paused:
+                result = ('paused', None)
+            except BrokenPipeError:
+                return
+            except Exception as exc:
+                result = ('error', redact(exc, (*credentials.values(), proxy)))
+            output.send(result)
+        except BrokenPipeError:
+            pass
+
+
+def _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode):
+    # gallery-dl keeps extractor configuration, loggers and caches at process scope.
+    context = get_context('spawn')
+    stopped = context.Event()
+    incoming, outgoing = context.Pipe(duplex=False)
+    worker = context.Process(target=_discover_worker,
+                             args=(outgoing, stopped, url, credentials, proxy, limit, quality, media_mode),
+                             daemon=True)
+    with incoming, outgoing:
+        worker.start()
+        outgoing.close()
+        try:
+            while not cancel.is_set():
+                if not incoming.poll(.2):
+                    if worker.is_alive():
+                        continue
+                    break
+                try:
+                    state, value = incoming.recv()
+                except EOFError:
+                    break
+                if state == 'media':
+                    yield value
+                elif state == 'error':
+                    raise DiscoveryError(value)
+                elif state == 'paused':
+                    raise Paused('已暂停读取点赞')
+                else:
+                    return
+            if cancel.is_set():
+                raise Paused('已暂停读取点赞')
+            raise DiscoveryError('点赞扫描进程提前结束，请重试')
+        finally:
+            stopped.set()
+            incoming.close()
+            worker.join(.5)
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+            worker.close()
+
+
+def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mode='video', *, isolated=False):
+    if isolated:
+        yield from _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode)
+        return
     if media_mode not in ('video','image','all'):
         raise ValueError('无效媒体类型')
     from gallery_dl import config, extractor

@@ -613,7 +613,7 @@ try {
   await xSettings.getByRole("button", { name: "保存推特扫描设置" }).click();
   await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.x_scan_on_start));
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action, p }) => action === "settings" && p.x_scan_on_start).p),
-    { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_limit: 150 });
+    { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_limit: 150, x_scan_account_ids: [] });
   await page.getByRole("button", { name: "账号与下载", exact: true }).click();
   const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
   assert.equal(await workers.inputValue(), "1");

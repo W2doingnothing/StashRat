@@ -127,6 +127,11 @@ try {
             };
           if (action === "poll")
             return { ok: true, data: { events: [], busy: false } };
+          if (action === "x_likes_status" && window.__requests.some((r) => r.action === "start"))
+            return { ok: true, data: { state: "partial", accounts: [
+              { id: "first", username: "fixture", state: "ready", found: 3, queued: 2, skipped: 1 },
+              { id: "second", username: "alternate", state: "failed", found: 0, queued: 0, skipped: 0 },
+            ] } };
           if (action === "resource_overview")
             return {
               ok: true,
@@ -156,14 +161,22 @@ try {
   await page.getByRole("button", { name: "同步点赞", exact: true }).click();
   const sync = page.getByRole("dialog", { name: "同步点赞", exact: true });
   await sync.getByLabel("同步范围").selectOption("all");
-  await sync.getByLabel("推特账号").selectOption("second");
+  assert.equal(await sync.getByRole("checkbox", { name: "@fixture（默认）" }).isChecked(), true);
+  await sync.getByRole("checkbox", { name: "@alternate" }).check();
   await sync.getByRole("button", { name: "开始同步", exact: true }).click();
   await sync.waitFor({ state: "hidden" });
   assert.deepEqual(
     await page.evaluate(
       () => window.__requests.filter((r) => r.action === "start").at(-1).p,
     ),
-    { mode: "all", library_id: "main", x_account_id: "second" },
+    { mode: "all", library_id: "main", x_account_ids: ["first", "second"] },
+  );
+  const likesStatus = page.getByRole("region", { name: "点赞同步结果" });
+  await likesStatus.getByText(/发现 3 · 入队 2 · 跳过 1/).waitFor();
+  await likesStatus.getByRole("button", { name: "重试 @alternate" }).click();
+  assert.deepEqual(
+    await page.evaluate(() => window.__requests.find((r) => r.action === "x_likes_retry").p),
+    { id: "second" },
   );
   await page.getByRole("button", { name: "链接下载", exact: true }).click();
   await page.getByLabel("推文链接").fill("https://x.com/fixture/status/123");
@@ -178,6 +191,15 @@ try {
     "link",
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "自动任务", exact: true }).click();
+  const autoScan = page.getByRole("region", { name: "推特自动扫描" });
+  await autoScan.getByRole("checkbox", { name: "@fixture（默认）" }).check();
+  await autoScan.getByRole("checkbox", { name: "@alternate" }).check();
+  await autoScan.getByRole("button", { name: "保存推特扫描设置" }).click();
+  assert.deepEqual(
+    await page.evaluate(() => window.__requests.find((r) => r.action === "settings" && r.p.x_scan_account_ids).p.x_scan_account_ids),
+    ["first", "second"],
+  );
   await page.getByRole("button", { name: "账号与下载", exact: true }).click();
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   const accountEditor = page.getByRole("dialog", { name: "添加推特账号" });

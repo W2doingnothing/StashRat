@@ -1,36 +1,41 @@
 import { useEffect, useState } from "react";
 import { Button } from "./components/ui/button";
 import { call, desktop } from "./api";
-import type { Library, Payload, Settings, TelegramScanRule } from "./types";
+import type { Library, Payload, Settings, TelegramScanRule, XProfiles } from "./types";
+import { XAccountChoices, XLikesRows, type XLikesReport } from "./XLikesStatus";
 
 type Channel = { id: string; title: string };
 type ScanResult = { state: string; error?: string; added?: number };
 const noRules: TelegramScanRule[] = [];
+const defaultXAccounts: string[] = [];
 
 function ruleKey(rule: TelegramScanRule) {
   return `${rule.mode}:${rule.source}:${rule.library_id}`;
 }
 
-function XScanSettings({ settings, libraries, save, pending }: {
+function XScanSettings({ settings, libraries, profiles, save, pending }: {
   settings: Settings;
   libraries: Library[];
+  profiles?: XProfiles;
   save: (patch: Payload) => Promise<boolean>;
   pending: boolean;
 }) {
   const { x_scan_on_start = false, x_scan_in_window = false, x_scan_library = "",
-    x_scan_interval = 60, x_scan_limit = 100 } = settings;
-  const [draft, setDraft] = useState({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit });
-  const [result, setResult] = useState<(ScanResult & { found?: number }) | null>(null);
+    x_scan_interval = 60, x_scan_limit = 100, x_scan_account_ids = defaultXAccounts } = settings;
+  const [draft, setDraft] = useState({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit, x_scan_account_ids });
+  const [result, setResult] = useState<XLikesReport | null>(null);
+  const accountSelection = JSON.stringify(x_scan_account_ids);
   useEffect(() => {
-    setDraft({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit });
-  }, [x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit]);
+    setDraft({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit,
+      x_scan_account_ids: JSON.parse(accountSelection) });
+  }, [x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit, accountSelection]);
 
   useEffect(() => {
     if (!desktop || (!x_scan_on_start && !x_scan_in_window)) return;
     let closed = false;
     let timer: number;
     async function poll() {
-      const value = await call<(ScanResult & { found?: number }) | null>("x_automation_status").catch(() => null);
+      const value = await call<XLikesReport | null>("x_automation_status").catch(() => null);
       if (closed) return;
       setResult(value);
       timer = window.setTimeout(poll, 5000);
@@ -45,11 +50,15 @@ function XScanSettings({ settings, libraries, save, pending }: {
   return (
     <section className="settings-card" aria-label="推特自动扫描">
       <h2>推特自动扫描</h2>
-      <p>{settings.username ? `扫描 @${settings.username.replace(/^@/, "")} 的点赞` : "请先在「账号与下载」中设置推特账号和凭证。"}</p>
       <form className="account-form" onSubmit={(event) => {
         event.preventDefault();
         void save(draft);
       }}>
+        {!!profiles?.accounts.length && <XAccountChoices profiles={profiles} selected={draft.x_scan_account_ids}
+          change={(ids) => setDraft({ ...draft, x_scan_account_ids: ids })} />}
+        <p>{draft.x_scan_account_ids.length ? `已选 ${draft.x_scan_account_ids.length} 个账号` : "未选择时使用默认账号"}</p>
+        {!!draft.x_scan_account_ids.length && <Button type="button" variant="outline"
+          onClick={() => setDraft({ ...draft, x_scan_account_ids: [] })}>使用默认账号</Button>}
         <label className="privacy-setting">
           <input type="checkbox" checked={draft.x_scan_on_start}
             onChange={(event) => setDraft({ ...draft, x_scan_on_start: event.currentTarget.checked })} />
@@ -80,10 +89,10 @@ function XScanSettings({ settings, libraries, save, pending }: {
           </label>}
         </div>
         {draft.x_scan_in_window && !settings.schedule_enabled && <p>开启定时下载后，时段内扫描才会触发。</p>}
-        {(x_scan_on_start || x_scan_in_window) && result && <p role="status">
+        {(x_scan_on_start || x_scan_in_window) && result && <><p role="status">
           {result.state === "scanning" ? "正在扫描点赞…" : result.state === "ready"
-            ? `上次扫描找到 ${result.found ?? 0} 项媒体` : result.error || "扫描暂未完成"}
-        </p>}
+            ? `上次扫描找到 ${result.found ?? 0} 项媒体` : result.error || "部分账号扫描未完成"}
+        </p><XLikesRows report={result} /></>}
         <Button type="submit" disabled={pending}>保存推特扫描设置</Button>
       </form>
     </section>
@@ -245,9 +254,10 @@ function TelegramRules({ settings, libraries, save, pending }: {
   );
 }
 
-export function AutomationSettings({ settings, libraries, save, pending }: {
+export function AutomationSettings({ settings, libraries, profiles, save, pending }: {
   settings: Settings;
   libraries: Library[];
+  profiles?: XProfiles;
   save: (patch: Payload) => Promise<boolean>;
   pending: boolean;
 }) {
@@ -303,7 +313,7 @@ export function AutomationSettings({ settings, libraries, save, pending }: {
           </label>
         ))}
       </section>
-      <XScanSettings settings={settings} libraries={libraries} save={save} pending={pending} />
+      <XScanSettings settings={settings} libraries={libraries} profiles={profiles} save={save} pending={pending} />
       <TelegramRules settings={settings} libraries={libraries} save={save} pending={pending} />
     </>
   );

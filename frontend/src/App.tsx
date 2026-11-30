@@ -3,6 +3,7 @@ import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
 import { TelegramDownloads } from "./TelegramDownloads";
 import { TelegramAccountSettings } from "./TelegramAccountSettings";
 import { AutomationSettings } from "./AutomationSettings";
+import { XLikesStatus } from "./XLikesStatus";
 import { MediaStack, useStackPreviewReady } from "./MediaStack";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { LibraryCard } from "./LibraryCard";
@@ -747,7 +748,7 @@ function Workspace() {
             ?.find((t) => t.id === payload.id)?.tags || []
           : [];
       const result = await call(name, payload);
-      if (name === "start") {
+      if (name === "start" || name === "x_likes_retry") {
         setProgress({});
         progressRun.current = null;
       }
@@ -1391,6 +1392,7 @@ function Workspace() {
                 onOpen={() => navigate("downloads")}
               />
             )}
+            {page === "downloads" && <XLikesStatus busy={busy || transition} action={action} />}
             {scope && (
               <>
                 <div className="library-breadcrumb">
@@ -2169,7 +2171,7 @@ function Workspace() {
                     />}
                   </>
                 ) : settingsTab === "automation" ? (
-                  <AutomationSettings settings={data.settings} libraries={data.libraries} save={save} pending={transition} />
+                  <AutomationSettings settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
                 ) : settingsTab === "telegram-account" ? (
                   <TelegramAccountSettings
                     onAccountChanged={() => setTelegramAccountReset((value) => value + 1)}
