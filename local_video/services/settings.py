@@ -22,7 +22,7 @@ DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent=
                 schedule_enabled=False, schedule_start='00:00', schedule_end='05:00',
                 close_to_tray=False, startup_to_tray=False, start_with_windows=False,
                 telegram_scan_rules=[], x_scan_on_start=False, x_scan_in_window=False,
-                x_scan_library='', x_scan_interval=60, x_scan_limit=100, x_scan_account_ids=[])
+                x_scan_library='', x_scan_interval=60, x_scan_account_ids=[])
 
 RANDOM_LIBRARY_LIMIT = 1000
 X_USERNAME = re.compile(r'[A-Za-z0-9_]{1,30}')
@@ -91,6 +91,7 @@ class SettingsService:
             self.values['telegram_scan_rules'] = []
         self.values.pop('proxy', None)
         self.values.pop('quality_label', None)
+        self.values.pop('x_scan_limit', None)
         self.credential_error = ''
         self._x_profiles = None
         try:
@@ -232,8 +233,7 @@ class SettingsService:
         if 'telegram_scan_rules' in patch:
             values['telegram_scan_rules'] = telegram_scan_rules(patch['telegram_scan_rules'])
         if (not isinstance(values['x_scan_library'], str) or not re.fullmatch(r'[\w-]{0,128}', values['x_scan_library'])
-                or type(values['x_scan_interval']) is not int or not 5 <= values['x_scan_interval'] <= 720
-                or type(values['x_scan_limit']) is not int or not 1 <= values['x_scan_limit'] <= 500):
+                or type(values['x_scan_interval']) is not int or not 5 <= values['x_scan_interval'] <= 720):
             raise ValueError('推特自动扫描设置无效')
         if 'x_scan_account_ids' in patch:
             identifiers = patch['x_scan_account_ids']

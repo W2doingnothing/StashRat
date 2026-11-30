@@ -13,21 +13,34 @@ from local_video.archive import save_receipt,valid_receipt,original_path
 class DesktopTest(unittest.TestCase):
     def test_startup_likes_scan_queues_outside_window_then_downloads_inside(self):
         service = self.service
-        self.call('settings', {'username': 'fixture', 'schedule_enabled': True, 'x_scan_on_start': True,
-                               'x_scan_limit': 25})
+        self.call('settings', {'username': 'fixture', 'schedule_enabled': True, 'x_scan_on_start': True})
         service._settings_service.credentials['auth_token'] = 'fixture-only'
         service._x_likes.startup_due = True
+        likes_url = 'https://x.com/fixture/likes'
         video = Video('123', '1', 'fixture', 'https://video.twimg.com/a.mp4', 'https://x.com/fixture/status/123')
+        old_head = [str(tid) for tid in range(122, 110, -1)]
+        scope = ('legacy', likes_url, service._libraries.default_id, 'all', 'best')
+        revision, _ = service._store.load_likes_head(scope)
+        service._store.save_likes_head(scope, revision, old_head)
+
+        def timeline():
+            yield '123'
+            yield video
+            yield from old_head
+            self.fail('自动任务越过了手动扫描保存的分界')
+
         scheduler = service._scheduler
         scheduler.clock = lambda: datetime(2026, 11, 28, 6)
-        with patch('local_video.runner.discover', return_value=(item for item in [video])) as discover, patch(
+        with patch('local_video.runner.discover', return_value=timeline()) as discover, patch(
                 'local_video.runner.Runner._job', return_value='successful') as download:
             scheduler.tick()
             service._runtime.worker.join(5)
             scheduler.tick()
             self.assertEqual(self.call('x_automation_status')['found'], 1)
             self.assertEqual(service._store.list()[0]['state'], 'pending')
-            self.assertEqual(discover.call_args.kwargs['limit'], 25)
+            self.assertEqual(discover.call_args.kwargs['limit'], 0)
+            self.assertTrue(discover.call_args.kwargs['include_posts'])
+            self.assertEqual(service._store.load_likes_head(scope)[1], ['123', *old_head[:11]])
             download.assert_not_called()
             scheduler.clock = lambda: datetime(2026, 11, 29, 1)
             scheduler.tick()

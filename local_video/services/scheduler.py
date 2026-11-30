@@ -143,9 +143,9 @@ class XLikesAutomation:
                 scopes[identifier] = scope
         if not scopes:
             return
-        identifiers = (list(scopes),) if self.profiles is not None else ()
+        identifiers = list(scopes) if self.profiles is not None else None
         try:
-            if self.start_scan(library_id, settings['x_scan_limit'], *identifiers):
+            if self.start_scan(library_id, identifiers):
                 self.active = library_id, scopes
                 self.status = {'state': 'scanning'}
         except (OSError, ValueError) as exc:

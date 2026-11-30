@@ -21,14 +21,14 @@ function XScanSettings({ settings, libraries, profiles, save, pending }: {
   pending: boolean;
 }) {
   const { x_scan_on_start = false, x_scan_in_window = false, x_scan_library = "",
-    x_scan_interval = 60, x_scan_limit = 100, x_scan_account_ids = defaultXAccounts } = settings;
-  const [draft, setDraft] = useState({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit, x_scan_account_ids });
+    x_scan_interval = 60, x_scan_account_ids = defaultXAccounts } = settings;
+  const [draft, setDraft] = useState({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_account_ids });
   const [result, setResult] = useState<XLikesReport | null>(null);
   const accountSelection = JSON.stringify(x_scan_account_ids);
   useEffect(() => {
-    setDraft({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit,
+    setDraft({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval,
       x_scan_account_ids: JSON.parse(accountSelection) });
-  }, [x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_limit, accountSelection]);
+  }, [x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, accountSelection]);
 
   useEffect(() => {
     if (!desktop || (!x_scan_on_start && !x_scan_in_window)) return;
@@ -49,7 +49,7 @@ function XScanSettings({ settings, libraries, profiles, save, pending }: {
 
   return (
     <section className="settings-card" aria-label="推特自动扫描">
-      <h2>推特自动扫描</h2>
+      <h2>推特自动补全</h2>
       <form className="account-form" onSubmit={(event) => {
         event.preventDefault();
         void save(draft);
@@ -78,10 +78,6 @@ function XScanSettings({ settings, libraries, profiles, save, pending }: {
                 && <option value={draft.x_scan_library}>原媒体库已移除</option>}
               {libraries.map((library) => <option key={library.id} value={library.id}>{library.name}</option>)}
             </select>
-          </label>
-          <label>每次扫描最近点赞数
-            <input type="number" min="1" max="500" required value={draft.x_scan_limit}
-              onChange={(event) => setDraft({ ...draft, x_scan_limit: Number(event.currentTarget.value) })} />
           </label>
           {draft.x_scan_in_window && <label>间隔（分钟）
             <input type="number" min="5" max="720" required value={draft.x_scan_interval}

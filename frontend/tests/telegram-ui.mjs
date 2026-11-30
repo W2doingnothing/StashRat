@@ -608,12 +608,12 @@ try {
   await xSettings.getByLabel("软件启动时扫描一次").check();
   await xSettings.getByLabel("在下载时段内定时扫描").check();
   await xSettings.getByLabel("推特目标媒体库").selectOption("other");
-  await xSettings.getByLabel("每次扫描最近点赞数").fill("150");
+  assert.equal(await xSettings.getByLabel("每次扫描最近点赞数").count(), 0);
   await xSettings.getByLabel("间隔（分钟）").fill("30");
   await xSettings.getByRole("button", { name: "保存推特扫描设置" }).click();
   await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.x_scan_on_start));
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action, p }) => action === "settings" && p.x_scan_on_start).p),
-    { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_limit: 150, x_scan_account_ids: [] });
+    { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_account_ids: [] });
   await page.getByRole("button", { name: "账号与下载", exact: true }).click();
   const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
   assert.equal(await workers.inputValue(), "1");

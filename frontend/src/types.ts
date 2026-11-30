@@ -38,7 +38,6 @@ export type Settings = {
   x_scan_in_window?: boolean;
   x_scan_library?: string;
   x_scan_interval?: number;
-  x_scan_limit?: number;
   x_scan_account_ids?: string[];
   media_mode: string;
   request_strategy: string;

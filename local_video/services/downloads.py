@@ -39,13 +39,13 @@ class DownloadService:
                 '_storage_guard':self.libraries.manager, '_library_id':library['id']}
 
 
-    def start_likes_scan(self, library_id, limit, identifiers=None):
+    def start_likes_scan(self, library_id, identifiers=None):
         if self.runtime.busy():
             return False
-        request = {'mode': 'latest', 'library_id': library_id}
+        request = {'mode': 'incremental', 'library_id': library_id}
         if identifiers is not None:
             request['x_account_ids'] = identifiers
-        self.start(request, automatic=True, scan_limit=limit)
+        self.start(request, automatic=True)
         return True
 
     def likes_status(self):
@@ -61,22 +61,23 @@ class DownloadService:
         return self.start({'mode': report['mode'], 'library_id': report['library_id'],
                            'x_account_ids': [identifier]}, retry=True)
 
-    def start(self,p,*,automatic=False,scan_limit=None,retry=False):
+    def start(self,p,*,automatic=False,retry=False):
         if self.runtime.busy():raise ValueError('已有操作正在运行，请先暂停')
         mode=p.get('mode','continue');settings=self.run_settings(p.get('library_id'));source=None;force=None
         account_id, accounts, credentials, username = self.settings.x_snapshot(p.get('x_account_id'))
         settings.update(username=username, proxy=credentials.get('proxy', ''),
                         _x_account_id=account_id, _x_accounts=accounts)
-        if mode == 'latest' and scan_limit is None:
+        if mode == 'latest':
             mode = 'incremental'
-        if mode not in ('continue','link','latest','incremental','all','verify','force','enrich'):raise ValueError('下载操作无效')
+        if mode not in ('continue','link','incremental','all','verify','force','enrich'):raise ValueError('下载操作无效')
         likes_sources = []
-        if mode in ('latest','incremental','all'):
+        if mode in ('incremental','all'):
             identifiers = list(dict.fromkeys(p.get('x_account_ids', [account_id])))
             if not identifiers or not all(key in accounts and accounts[key].get('auth_token') for key in identifiers):
                 raise ValueError('请选择已配置凭证的推特账号')
             likes_sources = [(key, likes_url(accounts[key]['username'])) for key in identifiers]
-        if scan_limit is not None and not Path(settings['output']).is_dir():
+        scan_only = automatic and bool(likes_sources)
+        if scan_only and not Path(settings['output']).is_dir():
             raise ValueError('目标媒体库离线，请恢复后重试')
         if mode=='link':source=validate_source_url(p.get('url',''))
         if mode in ('force','enrich'):
@@ -96,10 +97,10 @@ class DownloadService:
                           accounts=list(reports.values()), error=error,
                           found=sum(row['found'] for row in reports.values()),
                           queued=sum(row['queued'] for row in reports.values()))
-            if scan_limit is None:
-                self.manual_likes = report
-            else:
+            if scan_only:
                 self.likes_result = report
+            else:
+                self.manual_likes = report
 
         if reports:
             publish('scanning')
@@ -117,19 +118,16 @@ class DownloadService:
                 publish('partial' if state == 'completed' else state,
                         result['message'] if result['phase'] in {'failed', 'paused'} else '')
         self.runtime.runner=self.runner_factory(self.store,settings,credentials,emit)
-        kwargs={'source':source,'limit':0,'recheck':mode=='verify','force_id':force}
+        kwargs={'source':source,'recheck':mode=='verify','force_id':force}
         if likes_sources:
-            kwargs['likes_sources'] = likes_sources
+            kwargs.update(likes_sources=likes_sources, scan_only=scan_only,
+                          likes_checkpoint='incremental' if mode == 'incremental' else 'full')
         if automatic:
             kwargs['automatic'] = True
-        if scan_limit is not None:
-            kwargs.update(limit=scan_limit, scan_only=True)
-        elif likes_sources:
-            kwargs['likes_checkpoint'] = 'incremental' if mode == 'incremental' else 'full'
         runner=self.runtime.runner
         target=(lambda:runner.enrich(rows[0])) if mode=='enrich' else (lambda:runner.run(**kwargs))
         self.runtime.worker=self.runtime.thread_factory(target=target,daemon=True)
-        if scan_limit is not None:
+        if scan_only:
             self.likes_worker = self.runtime.worker
         elif mode not in ('verify', 'enrich'):
             self.download_worker = self.runtime.worker
