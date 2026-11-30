@@ -20,7 +20,7 @@ class DesktopTest(unittest.TestCase):
         video = Video('123', '1', 'fixture', 'https://video.twimg.com/a.mp4', 'https://x.com/fixture/status/123')
         scheduler = service._scheduler
         scheduler.clock = lambda: datetime(2026, 11, 28, 6)
-        with patch('local_video.runner.discover', return_value=iter([video])) as discover, patch(
+        with patch('local_video.runner.discover', return_value=(item for item in [video])) as discover, patch(
                 'local_video.runner.Runner._job', return_value='successful') as download:
             scheduler.tick()
             service._runtime.worker.join(5)

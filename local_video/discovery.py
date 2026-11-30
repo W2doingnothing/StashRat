@@ -135,12 +135,13 @@ def select_variant(variants, quality):
     return max(candidates, key=lambda v: v.get('bitrate', 0))
 
 
-def _discover_worker(output, cancel, url, credentials, proxy, limit, quality, media_mode):
+def _discover_worker(output, cancel, url, credentials, proxy, limit, quality, media_mode, include_posts):
     with output:
         try:
             try:
-                for video in discover(url, credentials, proxy, cancel, limit, quality, media_mode):
-                    output.send(('media', video))
+                for item in discover(url, credentials, proxy, cancel, limit, quality, media_mode,
+                                     include_posts=include_posts):
+                    output.send(('item', item))
                 result = ('done', None)
             except Paused:
                 result = ('paused', None)
@@ -153,13 +154,13 @@ def _discover_worker(output, cancel, url, credentials, proxy, limit, quality, me
             pass
 
 
-def _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode):
+def _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode, include_posts):
     # gallery-dl keeps extractor configuration, loggers and caches at process scope.
     context = get_context('spawn')
     stopped = context.Event()
     incoming, outgoing = context.Pipe(duplex=False)
     worker = context.Process(target=_discover_worker,
-                             args=(outgoing, stopped, url, credentials, proxy, limit, quality, media_mode),
+                             args=(outgoing, stopped, url, credentials, proxy, limit, quality, media_mode, include_posts),
                              daemon=True)
     with incoming, outgoing:
         worker.start()
@@ -174,7 +175,7 @@ def _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mo
                     state, value = incoming.recv()
                 except EOFError:
                     break
-                if state == 'media':
+                if state == 'item':
                     yield value
                 elif state == 'error':
                     raise DiscoveryError(value)
@@ -195,9 +196,10 @@ def _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mo
             worker.close()
 
 
-def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mode='video', *, isolated=False):
+def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mode='video', *,
+             isolated=False, include_posts=False):
     if isolated:
-        yield from _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode)
+        yield from _discover_isolated(url, credentials, proxy, cancel, limit, quality, media_mode, include_posts)
         return
     if media_mode not in ('video','image','all'):
         raise ValueError('无效媒体类型')
@@ -219,7 +221,7 @@ def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mod
         config.set(('extractor',), 'cookies-update', False)
         options = {'cookies': {k: credentials[k] for k in ('auth_token', 'ct0') if credentials.get(k)},
                    'conversations': False, 'cards': False, 'quoted': False, 'retweets': False,
-                   'articles': False, 'text-tweets': False, 'videos': True, 'sleep-request': 1.0,
+                   'articles': False, 'text-tweets': include_posts, 'videos': True, 'sleep-request': 1.0,
                    'write-pages': False}
         for key, value in options.items():
             config.set(('extractor', 'twitter'), key, value)
@@ -280,6 +282,8 @@ def discover(url, credentials, proxy, cancel, limit=0, quality='best', media_mod
                         if limit and len(tweets) >= limit:
                             break
                         tweets.add(tid)
+                        if include_posts:
+                            yield tid
                 video = media_from_message(message)
                 if video and (media_mode == 'all' or video.media_type == media_mode) and (video.tweet_id, video.media_id) not in seen:
                     seen.add((video.tweet_id, video.media_id))

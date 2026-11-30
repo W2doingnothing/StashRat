@@ -160,6 +160,8 @@ try {
   await openDownloads(page);
   await page.getByRole("button", { name: "同步点赞", exact: true }).click();
   const sync = page.getByRole("dialog", { name: "同步点赞", exact: true });
+  assert.equal(await sync.getByLabel("同步范围").inputValue(), "incremental");
+  assert.equal(await sync.getByRole("option", { name: "扫描补全" }).count(), 1);
   await sync.getByLabel("同步范围").selectOption("all");
   assert.equal(await sync.getByRole("checkbox", { name: "@fixture（默认）" }).isChecked(), true);
   await sync.getByRole("checkbox", { name: "@alternate" }).check();

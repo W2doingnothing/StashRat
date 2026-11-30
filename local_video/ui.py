@@ -266,7 +266,7 @@ class Shell:
             if self.app.worker and self.app.worker.is_alive():self.dialog.destroy();self.navigate('downloads')
         self.button(b,'下载链接',lambda:start('link'),primary=True).pack(anchor='w')
         line=self.frame(b);line.pack(fill='x',pady=(24,0))
-        self.button(line,'最新点赞媒体',lambda:start('latest')).pack(side='left',padx=(0,10))
+        self.button(line,'扫描补全',lambda:start('incremental')).pack(side='left',padx=(0,10))
         self.button(line,'全部点赞媒体',lambda:start('all')).pack(side='left')
         self.button(line,'账号设置',lambda:(self.dialog.destroy(),self.navigate('settings')),controlled=False).pack(side='right')
         self.apply_theme();entry.focus_set()

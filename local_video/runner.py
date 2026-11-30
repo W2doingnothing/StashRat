@@ -21,6 +21,10 @@ from .security import redact
 from .transfer import Downloader, Paused, file_hash
 
 
+LIKES_HEAD_SIZE = 12
+LIKES_OVERLAP = 4
+
+
 class InstanceAlreadyRunning(RuntimeError):
     pass
 
@@ -238,7 +242,7 @@ class Runner:
         finally:
             self.emit({'type':'finished'})
 
-    def _likes_events(self, sources, limit):
+    def _likes_events(self, sources, limit, previous_heads):
         events = Queue(maxsize=64)
         stopped = threading.Event()
         scan_cancel = threading.Event()
@@ -253,26 +257,43 @@ class Runner:
             return False
 
         def scan(account, source):
-            state, error = 'paused', ''
+            state, detail = 'paused', ''
+            head = []
+            positions = {post: index for index, post in enumerate((previous_heads or {}).get(account, ()))}
+            overlap, previous_position = 0, -1
             try:
                 if self.cancel.is_set() or stopped.is_set():
                     return
                 publish((account, 'scanning', None))
-                for video in discover(source, self._credentials_for({'x_account_id': account}),
-                                      self.settings.get('proxy', ''), scan_cancel, limit=limit,
-                                      quality=self.settings.get('quality', 'best'),
-                                      media_mode=self.settings.get('media_mode', 'video'),
-                                      isolated=len(sources) > 1):
-                    if self.cancel.is_set() or not publish((account, 'item', video)):
-                        return
-                state = 'paused' if self.cancel.is_set() else 'ready'
+                items = discover(source, self._credentials_for({'x_account_id': account}),
+                                 self.settings.get('proxy', ''), scan_cancel, limit=limit,
+                                 quality=self.settings.get('quality', 'best'),
+                                 media_mode=self.settings.get('media_mode', 'video'),
+                                 isolated=len(sources) > 1, include_posts=previous_heads is not None)
+                with closing(items) as timeline:
+                    for item in timeline:
+                        if self.cancel.is_set() or stopped.is_set():
+                            return
+                        if isinstance(item, str):
+                            # Only stop between posts so every media item of the preceding post is queued.
+                            if len(head) >= LIKES_HEAD_SIZE and overlap >= LIKES_OVERLAP:
+                                break
+                            if len(head) < LIKES_HEAD_SIZE:
+                                head.append(item)
+                            position = positions.get(item, -1)
+                            overlap = overlap + 1 if position > previous_position else int(position >= 0)
+                            previous_position = position
+                        elif item.tweet_id not in positions and not publish((account, 'item', item)):
+                            return
+                if not self.cancel.is_set():
+                    state, detail = 'ready', head
             except Paused:
                 pass
             except Exception as exc:
                 if not self.cancel.is_set():
-                    state, error = 'failed', redact(str(exc), self.secrets)
+                    state, detail = 'failed', redact(str(exc), self.secrets)
             finally:
-                publish((account, state, error))
+                publish((account, state, detail))
 
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix='x-likes') as workers:
             try:
@@ -295,8 +316,7 @@ class Runner:
                 scan_cancel.set()
 
     def run(self, source=None, limit=0, recheck=False, force_id=None, *, automatic=False,
-            scan_only=False, likes_sources=()):
-        self.ignore_baseline = self.store.ignore_snapshot()
+            scan_only=False, likes_sources=(), likes_checkpoint=None):
         pending = deque()
         queued = set()
         scheduled = set()
@@ -380,6 +400,19 @@ class Runner:
             self.emit({'type': 'x_likes_progress', 'id': account, **reports[account]})
 
         try:
+            checkpoints = {}
+            previous_heads = None
+            with self.store.lock:
+                self.ignore_baseline = self.store.ignore_snapshot()
+                if likes_checkpoint:
+                    previous_heads = {}
+                    for account, url in likes_sources:
+                        scope = (account, url.casefold(), self.settings.get('_library_id') or self.settings['output'],
+                                 self.settings.get('media_mode', 'video'), self.settings.get('quality', 'best'))
+                        revision, head = self.store.load_likes_head(scope)
+                        checkpoints[account] = (scope, revision)
+                        if likes_checkpoint == 'incremental':
+                            previous_heads[account] = head
             if not scan_only:
                 pending.extend(self.store.runnable_ids(self.settings.get('output'), recheck, force_id, automatic=automatic))
             queued.update(pending)
@@ -389,7 +422,7 @@ class Runner:
                     self._message('正在读取视频列表；解析和下载使用同一代理')
                     start = time.monotonic()
                     if likes_sources:
-                        with closing(self._likes_events(likes_sources, limit)) as events:
+                        with closing(self._likes_events(likes_sources, limit, previous_heads)) as events:
                             for event in events:
                                 if event is not None:
                                     account, state, value = event
@@ -399,6 +432,13 @@ class Runner:
                                             report['found'] += 1
                                             result = 'queued' if enqueue(value, account) else 'skipped'
                                             report[result] += 1
+                                    elif state == 'ready':
+                                        if self.cancel.is_set():
+                                            report['state'] = 'paused'
+                                        else:
+                                            if value and account in checkpoints:
+                                                self.store.save_likes_head(*checkpoints[account], value)
+                                            report['state'] = 'ready'
                                     else:
                                         report.update(state=state, error=value or '')
                                     publish_report(account)

@@ -67,9 +67,11 @@ class DownloadService:
         account_id, accounts, credentials, username = self.settings.x_snapshot(p.get('x_account_id'))
         settings.update(username=username, proxy=credentials.get('proxy', ''),
                         _x_account_id=account_id, _x_accounts=accounts)
-        if mode not in ('continue','link','latest','all','verify','force','enrich'):raise ValueError('下载操作无效')
+        if mode == 'latest' and scan_limit is None:
+            mode = 'incremental'
+        if mode not in ('continue','link','latest','incremental','all','verify','force','enrich'):raise ValueError('下载操作无效')
         likes_sources = []
-        if mode in ('latest','all'):
+        if mode in ('latest','incremental','all'):
             identifiers = list(dict.fromkeys(p.get('x_account_ids', [account_id])))
             if not identifiers or not all(key in accounts and accounts[key].get('auth_token') for key in identifiers):
                 raise ValueError('请选择已配置凭证的推特账号')
@@ -115,13 +117,15 @@ class DownloadService:
                 publish('partial' if state == 'completed' else state,
                         result['message'] if result['phase'] in {'failed', 'paused'} else '')
         self.runtime.runner=self.runner_factory(self.store,settings,credentials,emit)
-        kwargs={'source':source,'limit':50 if mode=='latest' else 0,'recheck':mode=='verify','force_id':force}
+        kwargs={'source':source,'limit':0,'recheck':mode=='verify','force_id':force}
         if likes_sources:
             kwargs['likes_sources'] = likes_sources
         if automatic:
             kwargs['automatic'] = True
         if scan_limit is not None:
             kwargs.update(limit=scan_limit, scan_only=True)
+        elif likes_sources:
+            kwargs['likes_checkpoint'] = 'incremental' if mode == 'incremental' else 'full'
         runner=self.runtime.runner
         target=(lambda:runner.enrich(rows[0])) if mode=='enrich' else (lambda:runner.run(**kwargs))
         self.runtime.worker=self.runtime.thread_factory(target=target,daemon=True)

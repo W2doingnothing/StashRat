@@ -36,12 +36,12 @@ export function DownloadDialog({
   downloaded: () => void;
 }) {
   const [url, setUrl] = useState(""),
-    [range, setRange] = useState("latest"),
+    [range, setRange] = useState("incremental"),
     [accountId, setAccountId] = useState(""),
     [likesIds, setLikesIds] = useState<string[]>([]);
   useEffect(() => {
     setUrl("");
-    setRange("latest");
+    setRange("incremental");
     setAccountId(profiles?.active ?? "");
     setLikesIds(profiles?.active ? [profiles.active] : []);
   }, [mode, profiles?.active]);
@@ -106,9 +106,10 @@ export function DownloadDialog({
               value={range}
               onChange={(e) => setRange(e.target.value)}
             >
-              <option value="latest">最近 50 条点赞</option>
+              <option value="incremental">扫描补全</option>
               <option value="all">全部点赞</option>
             </select>
+            {range === "incremental" && <p>首次会扫描历史，之后从上次成功扫描的位置补全。</p>}
           </>
         ) : (
           <>

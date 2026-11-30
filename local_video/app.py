@@ -204,7 +204,7 @@ class App:
         try:
             settings = self._settings()
             source = None
-            if mode in {'latest', 'all'}:
+            if mode in {'incremental', 'all'}:
                 source = likes_url(settings['username'])
                 if not self.auth.get().strip():
                     raise ValueError('读取点赞需要 Cookie，请先导入或填写 X 凭证')
@@ -229,7 +229,11 @@ class App:
                 self.runner.settings['_storage_guard']=LibraryManager(self.data_dir/'libraries.json')
             self._busy(True)
             self.status.set('任务运行中；关闭或暂停窗口会保留已下载的分段')
-            self.worker = threading.Thread(target=self.runner.run, kwargs={'source': source, 'limit': 50 if mode == 'latest' else 0, 'recheck': mode == 'verify', 'force_id': force_id}, daemon=True)
+            kwargs = {'source': source, 'recheck': mode == 'verify', 'force_id': force_id}
+            if mode in {'incremental', 'all'}:
+                kwargs.update(source=None, likes_sources=[(self.runner.settings.get('_x_account_id', ''), source)],
+                              likes_checkpoint='incremental' if mode == 'incremental' else 'full')
+            self.worker = threading.Thread(target=self.runner.run, kwargs=kwargs, daemon=True)
             self.worker.start()
         except Exception as exc:
             messagebox.showerror('不能开始', self._error_text(exc), parent=self.root)

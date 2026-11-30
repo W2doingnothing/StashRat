@@ -2,6 +2,7 @@
 # Copyright (C) 2026 W2doingnothing
 """Persistent local queue, independent of the original Telegram archive."""
 from dataclasses import asdict
+import json
 from pathlib import Path
 import os
 import sqlite3
@@ -15,6 +16,7 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.ignore_versions = {}
+        self.likes_checkpoint_revision = 0
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=15)
         self.db.row_factory = sqlite3.Row
         try:
@@ -51,6 +53,7 @@ class Store:
             if name not in columns:
                 self.db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
         self.db.execute('CREATE TABLE IF NOT EXISTS ignored_tweets (tweet_id TEXT PRIMARY KEY, created REAL NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS x_likes_checkpoints (scope TEXT PRIMARY KEY, head TEXT NOT NULL)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_tweet_id ON jobs(tweet_id,id)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_state_id ON jobs(state,id)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_output_state ON jobs(output,state)')
@@ -235,12 +238,28 @@ class Store:
             else:
                 if any(self.db.execute("SELECT 1 FROM removal_items r JOIN jobs j ON j.id=r.job_id WHERE j.tweet_id=? AND r.status!='done' LIMIT 1",(i,)).fetchone() for i in ids):
                     raise ValueError('请先完成或重试移除，再取消过滤')
-                self.db.executemany('DELETE FROM ignored_tweets WHERE tweet_id=?',[(i,) for i in ids])
+                deleted = self.db.executemany('DELETE FROM ignored_tweets WHERE tweet_id=?',[(i,) for i in ids])
                 self.db.executemany("DELETE FROM content_filters WHERE platform='x' AND message_id=?",[(i,) for i in ids])
+                if deleted.rowcount:
+                    # The person may be restoring an older like behind the saved scan boundary.
+                    self.db.execute('DELETE FROM x_likes_checkpoints')
+                    self.likes_checkpoint_revision += 1
             for tid in ids:self.ignore_versions[tid]=self.ignore_versions.get(tid,0)+1
 
     def ignore_snapshot(self):
         with self.lock:return dict(self.ignore_versions)
+
+    def load_likes_head(self, scope):
+        with self.lock:
+            row = self.db.execute('SELECT head FROM x_likes_checkpoints WHERE scope=?',
+                                  (json.dumps(scope),)).fetchone()
+            return self.likes_checkpoint_revision, json.loads(row['head']) if row else []
+
+    def save_likes_head(self, scope, revision, head):
+        with self.lock, self.db:
+            if revision == self.likes_checkpoint_revision:
+                self.db.execute('INSERT OR REPLACE INTO x_likes_checkpoints VALUES (?, ?)',
+                                (json.dumps(scope), json.dumps(head)))
 
     def claim(self, job_id, force=False, baseline=None):
         # Ignore and start share this transaction/lock. A successful claim may finish.
