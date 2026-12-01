@@ -217,18 +217,21 @@
   border: 0;
   cursor: pointer;
 }
-.library-summary {
+.library-heading-summary {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 12px;
 }
-.library-summary .collection-cover {
-  width: 100px;
-  height: 75px;
+.library-heading-summary .collection-cover {
+  width: 64px;
+  height: 54px;
   flex: none;
-  font-size: 32px;
+  font-size: 28px;
 }
+.library-heading-summary small { color: var(--text-muted); }
+.collection-entry h3 svg { display: inline; vertical-align: middle; color: var(--text-muted); }
+.local-management-bar { flex-wrap: wrap; gap: 8px; }
+.local-management-bar .selection-toolbar { margin: 0; flex-wrap: wrap; }
 .drawer-body > .message-tags {
   position: static;
   width: 100%;

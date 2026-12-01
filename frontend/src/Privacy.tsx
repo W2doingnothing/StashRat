@@ -85,7 +85,7 @@ export function ProtectedImage({
         onLoad={(event) => onLoad?.(event.currentTarget)}
         onError={onError}
       />
-      {hidden && <span className="privacy-hint">点击显示</span>}
+      {hidden && <span className="privacy-hint">显示封面</span>}
     </span>
   );
 }

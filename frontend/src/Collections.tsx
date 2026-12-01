@@ -5,7 +5,7 @@ import { bytes, LibraryEditor, type Action } from "./Preferences";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { EmojiPicker, validEmoji } from "./EmojiPicker";
-import { Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { ProtectedImage } from "./Privacy";
 import { TagPickerButton } from "./TagPicker";
 import "./collections.css";
@@ -320,7 +320,7 @@ export function Collections({
             >
               <LibraryCover library={l} />
               <h3>
-                {l.emoji || "📁"} {l.name} {l.default && <small>默认库</small>}
+                {l.emoji || "📁"} {l.name} {l.default && <small>默认库</small>} <ChevronRight size={15} aria-hidden="true" />
               </h3>
             </button>
             <p>
@@ -349,7 +349,7 @@ export function Collections({
               </Button>
               {onScan && (
                 <Button size="sm" disabled={!l.online} onClick={() => onScan(l)}>
-                  扫描新增
+                  {l.online ? "扫描新增" : l.capacity_pending ? "检查路径中" : "媒体库离线"}
                 </Button>
               )}
             </div>
@@ -491,7 +491,7 @@ export function LibraryCapacity({ library: l }: { library: Library }) {
       <small>
         本库 {l.used_bytes === undefined ? "未知" : bytes(l.used_bytes)} ·{" "}
         {l.capacity_stale
-          ? "上次统计"
+          ? "上次容量统计"
           : l.capacity_pending
             ? "正在检查容量"
             : l.online

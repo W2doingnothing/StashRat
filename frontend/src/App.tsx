@@ -1238,6 +1238,117 @@ function Workspace() {
       </LibraryCard>
     );
   }
+  const selectionLabel = mixedCollection
+    ? (infiniteScroll ? "选择已加载的 X 内容（最多 50 条）" : "选择本页 X 内容")
+    : infiniteTasks ? "选择已加载内容（最多 50 条）" : "选择本页";
+  const resultsToolbar = (
+    <>
+      {(page === "downloads" ||
+                  (isCollection && !authorView && !sourceView && !localView && !!selectableTasks.length)) && (
+                  <div className="selection-toolbar">
+                    <button
+                      className={
+                        "checkbox " +
+                        (selectableTasks.length &&
+                        selectableTasks.every((t) => selected.includes(t.id))
+                          ? "checked"
+                          : "")
+                      }
+                      aria-label={selectionLabel}
+                      aria-pressed={!!selectableTasks.length && selectableTasks.every((task) => selected.includes(task.id))}
+                      onClick={() =>
+                        setSelected(
+                          selectableTasks.every((t) => selected.includes(t.id))
+                            ? []
+                            : [
+                                ...new Set([
+                                  ...selected,
+                                  ...selectableTasks.map((t) => t.id),
+                                ]),
+                              ].slice(0, taskPageSize),
+                        )
+                      }
+                    >
+                      {!!selectableTasks.length &&
+                        selectableTasks.every((t) => selected.includes(t.id)) && (
+                          <Check size={12} />
+                        )}
+                    </button>
+                    <span>{selectionLabel}</span>
+                    <span>
+                      {selected.length
+                        ? `已选 ${selected.length} 条`
+                        : `${collectionTotal} 条内容`}
+                    </span>
+                    {!!selected.length && (
+                      <>
+                        {page === "downloads" && (
+                          <button
+                            className="text-btn"
+                            onClick={() =>
+                              ignore(selected, filter !== "ignored")
+                            }
+                          >
+                            {filter === "ignored" ? (
+                              <Undo2 size={13} />
+                            ) : (
+                              <EyeOff size={13} />
+                            )}
+                            批量{filter === "ignored" ? "取消忽略" : "忽略"}
+                          </button>
+                        )}
+                        <button
+                          className="text-btn"
+                          onClick={() => setRemoveIds(selected)}
+                        >
+                          批量移除
+                        </button>
+                        <button
+                          className="text-btn"
+                          onClick={() => setSelected([])}
+                        >
+                          取消选择
+                        </button>
+                      </>
+                    )}
+                    <span className="selection-spacer" />
+                    {page === "downloads" && filter !== "ignored" && (
+                      <>
+                        <div className="target-picker">
+                          <FolderOpen size={13} />
+                          {pickLibrary}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={transition || (!busy && !canResume)}
+                          onClick={() =>
+                            busy
+                              ? action("pause", {}, "正在暂停并保存进度")
+                              : start("continue")
+                          }
+                        >
+                          {busy ? <Pause size={14} /> : <Play size={14} />}{" "}
+                          {busy ? "暂停下载" : canResume ? "继续下载" : "暂无待下载任务"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+      {isCollection && (authorView || sourceView || localView || !selectableTasks.length) && (
+                  <div className="collection-result-count">
+                    {collectionTotal}{" "}
+                    {sourceView
+                      ? "个来源"
+                      : authorView
+                        ? collectionRoute.group === "archive"
+                          ? "位作者"
+                          : "个条目"
+                        : "条内容"}
+                  </div>
+                )}
+    </>
+  );
   const libraryCards = (
     <Collections
       libraries={data.libraries}
@@ -1437,7 +1548,7 @@ function Workspace() {
                       )}
                     </>
                   ) : (
-                    <span>/ {currentLibrary?.name}</span>
+                    <span aria-hidden="true">›</span>
                   )}
                 </div>
                 {collectionRoute.source && (
@@ -1448,31 +1559,12 @@ function Workspace() {
                     <span>/ {collectionRoute.source.label}</span>
                   </div>
                 )}
-                {currentLibrary && (
-                  <div className="library-summary">
-                    <LibraryCover library={currentLibrary} />
-                    <div>
-                      <strong>{currentLibrary.name}</strong>
-                      <p>
-                        {currentLibrary.message_count ?? 0} 条内容 ·{" "}
-                        {currentLibrary.media_count ?? 0} 个媒体 ·{" "}
-                        {currentLibrary.capacity_pending
-                          ? "正在检查容量"
-                          : currentLibrary.available_bytes === undefined
-                            ? "容量未知"
-                            : "可用 " + bytes(currentLibrary.available_bytes)}
-                      </p>
-                      {!currentLibrary.online && !currentLibrary.capacity_pending && (
-                        <p>媒体库离线 · 可浏览已有记录</p>
-                      )}
-                    </div>
-                  </div>
-                )}
               </>
             )}
             <div className="page-heading">
-              <div>
-                <h1>
+              <div className={scope ? "library-heading-summary" : undefined}>
+                {scope && currentLibrary && <LibraryCover library={currentLibrary} />}
+                <div><h1>
                   {scope
                     ? collectionRoute.source?.label ||
                       collectionRoute.author?.display_name ||
@@ -1485,6 +1577,11 @@ function Workspace() {
                         ? "媒体转移"
                         : titles[page]}
                 </h1>
+                {scope && currentLibrary && <small>
+                  {currentLibrary.online ? currentLibrary.available_bytes === undefined ? "容量待更新" : "可用 " + bytes(currentLibrary.available_bytes)
+                    : currentLibrary.capacity_pending ? "正在检查容量" : "媒体库离线 · 可浏览已有记录"}
+                </small>}
+                </div>
               </div>
               {page === "downloads" && (
                 <div className="download-entry-actions">
@@ -1515,21 +1612,6 @@ function Workspace() {
             {(loadError || data.credential_error) && (
               <div className="error-banner">
                 {loadError || data.credential_error}
-              </div>
-            )}
-            {isCollection && (
-              <div className="collection-stats">
-                <span>
-                  收藏内容 <strong>{currentLibrary?.message_count ?? 0}</strong>
-                </span>
-                <span>
-                  已保存媒体 <strong>{currentLibrary?.media_count ?? 0}</strong>
-                </span>
-                {!!data.collection_author_count && (
-                  <span>
-                    作者 <strong>{data.collection_author_count}</strong>
-                  </span>
-                )}
               </div>
             )}
             {page === "downloads" && (
@@ -1729,109 +1811,7 @@ function Workspace() {
                   }}
                   action={action}
                 />
-                {(page === "downloads" ||
-                  (isCollection && !authorView && !sourceView && !localView && !!selectableTasks.length)) && (
-                  <div className="selection-toolbar">
-                    <button
-                      className={
-                        "checkbox " +
-                        (selectableTasks.length &&
-                        selectableTasks.every((t) => selected.includes(t.id))
-                          ? "checked"
-                          : "")
-                      }
-                      aria-label={mixedCollection ? "选择当前列表中的 X 内容（最多 50 条）"
-                        : infiniteTasks ? "选择已加载内容（最多 50 条）" : "全选当前页"}
-                      onClick={() =>
-                        setSelected(
-                          selectableTasks.every((t) => selected.includes(t.id))
-                            ? []
-                            : [
-                                ...new Set([
-                                  ...selected,
-                                  ...selectableTasks.map((t) => t.id),
-                                ]),
-                              ].slice(0, taskPageSize),
-                        )
-                      }
-                    >
-                      {!!selectableTasks.length &&
-                        selectableTasks.every((t) => selected.includes(t.id)) && (
-                          <Check size={12} />
-                        )}
-                    </button>
-                    <span>
-                      {selected.length
-                        ? `已选 ${selected.length} 条`
-                        : `${collectionTotal} 条内容`}
-                    </span>
-                    {!!selected.length && (
-                      <>
-                        {page === "downloads" && (
-                          <button
-                            className="text-btn"
-                            onClick={() =>
-                              ignore(selected, filter !== "ignored")
-                            }
-                          >
-                            {filter === "ignored" ? (
-                              <Undo2 size={13} />
-                            ) : (
-                              <EyeOff size={13} />
-                            )}
-                            批量{filter === "ignored" ? "取消忽略" : "忽略"}
-                          </button>
-                        )}
-                        <button
-                          className="text-btn"
-                          onClick={() => setRemoveIds(selected)}
-                        >
-                          批量移除
-                        </button>
-                        <button
-                          className="text-btn"
-                          onClick={() => setSelected([])}
-                        >
-                          取消选择
-                        </button>
-                      </>
-                    )}
-                    <span className="selection-spacer" />
-                    {page === "downloads" && filter !== "ignored" && (
-                      <>
-                        <div className="target-picker">
-                          <FolderOpen size={13} />
-                          {pickLibrary}
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={transition || (!busy && !canResume)}
-                          onClick={() =>
-                            busy
-                              ? action("pause", {}, "正在暂停并保存进度")
-                              : start("continue")
-                          }
-                        >
-                          {busy ? <Pause size={14} /> : <Play size={14} />}{" "}
-                          {busy ? "暂停下载" : canResume ? "继续下载" : "暂无待下载任务"}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-                {isCollection && (
-                  <div className="collection-result-count">
-                    {collectionTotal}{" "}
-                    {sourceView
-                      ? "个来源"
-                      : authorView
-                        ? collectionRoute.group === "archive"
-                          ? "位作者"
-                          : "个条目"
-                        : "条内容"}
-                  </div>
-                )}
+                {!(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
                 <div
                   className={
                     isCollection && !authorView && !sourceView
@@ -1851,6 +1831,7 @@ function Workspace() {
                       changed={localChanged}
                       onTotal={(total) => setLocalCount({ key: localQueryKey, total })}
                       notify={notify}
+                      toolbar={mixedCollection || localView ? resultsToolbar : undefined}
                       standalone={localView}
                       infiniteScroll={infiniteScroll}
                       mixed={mixedCollection ? {

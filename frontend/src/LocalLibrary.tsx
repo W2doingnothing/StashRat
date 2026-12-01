@@ -1386,6 +1386,7 @@ export function LocalLibrary({
   onTotal,
   notify,
   standalone,
+  toolbar,
   infiniteScroll = false,
   mixed,
 }: {
@@ -1399,6 +1400,7 @@ export function LocalLibrary({
   onTotal: (count: number) => void;
   notify: (message: string) => void;
   standalone: boolean;
+  toolbar?: ReactNode;
   infiniteScroll?: boolean;
   mixed?: MixedLibrary;
 }) {
@@ -1597,6 +1599,7 @@ export function LocalLibrary({
   return (
     <section className="local-library" ref={list}>
       <div className="local-management-bar">
+        {toolbar}
         {!standalone && !isMixed && <h2>本地导入</h2>}
         <div className="local-actions">
           <Button variant="outline" size="sm" aria-pressed={managing} disabled={busy} onClick={toggleManaging}>
