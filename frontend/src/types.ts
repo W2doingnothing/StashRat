@@ -47,6 +47,7 @@ export type XProfiles = {
   accounts: { id: string; username: string; configured: boolean }[];
 };
 export type Library = {
+  can_resume?: boolean;
   emoji?: string;
   scan_mode?: "media" | "comic";
   comic_count?: number;
@@ -135,6 +136,7 @@ export type Tweet = {
   demoColor?: string;
 };
 export type Operation = {
+  scanned?: boolean;
   run_id: string;
   phase: "reading" | "downloading" | "paused" | "completed" | "failed";
   reading: boolean;

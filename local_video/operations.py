@@ -11,7 +11,7 @@ class OperationState:
     def begin(self,reading=False,label='下载'):
         with self.lock:
             run_id=uuid.uuid4().hex
-            self.value={'run_id':run_id,'phase':'reading' if reading else 'downloading','reading':bool(reading),
+            self.value={'run_id':run_id,'phase':'reading' if reading else 'downloading','reading':bool(reading),'scanned':bool(reading),
                 'discovered_tweets':0,'discovered_media':0,'queued':0,'processed':0,'successful':0,'failed':0,'skipped':0,'total':None if reading else 0,'message':label}
             return run_id
 

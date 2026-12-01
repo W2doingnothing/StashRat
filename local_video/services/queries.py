@@ -176,7 +176,9 @@ class QueryService:
         self.redact_task_errors(page['tasks'])
         libraries=self.library_rows()
         local_counts = {row.pop('library'): row for row in self.local.stats()} if self.local is not None else {}
+        resumable = self.store.resumable_outputs()
         for library in libraries:
+            library["can_resume"] = library["path"] in resumable
             library.update(self.store.catalog.library_counts(library['path']))
             library.update(self.store.resources.summary([library['path']], include_telegram=False))
             for key, value in local_counts.get(library['id'], {}).items():

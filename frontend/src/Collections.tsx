@@ -445,13 +445,10 @@ export function OperationStatus({
     >
       <div>
         <strong>{labels[operation.phase]}</strong>{" "}
-        {operation.reading && <span>读取中 · </span>}已发现{" "}
-        {operation.discovered_tweets} 条内容 / {operation.discovered_media}{" "}
-        个媒体 <span>已入队 {operation.queued}</span>
+        {operation.scanned && <span>同步发现 {operation.discovered_tweets} 条内容 · {operation.discovered_media} 个媒体</span>}
       </div>
       <div>
-        成功 {operation.successful} · 失败 {operation.failed} · 已跳过{" "}
-        {operation.skipped}
+        下载队列 · 已入队 {operation.queued} 项 · 成功 {operation.successful} 项 · 失败 {operation.failed} 项 · 跳过 {operation.skipped} 项
         {operation.total !== null && (
           <>
             {" "}

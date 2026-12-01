@@ -996,6 +996,7 @@ function Workspace() {
   const currentLibrary =
     data.libraries.find((l) => l.id === (scope || library)) ||
     data.libraries.find((l) => l.default);
+  const canResume = data.libraries.find((item) => item.id === library)?.can_resume ?? true;
   const selectableTasks = mixedCollection ? mixedTasks.slice(0, taskPageSize)
     : infiniteTasks ? taskRows.slice(0, taskPageSize) : taskRows;
   const showLocalContent = desktop && isCollection
@@ -1637,7 +1638,7 @@ function Workspace() {
                       (page === "archive"
                         ? [["completed", "已保存"]]
                         : [
-                            ["all", "全部"],
+                            ["all", "未忽略"],
                             ["pending", "未完成"],
                             ["completed", "已完成"],
                             ["ignored", "已忽略"],
@@ -1805,7 +1806,7 @@ function Workspace() {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={transition}
+                          disabled={transition || (!busy && !canResume)}
                           onClick={() =>
                             busy
                               ? action("pause", {}, "正在暂停并保存进度")
@@ -1813,7 +1814,7 @@ function Workspace() {
                           }
                         >
                           {busy ? <Pause size={14} /> : <Play size={14} />}{" "}
-                          {busy ? "暂停下载" : "继续下载"}
+                          {busy ? "暂停下载" : canResume ? "继续下载" : "暂无待下载任务"}
                         </Button>
                       </>
                     )}

@@ -116,8 +116,16 @@ class Store:
                 rows.extend(dict(r) for r in self.db.execute('SELECT * FROM jobs WHERE id IN (' + ','.join('?' for _ in batch) + ')', batch))
         return rows
 
+    _resumable = "(state IN ('pending','paused','failed') OR force_download=1)"
+    _not_ignored = "NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)"
+
+    def resumable_outputs(self):
+        with self.lock:
+            return {row[0] for row in self.db.execute(
+                'SELECT DISTINCT output FROM jobs WHERE ' + self._resumable + ' AND ' + self._not_ignored)}
+
     def runnable_ids(self, output=None, recheck=False, force_id=None, *, automatic=False):
-        where, args = ("state='completed'" if recheck else "(state IN ('pending','paused','failed') OR force_download=1)"), []
+        where, args = ("state='completed'" if recheck else self._resumable), []
         if automatic:
             where = "state IN ('pending','paused')"
         if force_id is not None:
@@ -126,7 +134,7 @@ class Store:
             where += ' AND output=?'
             args.append(str(Path(output).resolve()))
         if not recheck:
-            where += ' AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)'
+            where += ' AND ' + self._not_ignored
         with self.lock:
             return [r[0] for r in self.db.execute('SELECT id FROM jobs WHERE ' + where + ' ORDER BY id', args)]
 

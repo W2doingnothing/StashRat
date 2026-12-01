@@ -351,7 +351,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "频道", exact: true }).getAttribute("aria-pressed"), "true");
   await page.getByRole("button", { name: "显示频道" }).click();
   await page.getByLabel("已加入的频道").selectOption("-1000000000042");
-  await page.getByRole("button", { name: "扫描媒体" }).click();
+  await page.getByRole("button", { name: "扫描最近 50 条消息" }).click();
   assert.equal(await page.getByText("合成图集说明", { exact: true }).count(), 0);
   const preview = page.getByRole("region", { name: "电报媒体" });
   const album = preview.locator('[data-message-key="album"]');
@@ -432,7 +432,7 @@ try {
   assert.match(await page.getByLabel("开始日期").inputValue(), /^\d{4}-\d{2}-\d{2}$/);
   await page.getByLabel("开始日期").fill("2026-11-01");
   await page.getByLabel("结束日期").fill("2026-11-05");
-  await page.getByRole("button", { name: "扫描媒体" }).click();
+  await page.getByRole("button", { name: "扫描所选日期" }).click();
   const rangeFirst = preview.locator('[data-message-key="range-first"]');
   const later = preview.locator('[data-message-key="later-message"]');
   await rangeFirst.getByRole("checkbox").uncheck();
@@ -451,6 +451,7 @@ try {
   assert.equal(await album.count(), 1);
   await preview.getByRole("button", { name: "一键继续" }).click();
   await video.getByText("下载中", { exact: true }).waitFor();
+  await preview.getByText("更多操作", {exact:true}).click();
   const cancelAll = preview.getByRole("button", { name: "取消所有任务" });
   const confirmation = page.getByRole("dialog", { name: "取消所有电报下载任务" });
   const deleteFiles = confirmation.getByRole("checkbox");
@@ -475,7 +476,7 @@ try {
   assert.equal(await preview.getByRole("button", { name: "下载所选 1 项" }).isEnabled(), true);
   await page.getByRole("button", { name: "消息链接", exact: true }).click();
   await page.getByLabel("Telegram 消息链接").fill("https://t.me/fixture/42");
-  await page.getByRole("button", { name: "扫描媒体" }).click();
+  await page.getByRole("button", { name: "扫描消息链接" }).click();
   await page.getByRole("button", { name: "取消扫描" }).click();
   await page.getByText("扫描已取消", { exact: true }).waitFor();
   await page.getByRole("button", { name: "我的收藏", exact: true }).click();
@@ -636,6 +637,7 @@ try {
   await destination.selectOption("other");
   await storageWarning.getByRole("button", { name: "更改任务目标" }).click();
   await storageWarning.waitFor({ state: "hidden" });
+  await page.getByText("全部任务容量", {exact:true}).click();
   await page.getByText("待下载约 1.5 KB", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("目标媒体库").inputValue(), "other");
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action }) => action === "tg_move_pending")?.p),

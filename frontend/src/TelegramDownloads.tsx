@@ -1212,7 +1212,6 @@ function TelegramWorkspace({
   if (!active) return null;
   return (
     <div className="telegram-downloads">
-      <h1>电报下载</h1>
       {accountError && (
         <p className="telegram-error" role="alert">
           {accountError}
@@ -1393,13 +1392,6 @@ function TelegramWorkspace({
                   </select>
                 </label>
               )}
-              {mode !== "link" && (
-                <Button type="button" variant="outline"
-                  disabled={!hasSource || !targetReady || scanLocked || invalidDates}
-                  onClick={() => startBackfill()}>
-                  {dateRange ? "补齐日期范围内的媒体" : "补齐全部历史媒体"}
-                </Button>
-              )}
               {(backfill?.state === "interrupted" || backfill?.state === "failed") && (
                 <Button type="button" variant="outline" disabled={scanLocked}
                   onClick={() => startBackfill(true)}>继续上次历史补档</Button>
@@ -1485,21 +1477,20 @@ function TelegramWorkspace({
               </div>
             )}
             <div className="telegram-actions">
-              <Button
-                type="submit"
-                disabled={!hasSource || scanLocked || invalidDates}
-              >
+              {mode !== "link" && (
+                <Button type="button" disabled={!hasSource || scanLocked || invalidDates} onClick={() => startScan(true)}>
+                  扫描新增媒体
+                </Button>
+              )}
+              <Button type="submit" variant={mode === "link" ? "default" : "outline"} disabled={!hasSource || scanLocked || invalidDates}>
                 <Search size={16} />
-                扫描媒体
+                {mode === "link" ? "扫描消息链接" : dateRange ? "扫描所选日期" : `扫描最近 ${limit || 50} 条消息`}
               </Button>
               {mode !== "link" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!hasSource || scanLocked || invalidDates}
-                  onClick={() => startScan(true)}
-                >
-                  扫描新增媒体
+                <Button type="button" variant="outline"
+                  disabled={!hasSource || !targetReady || scanLocked || invalidDates}
+                  onClick={() => startBackfill()}>
+                  {dateRange ? "补齐日期范围内的媒体" : "补齐全部历史媒体"}
                 </Button>
               )}
               {checking && (
@@ -1569,7 +1560,7 @@ function TelegramWorkspace({
         </div>
         <div className="telegram-actions telegram-fields">
           <label>
-            目标媒体库
+            新任务目标媒体库
             <select
               disabled={locked || !libraries.length}
               value={targetId || ""}
@@ -1594,6 +1585,28 @@ function TelegramWorkspace({
               下载所选 {selected.size} 项
             </Button>
           )}
+        </div>
+        {jobs && (
+          <div className="telegram-actions telegram-status" aria-label="下载空间预估">
+            {target && <span>当前媒体库待下载 {capacity ? "约 " + storageBytes(capacity.needed) : "未知"}</span>}
+            {target && <span>当前磁盘剩余 {capacity?.free === undefined ? "未知" : storageBytes(capacity.free)}</span>}
+            {!!selected.size && <span>所选媒体约 {storageBytes(selectedEstimate)}</span>}
+            <details><summary>全部任务容量</summary>
+            <span>全部任务文件体积约 {storageBytes(queueUsage.total)}</span>
+            <span>待下载约 {storageBytes(queueUsage.remaining)}{queueUsage.unknown ? ` · ${queueUsage.unknown} 项大小未知` : ""}</span>
+            </details>
+            {constrained && (
+              <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => {
+                setStorageDestination("");
+                setStorageWarning({ libraryId: constrained.id, selection: false });
+              }}>
+                存储空间不足
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="telegram-actions telegram-queue-controls" role="group" aria-label="全部电报任务">
+          <strong>全部电报任务</strong>
           <Button
             type="button"
             variant="outline"
@@ -1612,6 +1625,7 @@ function TelegramWorkspace({
             <Play size={16} />
             一键继续
           </Button>
+          <details><summary>更多操作</summary>
           <Button
             type="button"
             variant="outline"
@@ -1623,32 +1637,16 @@ function TelegramWorkspace({
           >
             取消所有任务
           </Button>
-          <Button
+          </details>
+          {!!chosenJobs.length && <Button
             type="button"
             variant="outline"
-            disabled={locked || !chosenJobs.length}
+            disabled={locked}
             onClick={() => setConfirmDelete(true)}
           >
-            删除所选任务
-          </Button>
+            删除所选任务（{chosenJobs.length}）
+          </Button>}
         </div>
-        {jobs && (
-          <div className="telegram-actions telegram-status" aria-label="下载空间预估">
-            <span>全部任务文件体积约 {storageBytes(queueUsage.total)}</span>
-            <span>待下载约 {storageBytes(queueUsage.remaining)}{queueUsage.unknown ? ` · ${queueUsage.unknown} 项大小未知` : ""}</span>
-            {target && <span>当前媒体库待下载约 {storageBytes(capacity?.needed ?? 0)}</span>}
-            {target && <span>当前磁盘剩余 {capacity?.free === undefined ? "未知" : storageBytes(capacity.free)}</span>}
-            {!!selected.size && <span>所选媒体约 {storageBytes(selectedEstimate)}</span>}
-            {constrained && (
-              <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => {
-                setStorageDestination("");
-                setStorageWarning({ libraryId: constrained.id, selection: false });
-              }}>
-                存储空间不足
-              </Button>
-            )}
-          </div>
-        )}
         {jobsError && (
           <p className="telegram-error" role="alert">
             {jobsError}
