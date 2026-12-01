@@ -24,7 +24,7 @@ class TelegramTaskCardTests(TestCase):
         with BytesIO() as image:
             Image.new('RGB', (32, 18), 'red').save(image, format='JPEG')
             self.image = image.getvalue()
-        self.transport.chunks = Mock(side_effect=lambda item, offset: iter([self.image[offset:]]))
+        self.transport.chunks = Mock(side_effect=lambda item, offset, cancel=None: iter([self.image[offset:]]))
         self.item = dict(peer_id='-10042', peer_title='测试频道', message_id='8', media_id='21',
                          title='任务标题', body='消息正文', kind='image', size=len(self.image),
                          name='fixture.jpg', extension='.jpg', width=32, height=18,
@@ -125,7 +125,7 @@ class TelegramTaskCardTests(TestCase):
         video = b'\x00\x00\x00\x18ftypmp42' + b'\0' * 128
         self.item.update(kind='video', extension='.mp4', width=320, height=180, size=len(video),
                          name='fixture.mp4')
-        self.transport.chunks.side_effect = lambda item, offset: iter([video[offset:]])
+        self.transport.chunks.side_effect = lambda item, offset, cancel=None: iter([video[offset:]])
         scan_id, item = self.scan()
         job = self.complete(scan_id, item, self.library)
         path, = Path(self.app._libraries.get()['path']).glob('Telegram/*.mp4')

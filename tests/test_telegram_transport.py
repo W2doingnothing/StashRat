@@ -251,6 +251,37 @@ class TelegramTransportTests(unittest.TestCase):
         self.transport.sign_in('54321')
         return self.clients[-1]
 
+    def test_pause_interrupts_a_stalled_read_and_next_file_can_start(self):
+        client = self.login()
+        client.messages[41], client.messages[42] = make_message(41), make_message(42)
+        items = self.transport.scan('channel', '-1000000000989', 2, 'all')
+        entered, cancel, released = threading.Event(), threading.Event(), threading.Event()
+        async def stalled(file, **kwargs):
+            entered.set()
+            try:
+                await asyncio.sleep(60)
+                yield b'abcdef'
+            finally:
+                released.set()
+        original = client.iter_download
+        client.iter_download = stalled
+        errors = []
+        def transfer():
+            try:
+                list(self.transport.chunks(items[0], 0, cancel))
+            except TelegramTransportError as error:
+                errors.append(error.code)
+        thread = threading.Thread(target=transfer, daemon=True)
+        thread.start()
+        self.assertTrue(entered.wait(3))
+        cancel.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(released.is_set())
+        self.assertEqual(errors, ['interrupted'])
+        client.iter_download = original
+        self.assertEqual(b''.join(self.transport.chunks(items[1], 0)), b'abcdef')
+
     def test_distinct_file_requests_overlap_on_the_transport_loop(self):
         client = self.login()
         client.messages[41], client.messages[42] = make_message(41), make_message(42)

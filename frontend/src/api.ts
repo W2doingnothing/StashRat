@@ -103,7 +103,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.21 原型",
+    version: "0.8.22 原型",
     operation: null,
     settings: {
       confirm_removal: true,

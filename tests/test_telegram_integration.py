@@ -64,7 +64,7 @@ class TelegramIntegrationTests(TestCase):
             x_running.set()
             x_runner.cancel.wait(5)
 
-        def telegram_chunks(item, offset):
+        def telegram_chunks(item, offset, cancel=None):
             tg_running.set()
             finish_tg.wait(5)
             yield b'fixture'[offset:]
@@ -352,7 +352,7 @@ class TelegramIntegrationTests(TestCase):
             for i in (3,2,1)
         ]
         transport.scan = Mock(return_value=messages)
-        transport.chunks = Mock(side_effect=lambda item, offset: iter([(payload + bytes([int(item['message_id'])]))[offset:]]))
+        transport.chunks = Mock(side_effect=lambda item, offset, cancel=None: iter([(payload + bytes([int(item['message_id'])]))[offset:]]))
         library = self.app._libraries.get()['id']
         options = dict(mode='channel', source='-1000000000042', limit=50, media_mode='all')
         scan = self.call('tg_scan', options)['id']

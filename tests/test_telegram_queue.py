@@ -73,7 +73,7 @@ class TelegramQueueTests(unittest.TestCase):
         for event in finish.values():
             self.addCleanup(event.set)
 
-        def chunks(item, offset):
+        def chunks(item, offset, cancel=None):
             number = item['message_id']
             if offset == 0:
                 yield b'abc'
@@ -114,7 +114,7 @@ class TelegramQueueTests(unittest.TestCase):
         self.addCleanup(release.set)
         self.queue.concurrency = lambda: 2
 
-        def chunks(item, offset):
+        def chunks(item, offset, cancel=None):
             if item['message_id'] == '0':
                 if not received.wait(3):
                     raise AssertionError('second task did not start')
@@ -144,7 +144,7 @@ class TelegramQueueTests(unittest.TestCase):
 
     def test_media_limit_rejects_known_size_and_stops_unknown_stream(self):
         self.queue.media_limit = lambda: 5
-        self.transport.chunks.side_effect = lambda item, offset: iter((b'abc', b'def'))
+        self.transport.chunks.side_effect = lambda item, offset, cancel=None: iter((b'abc', b'def'))
         self.add()
         self.assertIn('超过单个媒体体积上限', self.state('failed')['error'])
         self.transport.chunks.assert_not_called()
@@ -161,7 +161,7 @@ class TelegramQueueTests(unittest.TestCase):
         finish = threading.Event()
         self.addCleanup(finish.set)
 
-        def chunks(item, offset):
+        def chunks(item, offset, cancel=None):
             started.set()
             finish.wait(3)
             yield b'abcdef'
@@ -184,7 +184,7 @@ class TelegramQueueTests(unittest.TestCase):
         self.assertEqual([item['state'] for item in paused], ['paused', 'paused'])
         self.transport.chunks.assert_not_called()
         self.queue.control('pause', [paused[-1]['id']])
-        self.transport.chunks.side_effect = lambda item, offset: iter((b'abcdef',))
+        self.transport.chunks.side_effect = lambda item, offset, cancel=None: iter((b'abcdef',))
         self.queue.set_download_window(True, True)
         self.queue.resume_scheduled()
         self.state('completed')
@@ -196,7 +196,7 @@ class TelegramQueueTests(unittest.TestCase):
         self.queue.add([dict(self.item, message_id=99)], self.library['id'], background=True)
         self.stop(self.queue)
         self.queue = self.create_queue()
-        self.transport.chunks.side_effect = lambda item, offset: iter((b'abcdef',))
+        self.transport.chunks.side_effect = lambda item, offset, cancel=None: iter((b'abcdef',))
         self.queue.resume_scheduled(background_only=True)
         self.state('completed')
         self.assertEqual(self.queue.list()[-1]['state'], 'paused')
@@ -205,7 +205,7 @@ class TelegramQueueTests(unittest.TestCase):
         gate = threading.Event()
         started = threading.Event()
 
-        def chunks(item, offset):
+        def chunks(item, offset, cancel=None):
             if offset == 0:
                 yield b'abc'
                 started.set()
@@ -223,7 +223,7 @@ class TelegramQueueTests(unittest.TestCase):
         self.queue = self.create_queue()
         paused = self.state('paused')
         self.assertEqual(paused['received'], 3)
-        self.queue.control('resume', None)
+        self.queue.resume_scheduled(background_only=True)
         self.state('completed')
         self.assertEqual(self.transport.chunks.call_args.args[1], 3)
 
@@ -234,7 +234,7 @@ class TelegramQueueTests(unittest.TestCase):
                 gate = threading.Event()
                 started = threading.Event()
 
-                def chunks(item, offset):
+                def chunks(item, offset, cancel=None):
                     if offset == 0:
                         yield b'abc'
                         started.set()
@@ -297,6 +297,16 @@ class TelegramQueueTests(unittest.TestCase):
         self.add()
         row = self.state('completed')
         self.assertEqual((row['received'], row['total']), (6, 6))
+
+    def test_transient_timeout_resumes_automatically_from_verified_offset(self):
+        def interrupted():
+            yield b'abc'
+            raise TelegramTransportError('timeout', code='timeout')
+        self.transport.chunks.side_effect = [interrupted(), iter((b'def',))]
+        self.add()
+        self.state('waiting')
+        self.state('completed')
+        self.assertEqual(self.transport.chunks.call_args.args[1], 3)
 
     def test_retry_after_flood_wait_uses_saved_bytes(self):
         class FloodWait(Exception):

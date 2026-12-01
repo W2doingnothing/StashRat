@@ -10,7 +10,7 @@ import logging
 from math import ceil, isfinite
 import re
 from threading import Lock, Thread
-from time import time
+from time import monotonic, time
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -211,6 +211,7 @@ class TelegramTransport:
         self._requests = set()
         self._streams = {}
         self._download_reads = set()
+        self._download_account = None
 
     def _load_state(self):
         if self._credentials is None:
@@ -297,7 +298,11 @@ class TelegramTransport:
             raise
         except TimeoutError:
             raise TelegramTransportError('Telegram 请求超时，请检查网络或代理', code='timeout') from None
+        except OSError:
+            raise TelegramTransportError('Telegram 网络连接中断', code='network') from None
         except Exception as error:
+            if self._is_error(error, 'TimedOutError', 'ServerError', 'RpcCallFailError'):
+                raise TelegramTransportError('Telegram 服务暂时无响应', code='network') from None
             if self._is_error(error, 'FloodWaitError', 'FloodPremiumWaitError', 'FloodTestPhoneWaitError'):
                 seconds = max(0, int(getattr(error, 'seconds', 0)))
                 raise TelegramTransportError(f'Telegram 请求过于频繁，请等待 {seconds} 秒',
@@ -387,6 +392,7 @@ class TelegramTransport:
         for stream in list(self._streams.values()):
             await self._close_stream(stream)
         self._streams.clear()
+        self._download_account = None
         client, self._client = self._client, None
         self._connected_proxy = None
         if client is not None:
@@ -937,14 +943,32 @@ class TelegramTransport:
         journal.finish(key)
         return journal.items(key)
 
-    def chunks(self, item, offset):
+    async def _read_chunk(self, stream, cancel):
+        if cancel is None:
+            return await self._timed(anext, stream)
+        if cancel.is_set():
+            raise TelegramTransportError('下载已暂停', code='interrupted')
+        pending = asyncio.create_task(self._timed(anext, stream))
+        try:
+            while True:
+                done, _ = await asyncio.wait((pending,), timeout=.15)
+                if done:
+                    return pending.result()
+                if cancel.is_set():
+                    raise TelegramTransportError('下载已暂停', code='interrupted')
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
+    def chunks(self, item, offset, cancel=None):
         if type(offset) is not int or offset < 0:
             raise TelegramTransportError('Telegram 下载偏移无效')
         stream = self._download(item, offset)
         try:
             while True:
                 try:
-                    yield self._call(self._timed, anext, stream, serialize=False)
+                    yield self._call(self._read_chunk, stream, cancel, serialize=False)
                 except StopAsyncIteration:
                     return
         finally:
@@ -1013,11 +1037,25 @@ class TelegramTransport:
             with suppress(Exception):
                 await closer()
 
+    async def _download_client(self):
+        if not self.status()['authorized']:
+            raise TelegramTransportError('请先登录 Telegram', code='unauthorized')
+        client = await self._client_for_request()
+        cached = self._download_account
+        if cached and cached[0] is client and monotonic() < cached[2]:
+            return client, cached[1]
+        client, account = await self._authorized_client(with_account=True)
+        self._download_account = client, account, monotonic() + 30
+        return client, account
+
     async def _download(self, item, offset):
-        client, account = await self._serial(self._authorized_client, with_account=True)
+        if str(item['peer_id']).startswith('saved:'):
+            client, account = await self._serial(self._authorized_client, with_account=True)
+        else:
+            client, account = await self._serial(self._download_client)
         expected = item['size']
         for retry in range(2):
-            _, media = await self._serial(self._fresh_media, client, account, item)
+            _, media = await self._timed(self._fresh_media, client, account, item)
             _, file, dc_id = media
             if offset > expected:
                 raise TelegramTransportError('Telegram 下载偏移超过文件长度')

@@ -91,6 +91,7 @@ type JobState = keyof typeof jobStates;
 type Job = MediaMetadata & {
   library_id: string;
   state: JobState;
+  phase?: string;
   auto_paused?: boolean;
   can_move?: boolean;
   received: number;
@@ -561,7 +562,7 @@ function TelegramMessageCard({
                       : state === "new"
                       ? "新媒体"
                       : state
-                        ? jobStates[state].label
+                        ? (state === "downloading" && job?.phase) || jobStates[state].label
                         : "正在读取状态…"}
                   </span>
                   {state && state !== "new" && (
@@ -653,7 +654,7 @@ function TelegramMessageCard({
                           compact
                         />
                         <span className="telegram-status">
-                          {jobStates[job.state].label}
+                          {(job.state === "downloading" && job.phase) || jobStates[job.state].label}
                         </span>
                         {job.error && (
                           <div className="telegram-error">
