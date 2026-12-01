@@ -1,4 +1,4 @@
-import { BookOpen, Film, Image } from "lucide-react";
+import { BookOpen, ChevronRight, Film, Image } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { ComicReader } from "./ComicReader";
@@ -70,6 +70,8 @@ export function OverviewMedia({ revision }: { revision: string }) {
   const positions = useRef(new Map<string, DOMRect>());
   const grid = useRef<HTMLDivElement>(null);
   const remaining = useRef(duration);
+  const advance = useRef<(() => void) | null>(null);
+  const nextAllowed = useRef(0);
   const missing = !items?.length;
 
   function giveTime() {
@@ -123,8 +125,13 @@ export function OverviewMedia({ revision }: { revision: string }) {
     let last = performance.now();
     let live = true;
     let pending = false;
-    const blocked = () => document.hidden || Object.values(controls.current).some(Boolean);
-    async function rotate() {
+    let manual = false;
+    const blocked = () => document.hidden || controls.current.viewing ||
+      (!manual && (controls.current.hover || controls.current.focus));
+    async function rotate(byButton = false) {
+      if (performance.now() < nextAllowed.current) return;
+      if (byButton) manual = true;
+      if (pending) return;
       pending = true;
       try {
         const exclude = items!.map((item) => item.key);
@@ -144,20 +151,24 @@ export function OverviewMedia({ revision }: { revision: string }) {
             animation.cancel();
             if (!live || blocked()) return;
           }
-          setItems(items!.length < 3 && !exclude.includes(next.key) ? [...items!, next] : [...items!.slice(1), next]);
+          nextAllowed.current = performance.now() + 320;
+          setItems(!manual && items!.length < 3 && !exclude.includes(next.key) ? [...items!, next] : [...items!.slice(1), next]);
         }
         remaining.current = duration;
         setSeconds(15);
         setError("");
       } catch {
         if (live) {
+          if (manual) setError("暂时无法切换，请重试");
           remaining.current = duration;
           setSeconds(15);
         }
       } finally {
         pending = false;
+        manual = false;
       }
     }
+    advance.current = () => { void rotate(true); };
     const timer = window.setInterval(() => {
       const now = performance.now();
       const elapsed = Math.min(500, now - last);
@@ -167,24 +178,29 @@ export function OverviewMedia({ revision }: { revision: string }) {
       setSeconds(Math.ceil(remaining.current / 1000));
       if (!remaining.current) void rotate();
     }, 150);
-    return () => { live = false; window.clearInterval(timer); };
+    return () => { live = false; advance.current = null; window.clearInterval(timer); };
   }, [items]);
 
-  return <section aria-labelledby="overview-random-title">
-    <div className="resource-heading"><h2 id="overview-random-title">随机媒体</h2></div>
-    {error ? <p role="status">{error}</p> : items?.length === 0 ? <p>暂无可播放或预览的媒体</p> : null}
-    <div className="overview-media-grid" ref={grid}
+  return <section aria-labelledby="overview-random-title"
       onPointerEnter={(event) => { if (event.pointerType === "mouse") { controls.current.hover = true; giveTime(); } }}
       onPointerLeave={() => { controls.current.hover = false; }}
       onPointerDown={giveTime} onKeyDown={giveTime}
       onFocus={(event) => { if (event.target.matches(":focus-visible")) { controls.current.focus = true; giveTime(); } }}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) controls.current.focus = false; }}>
+    <div className="resource-heading"><h2 id="overview-random-title">随机媒体</h2>
+      <Button type="button" size="sm" variant="outline" disabled={!items || items.length < 2}
+        onClick={() => advance.current?.()}>下一条 <ChevronRight size={15} aria-hidden="true" /></Button>
+    </div>
+    {error ? <p role="status">{error}</p> : items?.length === 0 ? <p>暂无可播放或预览的媒体</p> : null}
+    <div className="overview-media-grid" ref={grid}>
       {items?.map((item, index) => <button type="button" className="overview-media-card" key={item.key}
         data-random-key={item.key} onClick={() => open(item)}>
         <Thumbnail item={item} privateMode={privateMode} />
         {index === 0 && <span className="overview-media-countdown" aria-label="切换倒计时">{seconds}s</span>}
-        <strong>{privateMode ? "内容已折叠" : item.title}</strong>
-        <small>{item.platform} · {item.library}</small>
+        <span className="overview-media-caption">
+          <strong>{privateMode ? "内容已折叠" : item.title}</strong>
+          <small>{item.platform} · {item.library}</small>
+        </span>
       </button>)}
     </div>
     {viewer?.kind === "comic" && <ComicReader id={viewer.id} close={close} />}

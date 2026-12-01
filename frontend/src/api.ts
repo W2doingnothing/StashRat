@@ -103,7 +103,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.17 原型",
+    version: "0.8.18 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -364,7 +364,7 @@ const demo: Bridge = {
             const key = `x:${task.id}:${media.media_id}`;
             if (!library || media.state !== "completed" || excluded.has(key) || cards.has(key)) continue;
             cards.set(key, { key, id: media.id, source: "x", kind: media.media_type,
-              title: task.title, library: library.name, platform: "X" });
+              title: media.filename || `${task.id}_${media.media_id}.${media.extension}`, library: library.name, platform: "X" });
           }
         }
         const choices = [...cards.values()];

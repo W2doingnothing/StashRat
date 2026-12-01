@@ -61,7 +61,7 @@ class OverviewTests(unittest.TestCase):
                 dict(kind='image' if kind != 'comic' else 'comic', title=kind, extension='png',
                      bytes=path.stat().st_size, pages=[]), str(i), path, folder, library['id'], False)
         sampled = self.service.call('overview_random', {'limit':3})['data']
-        self.assertEqual({item['title'] for item in sampled}, {'image','movie','comic'})
+        self.assertEqual({item['title'] for item in sampled}, {'image.png','movie.png','comic'})
         exclude = [item['key'] for item in sampled[:2]]
         next_card = self.service.call('overview_random', {'limit':1, 'exclude':exclude})['data']
         self.assertEqual(next_card, sampled[2:])

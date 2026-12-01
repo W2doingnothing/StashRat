@@ -149,6 +149,21 @@ try {
   assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
   await page.clock.runFor(12500);
   assert.deepEqual(await keys(), ["local:2", "local:3", "local:4"]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const preview = await cards.first().evaluate((node) => {
+    const card = node.getBoundingClientRect();
+    const image = node.querySelector(".overview-media-thumbnail").getBoundingClientRect();
+    return { width: image.width / card.width, height: image.height / card.height, aspect: image.width / image.height };
+  });
+  assert.ok(preview.width > 0.97 && preview.height >= 0.75 && preview.height <= 0.9, JSON.stringify(preview));
+  assert.ok(Math.abs(preview.aspect - 16 / 9) < 0.01);
+  await page.clock.runFor(500);
+  const next = grid.getByRole("button", { name: "下一条", exact: true });
+  await next.dblclick();
+  assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
+  await page.clock.runFor(16000);
+  assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
+  assert.equal(await grid.getByLabel("切换倒计时").textContent(), "15s");
   console.log("PASS dashboard customization, selective data, layout persistence, narrow view, reset and back navigation");
 } finally {
   await browser?.close();

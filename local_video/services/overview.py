@@ -29,9 +29,7 @@ def random_media(store, libraries, collection, limit, excluded):
     for row in x_rows:
         key = 'x:' + sha256(f"{row['tweet_id']}:{row['media_id']}:{row['media_type']}".encode()).hexdigest()
         if key not in excluded:
-            text = row['tweet_text'].strip().splitlines()
             candidates.append((dict(key=key, id=row['id'], source='x', kind=row['media_type'],
-                                    title=(text[0] if text else '@'+row['author'])[:160],
                                     library=outputs[row['output']], platform='X'), row))
     for row in local_rows:
         key = f"local:{row['id']}"
@@ -44,10 +42,16 @@ def random_media(store, libraries, collection, limit, excluded):
     for card, saved in candidates:
         try:
             if saved is None:
-                if collection.get_location(card['id']) is None:
+                location = collection.get_location(card['id'])
+                if location is None:
                     continue
-            elif not destination_for(dict(saved)).is_file():
-                continue
+                if card['kind'] != 'comic':
+                    card['title'] = Path(location['path']).name
+            else:
+                file = destination_for(dict(saved))
+                if not file.is_file():
+                    continue
+                card['title'] = file.name
         except (OSError, ValueError):
             continue
         chosen.append(card)
