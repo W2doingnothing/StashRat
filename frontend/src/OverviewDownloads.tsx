@@ -14,7 +14,7 @@ type Summary = {
 };
 
 function eta(seconds: number | null) {
-  if (seconds === null) return "—";
+  if (seconds === null) return "暂无法估算";
   if (seconds < 60) return "少于 1 分钟";
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) return `约 ${minutes} 分钟`;
@@ -32,7 +32,7 @@ function Platform({ name, states, speed, remaining, status, run }: {
   const total = run?.total ?? Object.values(states).reduce((sum, value) => sum + value, 0);
   const done = run?.done ?? states.completed ?? 0;
   return <article className="overview-download-card">
-    <div><strong>{name}</strong><span>{status}</span></div>
+    <div><strong>{name}</strong><span>{status === "下载中" && !speed ? "下载中 · 暂无传输" : status}</span></div>
     <progress aria-label={`${name}下载总进度`} value={done} max={total || 1} />
     <div><span>{run ? "已处理" : "已完成"} {done} / {total}</span><strong>{bytes(speed)}/s</strong></div>
     <div><span>预计剩余</span><span>{eta(speed > 0 && remaining !== null && remaining > 0 ? remaining / speed : null)}</span></div>
@@ -80,7 +80,7 @@ export function OverviewDownloads({ progress, operation }: {
     {error && <p role="status">{error}</p>}
     <div className="overview-download-grid">
       <Platform name="推特" states={xStates} speed={xSpeed} remaining={xRemaining}
-        status={summary?.x_active ? operation?.reading ? "扫描中" : "下载中" : xStates.paused ? "已暂停" : "空闲"}
+        status={summary?.x_active ? operation?.reading ? "扫描中" : "下载中" : xStates.paused ? "已暂停" : xStates.pending ? "待下载" : xStates.failed ? "有失败任务" : "空闲"}
         run={summary?.x_active && operation?.total ? { done: operation.processed, total: operation.total } : undefined} />
       <Platform name="电报" states={tgStates} speed={tg?.speed ?? 0}
         remaining={tg && !tg.unknown && !tgStates.paused && !tgStates.failed ? tg.remaining : null} status={tgStatus} />

@@ -2127,6 +2127,7 @@ function Workspace() {
                 ) : settingsTab === "appearance" ? (
                   <>
                     <ThemePanel settings={data.settings} save={save} />
+                    <section className="settings-card"><h2>浏览与阅读</h2>
                     <label className="privacy-setting">
                       <input type="checkbox" checked={infiniteScroll} disabled={transition}
                         onChange={(event) => void save({ infinite_scroll: event.currentTarget.checked })} />
@@ -2137,6 +2138,7 @@ function Workspace() {
                         onChange={(event) => void save({ comic_remember_progress: event.currentTarget.checked })} />
                       记住漫画阅读进度
                     </label>
+                    </section>
                   </>
                 ) : settingsTab === "libraries" ? (
                   <>

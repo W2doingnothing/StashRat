@@ -45,7 +45,7 @@ try {
   await page.locator(".tweet-card").first().waitFor();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("textbox", { name: "十六进制主题色" }).fill("#ff0066");
-  await page.getByRole("button", { name: "应用颜色", exact: true }).click();
+  await page.getByRole("textbox", { name: "十六进制主题色" }).press("Enter");
   await page.waitForTimeout(250);
   assert.equal(
     await page.getByRole("textbox", { name: "十六进制主题色" }).inputValue(),

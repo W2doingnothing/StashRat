@@ -16,19 +16,20 @@ class QueryService:
         if not include_stats and not include_cards:
             return dict(resources=[],total=0,offset=0)
         self.store.catalog.ensure_ready()
+        libraries = {l['id']:l['path'] for l in self.libraries.manager.items} if self.local is not None else None
         outputs=[l['path'] for l in self.libraries.manager.items]
         if not include_cards:
             page = dict(resources=[],total=0,offset=0)
         elif overview:
-            page = self.store.resources.page(outputs,limit=8,local_tags=self.local is not None)
+            page = self.store.resources.page(outputs,limit=8,local_tags=self.local is not None,libraries=libraries)
         else:
             page = self.store.resources.page(outputs,kind=p.get('kind','all'),query=p.get('query',''),
                                             tags=p.get('tags',[]),offset=p.get('offset',0),limit=p.get('limit',50),
-                                            local_tags=self.local is not None)
+                                            local_tags=self.local is not None,libraries=libraries)
         for resource in page['resources']:
             for item in resource['locations']:item['error']='' if overview else self.settings.redact(item['error'])
         if include_stats:
-            page.update(self.store.resources.summary(outputs))
+            page.update(self.store.resources.summary(outputs,libraries=libraries))
         return page
 
     def author_preferences(self,p):

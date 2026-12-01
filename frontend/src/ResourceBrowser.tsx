@@ -16,9 +16,10 @@ import { OverviewDownloads } from "./OverviewDownloads";
 import type { Progress } from "./progress";
 import type { Operation } from "./types";
 import "./resources.css";
-export type ResourceKind = "all" | "video" | "image";
-type Overview = ResourcePage & { video_count?: number; image_count?: number };
-const previews = new Map<number, string>();
+import { ComicReader } from "./ComicReader";
+export type ResourceKind = "all" | "video" | "image" | "comic";
+type Overview = ResourcePage & { video_count?: number; image_count?: number; comic_count?: number };
+const previews = new Map<string, string>();
 function ResourceTile({
   resource,
   media,
@@ -31,6 +32,7 @@ function ResourceTile({
   continuous?: boolean;
 }) {
   const [image, setImage] = useState<string | null>(null);
+  const previewKey = resource.key + ":" + media.id;
   const ref = useRef<HTMLButtonElement>(null);
   const { hidden, reveal } = usePrivateReveal(resource.key + media.id);
   useEffect(() => {
@@ -44,12 +46,12 @@ function ResourceTile({
       void enqueuePreview(async () => {
         if (!alive || !visible || version !== sequence) return;
         const value =
-          previews.get(media.id) ||
+          previews.get(previewKey) ||
           (await (media.local_entry
             ? call<string | null>("local_media_preview", { id: media.local_entry })
             : call<string | null>("preview", { job_id: media.id })));
         if (value) {
-          previews.set(media.id, value);
+          previews.set(previewKey, value);
           if (previews.size > 200)
             previews.delete(previews.keys().next().value!);
         }
@@ -75,7 +77,7 @@ function ResourceTile({
       alive = false;
       observer.disconnect();
     };
-  }, [media.id, media.local_entry, continuous]);
+  }, [previewKey, media.id, media.local_entry, continuous]);
   return (
     <button
       ref={ref}
@@ -139,6 +141,7 @@ export function ResourceBrowser({
   operation: Operation | null;
 }) {
   const play = usePlayback();
+  const [comic, setComic] = useState<number | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [page, setPage] = useState<ResourcePage>({
     resources: [],
@@ -226,6 +229,7 @@ export function ResourceBrowser({
     setLocation(Math.max(0, r.locations.indexOf(preferred(r))));
   }
   function playSaved(media: Media) {
+    if (desktop && media.media_type === "comic" && media.local_entry) { setComic(media.local_entry); return true; }
     if (!desktop || media.media_type !== "video" || (!media.local_entry && media.id <= 0) || media.state !== "completed") return false;
     if (media.local_entry) play({ source: "local", id: media.local_entry, location_id: media.local_location });
     else play({ source: "x", id: media.id });
@@ -268,7 +272,7 @@ export function ResourceBrowser({
             />
             <PrivateText text={resource.title} compact onOpen={() => open(resource)} />
             <small>
-              {resource.source_label ? resource.source_label + " · " : ""}{resource.media_type === "video" ? "视频" : "图片"}
+              {resource.source_label ? resource.source_label + " · " : ""}{resource.media_type === "video" ? "视频" : resource.media_type === "comic" ? "漫画" : "图片"}
               {resource.locations.length > 1 ? ` · ${resource.locations.length} 个位置/版本` : ""}
             </small>
           </article>
@@ -290,6 +294,7 @@ export function ResourceBrowser({
         <span>图片</span>
         <strong>{overview?.image_count ?? "—"}</strong>
       </button>
+      <button onClick={() => filter("comic")}><span>漫画</span><strong>{overview?.comic_count ?? "—"}</strong></button>
       <div>
         <span>本地占用</span>
         <strong>
@@ -332,6 +337,7 @@ export function ResourceBrowser({
                   ["all", "全部"],
                   ["video", "视频"],
                   ["image", "图片"],
+                  ["comic", "漫画"],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -415,6 +421,7 @@ export function ResourceBrowser({
           </Button>
         </div>
       )}
+      {comic !== null && <ComicReader id={comic} close={() => setComic(null)} onChanged={() => {}} />}
       <Modal
         open={!!detail}
         title="资源详情"
@@ -455,7 +462,7 @@ export function ResourceBrowser({
                     (l) => l.path.toLowerCase() === m.output.toLowerCase(),
                   );
                   return (
-                    <option key={m.id} value={i}>
+                    <option key={m.library_id + ":" + (m.local_location ?? m.id)} value={i}>
                       {lib?.emoji || "📁"} {lib?.name || "媒体库"}
                       {lib?.online ? "" : "（离线）"} · {m.quality} · {m.width}×
                       {m.height} · {bytes(m.bytes)}

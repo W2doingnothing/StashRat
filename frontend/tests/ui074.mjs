@@ -48,7 +48,7 @@ try {
   await nav("总览").click();
   await page.locator(".recent-resources .resource-card").first().waitFor();
   assert.equal(await page.locator(".storage").count(), 0);
-  assert.equal(await page.locator(".resource-stats button").count(), 3);
+  assert.equal(await page.locator(".resource-stats button").count(), 4);
   assert.equal(
     await page.locator(".recent-resources .resource-card").count(),
     3,

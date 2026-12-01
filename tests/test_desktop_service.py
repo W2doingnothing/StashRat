@@ -94,6 +94,25 @@ class DesktopTest(unittest.TestCase):
         self.call('author_preferences',{'library_id':library['id'],'keys':['id:42'],'restore':old})
         self.assertFalse(self.call('snapshot',{**params,'view':'authors'})['authors'][0]['is_group'])
 
+    def test_overview_counts_and_pages_share_local_entries_across_libraries(self):
+        first = self.service._libraries.get()
+        self.service._libraries.items.append({**first,'id':'second','path':str(Path(first['path']).parent/'other')})
+        store = self.service._store
+        with store.lock, store.db as db:
+            for kind in ('video','image','comic'):
+                entry = db.execute("INSERT INTO local_entries(kind,digest,title,extension,bytes,added) VALUES(?,?,?,'test',12,1)",
+                                   (kind,kind,kind)).lastrowid
+                db.executemany('INSERT INTO local_memberships VALUES(?,?)',[(first['id'],entry),('second',entry)])
+        overview = self.call('resource_overview')
+        self.assertEqual(overview['total'],3)
+        for kind in ('video','image','comic'):
+            page = self.call('resources',{'kind':kind})
+            self.assertEqual(overview[kind+'_count'],1)
+            self.assertEqual(page['total'],1)
+            self.assertEqual(len(page['resources'][0]['locations']),2)
+        pages = [self.call('resources',{'offset':i,'limit':1})['resources'][0]['key'] for i in range(3)]
+        self.assertEqual(len(set(pages)),3)
+
     def test_resources_archived_authors_and_configured_scope(self):
         library=self.service._libraries.get()
         job=self.service._store.enqueue(Video('123','1','alice','https://video.twimg.com/a.mp4?secret=signed','https://x.com/alice/status/123',author_id='42'),library['path'],'best')

@@ -37,17 +37,60 @@ class Resources:
             JOIN model_media m ON m.id=v.media_id JOIN model_contents c ON c.id=m.content_id
             JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id """
 
-    def summary(self, outputs, include_telegram=True):
+    @staticmethod
+    def _local_candidates(libraries, kind='all', query='', tags=()):
+        marks = ','.join('?' for _ in libraries)
+        sql = f"""SELECT DISTINCT e.id,e.kind,e.added FROM local_entries e
+            JOIN local_memberships lm ON lm.entry=e.id WHERE lm.library IN ({marks})
+            AND NOT EXISTS (SELECT 1 FROM telegram_saved ts JOIN model_locations ml ON ml.id=ts.model_location
+                WHERE ts.entry=e.id AND ml.state='completed' AND ts.library IN ({marks}))"""
+        args = [*libraries, *libraries]
+        if kind != 'all':
+            sql += ' AND e.kind=?'
+            args.append(kind)
+        for word in str(query)[:200].split():
+            sql += """ AND (instr(lower(e.title||' '||e.display_title||' '||e.body),lower(?))
+                OR EXISTS(SELECT 1 FROM local_locations ll WHERE ll.entry=e.id AND instr(lower(ll.path),lower(?))))"""
+            args.extend([word, word])
+        for tag in tags or ():
+            sql += ' AND EXISTS(SELECT 1 FROM local_tags lt WHERE lt.entry=e.id AND lt.normalized=?)'
+            args.append(normalize_tag(tag)[0])
+        return sql, args
+
+    def _local_resource(self, identifier, libraries):
+        e = self.db.execute('SELECT * FROM local_entries WHERE id=?', (identifier,)).fetchone()
+        memberships = [r[0] for r in self.db.execute('SELECT library FROM local_memberships WHERE entry=? ORDER BY library',(identifier,)) if r[0] in libraries]
+        paths = self.db.execute('SELECT id,path,owner FROM local_locations WHERE entry=? ORDER BY id',(identifier,)).fetchall()
+        locations = []
+        for lib in memberships:
+            choices = [r for r in paths if r['owner'] == lib] or paths[:1]
+            for row in choices or [None]:
+                locations.append(dict(id=-identifier,local_entry=identifier,local_location=row['id'] if row else None,
+                    library_id=lib,output=libraries[lib],filename=Path(row['path']).name if row else e['title'],
+                    media_id=str(identifier),media_type=e['kind'],extension=e['extension'],bytes=e['bytes'],
+                    state='completed' if row else 'missing',quality='原件',width=0,height=0,error='',verification=''))
+        labels = [r[0] for r in self.db.execute('SELECT name FROM local_tags WHERE entry=? ORDER BY normalized',(identifier,))]
+        return dict(key=f'local:{identifier}',platform='local',source_label='本地导入',message_id=str(identifier),
+                    media_id=str(identifier),media_type=e['kind'],added_at=e['added'],title=e['display_title'] or e['title'],
+                    author='',tags=labels,locations=locations)
+
+    def summary(self, outputs, include_telegram=True, libraries=None):
         scope,args=self._scope(outputs)
         if not include_telegram:
             scope += " AND s.platform!='telegram'"
         with self.lock:
             rows=self.db.execute('SELECT m.media_type,COUNT(DISTINCT m.id) count'+self._base()+' WHERE '+scope+' GROUP BY m.media_type',args).fetchall()
             counts={r['media_type']:r['count'] for r in rows}
-            return {'video_count':counts.get('video',0),'image_count':counts.get('image',0)}
+            result = {'video_count':counts.get('video',0),'image_count':counts.get('image',0)}
+            if libraries:
+                sql,params = self._local_candidates(libraries)
+                result['comic_count'] = 0
+                for kind,count in self.db.execute(f'SELECT kind,COUNT(*) FROM ({sql}) GROUP BY kind',params):
+                    result[kind+'_count'] = result.get(kind+'_count',0) + count
+            return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False):
-        if kind not in ('all','video','image'):raise ValueError('媒体类型无效')
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None):
+        if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         scope,args=self._scope(outputs)
         if kind!='all':scope+=' AND m.media_type=?';args.append(kind)
@@ -66,12 +109,30 @@ class Resources:
             scope += ' AND (' + match + ')'
         offset,limit=max(0,int(offset)),min(100,max(1,int(limit)))
         with self.lock:
-            total=self.db.execute('SELECT COUNT(DISTINCT m.id)'+self._base()+' WHERE '+scope,args).fetchone()[0]
-            if offset>=total:offset=max(0,(total-1)//limit)*limit
+            roster = None
+            local_rows = {}
+            if libraries:
+                local_sql,params = self._local_candidates(libraries,kind,query,tags)
+                candidates = ('SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie' + self._base() +
+                              ' WHERE ' + scope + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
+                roster_args = [*args,*params]
+                total = self.db.execute('SELECT COUNT(*) FROM ('+candidates+')',roster_args).fetchone()[0]
+                if offset >= total: offset = max(0,(total-1)//limit)*limit
+                roster = self.db.execute(candidates+' ORDER BY added DESC,local,tie DESC LIMIT ? OFFSET ?',
+                                         [*roster_args,limit,offset]).fetchall()
+                local_rows = {r['id']:self._local_resource(r['id'],libraries) for r in roster if r['local']}
+                model_ids = [r['id'] for r in roster if not r['local']]
+                if not model_ids:
+                    return dict(resources=list(local_rows.values()),total=total,offset=offset)
+                scope += ' AND m.id IN (' + ','.join('?' for _ in model_ids) + ')'
+                args.extend(model_ids)
+            else:
+                total=self.db.execute('SELECT COUNT(DISTINCT m.id)'+self._base()+' WHERE '+scope,args).fetchone()[0]
+                if offset>=total:offset=max(0,(total-1)//limit)*limit
             entries=self.db.execute('SELECT DISTINCT m.id,m.native_id media_id,m.media_type,c.id content_id,'
                 'c.native_id message_id,c.text,c.author,s.platform,s.scope,s.label,saved.seq,saved.added_at,'
                 'tm.forward_title'+self._base()+' LEFT JOIN telegram_messages tm ON tm.content=c.id WHERE '+
-                scope+' ORDER BY saved.seq DESC LIMIT ? OFFSET ?',[*args,limit,offset]).fetchall()
+                scope+' ORDER BY saved.seq DESC LIMIT ? OFFSET ?',[*args,limit,0 if roster is not None else offset]).fetchall()
             if not entries:return {'resources':[],'total':total,'offset':offset}
             ids=[r['id'] for r in entries]
             locations_scope,location_args=self._scope(outputs)
@@ -113,4 +174,7 @@ class Resources:
                     message_id=entry['message_id'],media_id=entry['media_id'],media_type=entry['media_type'],
                     added_at=entry['added_at'],title=next((line.strip() for line in entry['text'].splitlines() if line.strip()),fallback),
                     author='' if telegram else entry['author'] or '',tags=labels,locations=locations))
+            if roster is not None:
+                modeled = dict(zip(ids, resources))
+                resources = [(local_rows if r['local'] else modeled)[r['id']] for r in roster]
             return {'resources':resources,'total':total,'offset':offset}

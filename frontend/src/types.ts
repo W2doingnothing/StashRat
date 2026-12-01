@@ -85,7 +85,7 @@ export type Media = {
   filename?: string;
   id: number;
   media_id: string;
-  media_type: "video" | "image";
+  media_type: "video" | "image" | "comic";
   extension: string;
   state: string;
   error: string;
@@ -102,7 +102,7 @@ export type Resource = {
   source_label: string;
   message_id: string;
   media_id: string;
-  media_type: "video" | "image";
+  media_type: "video" | "image" | "comic";
   title: string;
   author: string;
   added_at: number | null;

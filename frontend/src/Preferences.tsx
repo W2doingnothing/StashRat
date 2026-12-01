@@ -172,13 +172,10 @@ export function ThemePanel({
             onChange={(e) => preview(e.target.value)}
             onBlur={() => void commit(draft)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void commit(draft);
+              if (e.key === "Enter") e.currentTarget.blur();
             }}
           />
         </label>
-        <Button size="sm" onClick={() => commit(draft)}>
-          应用颜色
-        </Button>
         <Button
           size="sm"
           variant="outline"
