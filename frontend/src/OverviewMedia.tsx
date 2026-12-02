@@ -66,7 +66,9 @@ export function OverviewMedia({ revision }: { revision: string }) {
   const [viewer, setViewer] = useState<Card>();
   const [seconds, setSeconds] = useState(15);
   const [error, setError] = useState("");
-  const controls = useRef({ hover: false, focus: false, viewing: false });
+  const section = useRef<HTMLElement>(null);
+  const mouseInside = useRef(false);
+  const viewing = useRef(false);
   const positions = useRef(new Map<string, DOMRect>());
   const grid = useRef<HTMLDivElement>(null);
   const remaining = useRef(duration);
@@ -79,13 +81,13 @@ export function OverviewMedia({ revision }: { revision: string }) {
     setSeconds(Math.ceil(remaining.current / 1000));
   }
   function close() {
-    controls.current.viewing = false;
+    viewing.current = false;
     setViewer(undefined);
     giveTime();
   }
   function open(item: Card) {
     giveTime();
-    controls.current.viewing = true;
+    viewing.current = true;
     if (item.kind === "video") play({ id: item.id, source: item.source }, close);
     else setViewer(item);
   }
@@ -126,8 +128,13 @@ export function OverviewMedia({ revision }: { revision: string }) {
     let live = true;
     let pending = false;
     let manual = false;
-    const blocked = () => document.hidden || controls.current.viewing ||
-      (!manual && (controls.current.hover || controls.current.focus));
+    function blocked() {
+      if (document.hidden || viewing.current) return true;
+      if (manual) return false;
+      const focused = document.activeElement;
+      return (mouseInside.current && section.current?.matches(":hover")) ||
+        (focused && section.current?.contains(focused) && focused.matches(":focus-visible"));
+    }
     async function rotate(byButton = false) {
       if (performance.now() < nextAllowed.current) return;
       if (byButton) manual = true;
@@ -181,12 +188,11 @@ export function OverviewMedia({ revision }: { revision: string }) {
     return () => { live = false; advance.current = null; window.clearInterval(timer); };
   }, [items]);
 
-  return <section aria-labelledby="overview-random-title"
-      onPointerEnter={(event) => { if (event.pointerType === "mouse") { controls.current.hover = true; giveTime(); } }}
-      onPointerLeave={() => { controls.current.hover = false; }}
+  return <section ref={section} aria-labelledby="overview-random-title"
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") { mouseInside.current = true; giveTime(); } }}
+      onPointerLeave={() => { mouseInside.current = false; }}
       onPointerDown={giveTime} onKeyDown={giveTime}
-      onFocus={(event) => { if (event.target.matches(":focus-visible")) { controls.current.focus = true; giveTime(); } }}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) controls.current.focus = false; }}>
+      onFocus={(event) => { if (event.currentTarget.contains(event.target) && event.target.matches(":focus-visible")) giveTime(); }}>
     <div className="resource-heading"><h2 id="overview-random-title">随机媒体</h2>
       <Button type="button" size="sm" variant="outline" disabled={!items || items.length < 2}
         onClick={() => advance.current?.()}>下一条 <ChevronRight size={15} aria-hidden="true" /></Button>

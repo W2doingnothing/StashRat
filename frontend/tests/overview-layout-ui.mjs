@@ -56,6 +56,9 @@ try {
         total: payload.recent === false ? 0 : 1, offset: 0,
       });
       if (action === "resources") return ok({ resources: [resource], total: 1, offset: 0 });
+      if (action === "overview_random" && payload.limit === 1 && window.holdRotation) {
+        await new Promise(resolve => { window.releaseRotation = resolve; });
+      }
       if (action === "overview_random") return ok(samples.filter((item) => !(payload.exclude ?? []).includes(item.key)).slice(0, payload.limit));
       if (action === "overview_downloads") return ok({
         x: { completed: 2, paused: 1 }, x_ids: [], x_active: false,
@@ -143,11 +146,20 @@ try {
   await image.getByRole("img").waitFor();
   await page.clock.runFor(16000);
   assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
-  await image.getByRole("button", { name: "关闭弹窗" }).click();
+  // The portalled dialog may unmount its focused button without bubbling blur.
+  await page.keyboard.press("Tab");
+  await image.getByRole("button", { name: "关闭弹窗" }).press("Enter");
+  await image.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "编辑布局", exact: true }).focus();
+  await page.evaluate(() => { window.holdRotation = true; });
   await page.mouse.move(1, 1);
   await page.clock.runFor(3800);
   assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
   await page.clock.runFor(12500);
+  await page.waitForFunction(() => typeof window.releaseRotation === "function");
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  await page.evaluate(() => { window.holdRotation = false; window.releaseRotation(); });
+  await cards.first().and(page.locator('[data-random-key="local:2"]')).waitFor();
   assert.deepEqual(await keys(), ["local:2", "local:3", "local:4"]);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const preview = await cards.first().evaluate((node) => {
@@ -160,6 +172,7 @@ try {
   await page.clock.runFor(500);
   const next = grid.getByRole("button", { name: "下一条", exact: true });
   await next.dblclick();
+  await cards.first().and(page.locator('[data-random-key="local:3"]')).waitFor();
   assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
   await page.clock.runFor(16000);
   assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
