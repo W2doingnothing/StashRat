@@ -45,6 +45,8 @@ _REF_ERRORS = ('FileReferenceExpiredError', 'FileReferenceInvalidError', 'Filere
 _AUTH_ERRORS = ('AuthKeyUnregisteredError', 'SessionRevokedError', 'AuthKeyDuplicatedError')
 _OPERATION_TIMEOUT = 120
 _CLOSE_TIMEOUT = 3
+_PART_BYTES = 512 * 1024
+_ACCELERATE_MIN = 8 * 1024**2
 _PREVIEW_BYTES = 256 * 1024
 _PREVIEW_DIMENSION = 512
 _DELIVERY_TYPES = {
@@ -192,7 +194,8 @@ def _media_thumbnail(media, types):
 
 
 class TelegramTransport:
-    def __init__(self, vault, proxy_callable):
+    def __init__(self, vault, proxy_callable, accelerate=lambda: True):
+        self._accelerate = accelerate
         self._vault = vault
         self._proxy = proxy_callable
         self._state_lock = Lock()
@@ -1048,13 +1051,42 @@ class TelegramTransport:
         self._download_account = client, account, monotonic() + 30
         return client, account
 
+    async def _parallel_chunks(self, client, file, offset, size, dc_id):
+        # Two interleaved readers hide a network round trip; only contiguous
+        # bytes reach the existing checkpoint and verification pipeline.
+        readers = [aiter(client.iter_download(file, offset=offset + lane * _PART_BYTES,
+                          stride=2 * _PART_BYTES, request_size=_PART_BYTES, file_size=size, dc_id=dc_id))
+                   for lane in range(2)]
+        try:
+            while offset < size:
+                active = readers if size - offset > _PART_BYTES else readers[:1]
+                reads = [asyncio.create_task(anext(reader, b'')) for reader in active]
+                try:
+                    blocks = await asyncio.gather(*reads)
+                finally:
+                    for task in reads:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*reads, return_exceptions=True)
+                for block in blocks:
+                    length = min(_PART_BYTES, size-offset)
+                    if len(block) != length:
+                        raise TelegramTransportError('Telegram 媒体分块长度不符', code='media_size')
+                    offset += length
+                    yield block
+        finally:
+            for reader in readers:
+                await self._close_stream(reader)
+
     async def _download(self, item, offset):
         if str(item['peer_id']).startswith('saved:'):
             client, account = await self._serial(self._authorized_client, with_account=True)
         else:
             client, account = await self._serial(self._download_client)
         expected = item['size']
-        for retry in range(2):
+        retry_reference = True
+        use_parallel = self._accelerate()
+        while True:
             _, media = await self._timed(self._fresh_media, client, account, item)
             _, file, dc_id = media
             if offset > expected:
@@ -1064,7 +1096,9 @@ class TelegramTransport:
             if isinstance(file, bytes):
                 yield file[offset:]
                 return
-            stream = aiter(client.iter_download(file, offset=offset, file_size=expected, dc_id=dc_id))
+            parallel = use_parallel and expected-offset >= _ACCELERATE_MIN and offset % _PART_BYTES == 0
+            stream = (self._parallel_chunks(client, file, offset, expected, dc_id) if parallel else
+                      aiter(client.iter_download(file, offset=offset, file_size=expected, dc_id=dc_id)))
             key = id(stream)
             self._streams[key] = stream
             try:
@@ -1083,7 +1117,12 @@ class TelegramTransport:
                     yield chunk
                 return
             except Exception as error:
-                if retry or not self._is_error(error, *_REF_ERRORS):
+                if retry_reference and self._is_error(error, *_REF_ERRORS):
+                    retry_reference = False
+                elif parallel and (isinstance(error, (NotImplementedError, TypeError))
+                                   or self._is_error(error, 'OffsetInvalidError', 'LimitInvalidError')):
+                    use_parallel = False
+                else:
                     raise
             finally:
                 if self._streams.pop(key, None) is not None:

@@ -68,6 +68,9 @@ type Backfill = {
 type DateRange = { start: string; end: string };
 type Channel = { id: string; title: string };
 type ScanSource = "channel" | "saved" | "link";
+const queueTabs = { all: "未忽略", pending: "未完成", completed: "已完成", ignored: "已忽略" } as const;
+type QueueTab = keyof typeof queueTabs;
+type IgnoreAction = "ignore" | "unignore";
 type JobAction = "pause" | "resume" | "cancel" | "retry";
 type RemovedJob = { library_id: string; media_key: string };
 const jobStates = {
@@ -92,6 +95,7 @@ type Job = MediaMetadata & {
   library_id: string;
   state: JobState;
   phase?: string;
+  ignored?: boolean;
   auto_paused?: boolean;
   can_move?: boolean;
   received: number;
@@ -116,7 +120,7 @@ function queueStorage(libraries: Library[], jobs: Job[], diskSpace: DiskSpace | 
   const remaining = new Map<string, number>();
   const volumes = new Map<string, number>();
   for (const job of jobs) {
-    if (job.state === "completed" || job.state === "canceled") continue;
+    if (job.ignored || job.state === "completed" || job.state === "canceled") continue;
     const size = remainingBytes(job);
     remaining.set(job.library_id, (remaining.get(job.library_id) ?? 0) + size);
     const disk = diskSpace?.[job.library_id];
@@ -365,7 +369,7 @@ function TelegramMessageCard({
   statusesCurrent: boolean;
   pending: Set<string>;
   authorized: boolean;
-  control: (action: JobAction, ids: string[]) => void;
+  control: (action: JobAction | IgnoreAction, ids: string[]) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const pageSize = 3;
@@ -380,8 +384,10 @@ function TelegramMessageCard({
   const videos = items.filter(
     ({ metadata }) => metadata.kind === "video",
   ).length;
+  const cardJobs = items.flatMap(({ job }) => job ? [job] : []);
+  const ignored = cardJobs.some(job => job.ignored);
   const newMedia = items.flatMap(({ scan }, index) =>
-    scan && states[index] === "new" ? [scan.id] : [],
+    !ignored && scan && states[index] === "new" ? [scan.id] : [],
   );
   const allSelected = newMedia.every((id) => selected.has(id));
   const caption = items.find(({ metadata }) => metadata.body)?.metadata.body;
@@ -401,8 +407,7 @@ function TelegramMessageCard({
           : [],
       ),
     }))
-    .filter(({ ids }) => ids.length);
-  const jobEntries = items.filter((entry) => entry.job);
+    .filter(({ ids }) => ids.length && !ignored);
   return (
     <LibraryCard
       source="telegram"
@@ -410,7 +415,7 @@ function TelegramMessageCard({
       data-message-key={messageKey}
     >
       <aside className="message-tags telegram-task-selection">
-        {jobEntries.length > 0 && (
+        {cardJobs.length > 0 && (
           <label className="telegram-task-checkbox">
             <input
               type="checkbox"
@@ -474,7 +479,7 @@ function TelegramMessageCard({
             <PrivateText text={items[0].metadata.title} compact />
           )}
         </div>
-        {jobEntries.length > 0 && (
+        {cardJobs.length > 0 && (
           <span
             className={`status ${saved === items.length ? "success" : "muted"}`}
           >
@@ -539,7 +544,7 @@ function TelegramMessageCard({
                     />
                   </div>
                 )}
-                {scan && (!state || state === "new") && (
+                {!ignored && scan && (!state || state === "new") && (
                   <input
                     type="checkbox"
                     aria-label={`选择第 ${indices.get(scan.id)} 项`}
@@ -615,6 +620,12 @@ function TelegramMessageCard({
               </button>
             </div>
           )}
+          {cardJobs.length > 0 && (
+            <Button type="button" size="sm" variant="outline" disabled={locked}
+              onClick={() => control(ignored ? "unignore" : "ignore", [cardJobs[0].id])}>
+              {ignored ? "取消忽略" : "忽略"}
+            </Button>
+          )}
           {actions.length > 0 && (
             <div
               className="telegram-actions"
@@ -638,14 +649,13 @@ function TelegramMessageCard({
               ))}
             </div>
           )}
-          {jobEntries.length > 0 && (
+          {cardJobs.length > 0 && (
             <details className="telegram-media-details">
               <summary>媒体详情</summary>
               <ul>
-                {jobEntries.map(
-                  ({ key, job }) =>
-                    job && (
-                      <li key={key}>
+                {cardJobs.map(
+                  (job) => (
+                      <li key={job.id}>
                         <PrivateText
                           text={
                             job.title ||
@@ -712,6 +722,7 @@ function TelegramWorkspace({
   const warnedStorage = useRef(new Set<string>());
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [deletePartial, setDeletePartial] = useState(false);
+  const [queueTab, setQueueTab] = useState<QueueTab>("all");
   const [taskSelection, setTaskSelection] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -760,7 +771,26 @@ function TelegramWorkspace({
     () => new Map(items?.map((item, index) => [item.id, index + 1])),
     [items],
   );
-  const chosenJobs = messages.flatMap(([key, media]) =>
+  const queueView = useMemo(() => {
+    const counts = {all: 0, pending: 0, completed: 0, ignored: 0};
+    const visible: typeof messages = [];
+    let scanOnly = 0;
+    for (const message of messages) {
+      const members = message[1].flatMap(({job}) => job ? [job] : []);
+      if (!members.length) {
+        scanOnly++;
+        if (queueTab === "all") visible.push(message);
+        continue;
+      }
+      const group = members.some(job => job.ignored) ? "ignored"
+        : members.every(job => job.state === "completed") ? "completed" : "pending";
+      counts[group]++;
+      if (group !== "ignored") counts.all++;
+      if (queueTab === group || (queueTab === "all" && group !== "ignored")) visible.push(message);
+    }
+    return {counts, visible, scanOnly};
+  }, [messages, queueTab]);
+  const chosenJobs = queueView.visible.flatMap(([key, media]) =>
     taskSelection.has(key)
       ? media.flatMap(({ job }) => (job ? [job.id] : []))
       : [],
@@ -773,8 +803,8 @@ function TelegramWorkspace({
     pendingMedia && pendingMedia.libraryId === targetId
       ? pendingMedia.keys
       : noPendingMedia;
-  const newIds = statusesCurrent
-    ? messages.flatMap(([, media]) =>
+  const newIds = statusesCurrent && queueTab !== "ignored"
+    ? queueView.visible.flatMap(([, media]) =>
         media.flatMap((entry) =>
           entry.scan && mediaState(entry, true, pending) === "new"
             ? [entry.scan.id]
@@ -793,7 +823,7 @@ function TelegramWorkspace({
   );
   const capacity = targetId ? storage.get(targetId) : undefined;
   const queueUsage = useMemo(() => (jobs ?? []).reduce((usage, job) => {
-    if (job.state === "canceled") return usage;
+    if (job.ignored || job.state === "canceled") return usage;
     usage.total += job.total;
     if (job.state !== "completed") {
       usage.remaining += remainingBytes(job);
@@ -1050,6 +1080,7 @@ function TelegramWorkspace({
       });
       clearScan();
       setIncrementalScan(incremental);
+      setQueueTab("all");
       setScanId(result.id);
       setScan({ state: "scanning", items: [] });
     });
@@ -1114,7 +1145,7 @@ function TelegramWorkspace({
     );
   }
 
-  function control(action: JobAction | "delete", ids: string[]) {
+  function control(action: JobAction | IgnoreAction | "delete", ids: string[]) {
     if (!ids.length) return;
     const removesJobs = action === "cancel" || action === "delete";
     void run("tg_control", async () => {
@@ -1201,12 +1232,13 @@ function TelegramWorkspace({
 
   const locked = Boolean(busy);
   const scanLocked = locked || checking || backfill?.state === "scanning";
-  const canPauseAll = jobs?.some(({ state, auto_paused }) =>
+  const availableJobs = jobs?.filter(job => !job.ignored);
+  const canPauseAll = availableJobs?.some(({ state, auto_paused }) =>
     (jobStates[state].controls as readonly JobAction[]).includes("pause") ||
     (state === "paused" && auto_paused),
   );
-  const canResumeAll = jobs?.some(({ state }) => state === "paused");
-  const canCancelAll = jobs?.some(({ state }) =>
+  const canResumeAll = availableJobs?.some(({ state }) => state === "paused");
+  const canCancelAll = availableJobs?.some(({ state }) =>
     (jobStates[state].controls as readonly JobAction[]).includes("cancel"),
   );
 
@@ -1653,13 +1685,23 @@ function TelegramWorkspace({
             {jobsError}
           </p>
         )}
-        {!messages.length && !jobsError && (
+        <div className="tabs" role="group" aria-label="电报任务分类">
+          {(Object.keys(queueTabs) as QueueTab[]).map(tab =>
+            <button key={tab} className={tab === queueTab ? "active" : ""} aria-pressed={tab === queueTab}
+              onClick={() => { setQueueTab(tab); setTaskSelection(new Set()); }}>
+              {queueTabs[tab]} <span>{queueView.counts[tab]}</span>
+            </button>
+          )}
+        </div>
+        {queueTab === "all" && queueView.scanOnly > 0 &&
+          <small>另有 {queueView.scanOnly} 条扫描结果</small>}
+        {!queueView.visible.length && !jobsError && (
           <p className="telegram-status">
             {jobs ? "暂无媒体。" : "正在读取媒体…"}
           </p>
         )}
         <div className="telegram-messages task-list">
-          {messages.map(([key, media]) => (
+          {queueView.visible.map(([key, media]) => (
             <TelegramMessageCard
               key={key}
               messageKey={key}

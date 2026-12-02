@@ -706,7 +706,7 @@ export function AccountPanel({
           e.preventDefault();
           const { quality, connections, max_mb, telegram_task_limit, telegram_concurrency, media_mode, request_strategy } = draft;
           await save({ quality, connections, max_mb, telegram_task_limit: telegram_task_limit ?? 0,
-            telegram_concurrency: telegram_concurrency ?? 1, media_mode, request_strategy });
+            telegram_concurrency: telegram_concurrency ?? 1, telegram_parallel_chunks: draft.telegram_parallel_chunks !== false, media_mode, request_strategy });
         }}
       >
         <div className="form-columns">
@@ -771,8 +771,13 @@ export function AccountPanel({
             Telegram 同时下载文件数
             <select aria-label="Telegram 同时下载文件数" value={draft.telegram_concurrency ?? 1}
               onChange={(e) => setDraft({ ...draft, telegram_concurrency: Number(e.target.value) })}>
-              {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count}</option>)}
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => <option key={count} value={count}>{count}</option>)}
             </select>
+          </label>
+          <label>
+            <input type="checkbox" checked={draft.telegram_parallel_chunks !== false}
+              onChange={(e) => setDraft({ ...draft, telegram_parallel_chunks: e.target.checked })} />
+            Telegram 大文件并行下载
           </label>
           <label>
             Telegram 最大待处理任务数（0 为不限）

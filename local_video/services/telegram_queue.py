@@ -103,6 +103,14 @@ class TelegramQueue:
             for column in ('resume_on_start', 'network_attempts'):
                 if column not in columns:
                     store.db.execute(f'ALTER TABLE telegram_downloads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
+            if 'ignored' not in columns:
+                store.db.execute('ALTER TABLE telegram_downloads ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0')
+            if 'card_key' not in columns:
+                store.db.execute("ALTER TABLE telegram_downloads ADD COLUMN card_key TEXT NOT NULL DEFAULT ''")
+                store.db.execute("""UPDATE telegram_downloads SET card_key=peer_id||':'||
+                    CASE WHEN COALESCE(json_extract(payload,'$.group_id'),'') NOT IN ('',0)
+                    THEN 'post:'||json_extract(payload,'$.group_id') ELSE message_id END""")
+            store.db.execute('CREATE INDEX IF NOT EXISTS telegram_ignored_card ON telegram_downloads(library_id,card_key,ignored)')
             if 'auto_paused' not in columns:
                 store.db.execute('ALTER TABLE telegram_downloads ADD COLUMN auto_paused INTEGER NOT NULL DEFAULT 0')
             if 'background' not in columns:
@@ -149,7 +157,7 @@ class TelegramQueue:
             filename = f'{identifier}-{Path(name).stem[:90]}.{extension}'
             records.append((identifier, library['id'], str(payload['peer_id']), str(payload['message_id']),
                             str(payload['media_id']), json.dumps(payload, ensure_ascii=False),
-                            filename, payload['size']))
+                            filename, payload['size'], task_card_keys(payload)['card_key']))
         with self.condition:
             if self.stopping:
                 raise ValueError('Telegram 下载队列正在关闭')
@@ -159,16 +167,18 @@ class TelegramQueue:
             with self.store.lock, self.store.db:
                 count = self.store.db.executemany(f"""
                     INSERT INTO telegram_downloads
-                    (id, library_id, peer_id, message_id, media_id, payload, filename, total, state, auto_paused, background)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, library_id, peer_id, message_id, media_id, payload, filename, total, card_key, state, auto_paused, background)
+                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM telegram_downloads WHERE library_id=? AND card_key=?
+                                      AND ignored=1 AND hidden=0 AND state!='canceled')
                     ON CONFLICT(library_id,peer_id,message_id,media_id) DO UPDATE SET
                         state=excluded.state, auto_paused=excluded.auto_paused, background=excluded.background,
-                        hidden=0, retry_at=0, error=''
+                        hidden=0, ignored=0, retry_at=0, error=''
                     WHERE {excluded} AND (
                         (? AND telegram_downloads.state='canceled') OR
                         (? AND telegram_downloads.state='failed' AND telegram_downloads.error!='超过单个媒体体积上限')
                     )
-                """, [(*record, state, self.window_paused and not self.manual_hold, background, *active_ids,
+                """, [(*record, state, self.window_paused and not self.manual_hold, background, library_id, record[-1], *active_ids,
                        revive_canceled, retry_failed)
                        for record in records]).rowcount
             if count and not held:
@@ -190,8 +200,8 @@ class TelegramQueue:
             received, phase, speed = (progress.get(row['id']) if row['state'] == 'downloading' else None) or (row['received'], '', 0)
             result.append(dict(id=row['id'], title=item.get('title') or item.get('name') or 'Telegram 媒体',
                                kind=item['kind'], state=row['state'], error=row['error'], total=row['total'],
-                               received=received, phase=phase, speed=speed, auto_paused=bool(row['auto_paused']),
-                               can_move=bool(row['movable']) and row['id'] not in progress,
+                               received=received, phase=phase, speed=speed, ignored=bool(row['ignored']), auto_paused=bool(row['auto_paused']),
+                               can_move=bool(row['movable']) and not row['ignored'] and row['id'] not in progress,
                                library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                **{key:item[key] for key in TASK_CARD_FIELDS if key in item}))
         return result
@@ -200,7 +210,7 @@ class TelegramQueue:
         with self.condition:
             rows = self._rows("""SELECT state,COUNT(*) count,
                 COALESCE(SUM(MAX(0,total-received)),0) remaining, SUM(total<=0) unknown
-                FROM telegram_downloads WHERE hidden=0 AND state!='canceled' GROUP BY state""")
+                FROM telegram_downloads WHERE hidden=0 AND ignored=0 AND state!='canceled' GROUP BY state""")
             stats = {row['state']: row['count'] for row in rows}
             unfinished = [row for row in rows if row['state'] != 'completed']
             remaining = sum(row['remaining'] for row in unfinished)
@@ -222,10 +232,11 @@ class TelegramQueue:
                 raise ValueError('Telegram 下载队列正在关闭')
             inactive, active_ids = self._exclude_active()
             rows = self._rows(f"""SELECT id, peer_id, message_id, media_id FROM telegram_downloads AS src
-                WHERE library_id=? AND hidden=0 AND {_MOVABLE} AND {inactive}
+                WHERE library_id=? AND hidden=0 AND ignored=0 AND {_MOVABLE} AND {inactive}
                   AND NOT EXISTS (
                     SELECT 1 FROM telegram_downloads AS dst WHERE dst.library_id=?
-                    AND dst.peer_id=src.peer_id AND dst.message_id=src.message_id AND dst.media_id=src.media_id
+                    AND ((dst.peer_id=src.peer_id AND dst.message_id=src.message_id AND dst.media_id=src.media_id)
+                         OR (dst.card_key=src.card_key AND dst.ignored=1 AND dst.hidden=0 AND dst.state!='canceled'))
                   )""", (source, *active_ids, destination))
             saved = {peer: saved_media(destination, peer) for peer in {row['peer_id'] for row in rows}}
             with self.store.lock, self.store.db:
@@ -271,7 +282,31 @@ class TelegramQueue:
         ids = tuple(self.active)
         return ('id NOT IN (' + ','.join('?' for _ in ids) + ')', ids) if ids else ('1', ())
 
+    def _ignore_cards(self, ids, ignored):
+        if not ids or len(ids) > 500:
+            raise ValueError('请选择要修改的电报任务')
+        marks = ','.join('?' for _ in ids)
+        with self.condition, self.store.lock, self.store.db as db:
+            if self.stopping:
+                return False
+            group = f"""(library_id,card_key) IN (SELECT library_id,card_key FROM telegram_downloads
+                        WHERE id IN ({marks}) AND hidden=0 AND state!='canceled')"""
+            if ignored:
+                active = db.execute(f"SELECT id FROM telegram_downloads WHERE {group} AND state='downloading'", ids).fetchall()
+                db.execute(f"""UPDATE telegram_downloads SET state='paused',auto_paused=0,resume_on_start=0
+                               WHERE {group} AND state IN ('downloading','queued','deferred','waiting','paused')""", ids)
+                for row in active:
+                    if transfer := self.active.get(row['id']):
+                        transfer.cancel.set()
+            db.execute(f"UPDATE telegram_downloads SET ignored=? WHERE {group} AND hidden=0 AND state!='canceled'",
+                       [int(ignored), *ids])
+            self.condition.notify_all()
+        self.notify()
+        return True
+
     def control(self, action, ids=None, *, delete_partial=True, report=False):
+        if action in ('ignore','unignore'):
+            return self._ignore_cards(ids, action == 'ignore')
         if action not in _CONTROLS:
             raise ValueError('Telegram 下载操作无效')
         target, previous = _CONTROLS[action]
@@ -296,6 +331,8 @@ class TelegramQueue:
                 transfer = self.active.get(identifier)
                 pending_pause = action == 'pause' and row['state'] == 'paused' and row['auto_paused']
                 if row['hidden'] or (row['state'] not in previous and not pending_pause) or ids is not None and identifier not in ids:
+                    continue
+                if row['ignored'] and action != 'delete':
                     continue
                 if action == 'delete' and row['state'] == 'completed':
                     self._write('UPDATE telegram_downloads SET hidden=1 WHERE id=?', (identifier,))
@@ -352,7 +389,7 @@ class TelegramQueue:
                 return
             state = 'deferred' if self.task_limit() else 'queued'
             changed = self._write("""UPDATE telegram_downloads SET state=?, auto_paused=0, resume_on_start=0
-                                     WHERE state='paused' AND auto_paused=1 AND hidden=0 AND (?=0 OR background=1 OR resume_on_start=1)""",
+                                     WHERE state='paused' AND auto_paused=1 AND hidden=0 AND ignored=0 AND (?=0 OR background=1 OR resume_on_start=1)""",
                                   (state, background_only))
             if changed or self._rows("SELECT 1 FROM telegram_downloads WHERE state='deferred' LIMIT 1"):
                 self._wake()
@@ -391,7 +428,7 @@ class TelegramQueue:
                         continue
                     self.worker = None
                     return
-                if len(self.active) >= min(4, max(1, self.concurrency())):
+                if len(self.active) >= min(8, max(1, self.concurrency())):
                     self.condition.wait()
                     continue
                 self._admit()

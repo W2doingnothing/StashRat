@@ -53,6 +53,25 @@ class TelegramQueueTests(unittest.TestCase):
     def add(self):
         return self.queue.add([self.item], self.library['id'])
 
+    def test_ignore_covers_whole_card_and_survives_restart_and_automatic_enqueue(self):
+        self.queue.set_manual_hold(True)
+        first = {**self.item,'group_id':'123'}
+        other = {**first,'message_id':13}
+        self.queue.add([first,other], self.library['id'])
+        key = self.queue.list()[0]['id']
+        self.queue.control('ignore', [key])
+        self.assertTrue(all(job['ignored'] for job in self.queue.list()))
+        self.stop(self.queue)
+        self.queue = self.create_queue()
+        self.queue.set_manual_hold(False)
+        self.assertEqual(self.queue.add([{**first,'message_id':14}],self.library['id'],background=True),0)
+        self.assertFalse(self.queue.busy())
+        self.queue.control('unignore', [key])
+        self.assertTrue(all(not job['ignored'] and job['state']=='paused' for job in self.queue.list()))
+        self.transport.chunks.side_effect = lambda item,offset,cancel=None: iter((b'abcdef',))
+        self.queue.control('resume')
+        self.state('completed')
+
     def test_success_deduplicates_and_registers_verified_file(self):
         self.transport.chunks.return_value = iter((b'abc', b'def'))
         self.assertEqual(self.add(), 1)

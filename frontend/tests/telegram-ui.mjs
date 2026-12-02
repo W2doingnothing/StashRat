@@ -270,6 +270,12 @@ try {
             return ok(p.report ? removed : true);
           }
           if (action === "tg_control") {
+            if (["ignore","unignore"].includes(p.action)) {
+              const target = jobs.find(j => p.ids.includes(j.id));
+              for (const job of jobs.filter(j => j.library_id === target.library_id && j.card_key === target.card_key))
+                job.ignored = p.action === "ignore";
+              return ok(true);
+            }
             const states = {
               pause: "paused",
               resume: "downloading",
@@ -421,6 +427,18 @@ try {
   await video.getByRole("progressbar", { name: "媒体进度" }).waitFor();
   assert.equal(await page.getByRole("region", { name: "下载队列" }).count(), 0);
   assert.equal(await album.count(), 1);
+  const tabs = page.getByRole("group", {name:"电报任务分类"});
+  await tabs.getByRole("button", {name:/^未完成/}).click();
+  await album.waitFor();
+  await tabs.getByRole("button", {name:/^已完成/}).click();
+  await album.waitFor({state:"hidden"});
+  await tabs.getByRole("button", {name:/^未忽略/}).click();
+  await album.getByRole("button", {name:"忽略",exact:true}).click();
+  await album.waitFor({state:"hidden"});
+  await tabs.getByRole("button", {name:/^已忽略/}).click();
+  await album.getByRole("button", {name:"取消忽略",exact:true}).click();
+  await album.waitFor({state:"hidden"});
+  await tabs.getByRole("button", {name:/^未忽略/}).click();
   await album.getByRole("button", { name: "暂停", exact: true }).click();
   await album.getByRole("button", { name: "继续", exact: true }).click();
   await forwarded.getByRole("button", { name: "取消", exact: true }).click();
@@ -574,7 +592,7 @@ try {
     id: "scan-1",
     library_id: "main",
   });
-  assert.deepEqual(calls.filter(({ action }) => action === "tg_control").map(({ p }) => p.ids[0]),
+  assert.deepEqual(calls.filter(({ action, p }) => action === "tg_control" && !["ignore", "unignore"].includes(p.action)).map(({ p }) => p.ids[0]),
     ["job-1", "job-1", "failed", "job-1", "saved"]);
   assert.deepEqual(errors, []);
   await page.goto(`${url}/?desktop=1&authorizedFixture=1`);

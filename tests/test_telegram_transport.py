@@ -282,6 +282,70 @@ class TelegramTransportTests(unittest.TestCase):
         client.iter_download = original
         self.assertEqual(b''.join(self.transport.chunks(items[1], 0)), b'abcdef')
 
+    def test_large_download_overlaps_reads_and_resumes_in_order(self):
+        client = self.login()
+        unit = 512 * 1024
+        payload = b''.join(bytes([n])*unit for n in range(18)) + b'end'
+        message = make_message(41)
+        message.media.document.size = len(payload)
+        client.messages[41] = message
+        item = self.transport.scan('channel', '-1000000000989', 1, 'all')[0]
+        active = peak = 0
+        async def read(file, *, offset, file_size, dc_id, request_size=unit, stride=unit):
+            nonlocal active, peak
+            for position in range(offset, file_size, stride):
+                active += 1
+                peak = max(peak,active)
+                try:
+                    await asyncio.sleep(.002)
+                finally:
+                    active -= 1
+                yield payload[position:position+request_size]
+        client.iter_download = read
+        for enabled,offset,expected in [(True,unit,2),(False,0,1),(True,1,1)]:
+            self.transport._accelerate = lambda: enabled
+            peak = 0
+            self.assertEqual(b''.join(self.transport.chunks(item,offset)),payload[offset:])
+            self.assertEqual(peak,expected)
+        async def serial(file, *, offset, file_size, dc_id):
+            async for block in read(file, offset=offset, file_size=file_size, dc_id=dc_id):
+                yield block
+        client.iter_download = serial
+        self.assertEqual(b''.join(self.transport.chunks(item,unit)),payload[unit:])
+
+    def test_pausing_parallel_download_closes_both_readers(self):
+        client = self.login()
+        message = make_message(41)
+        message.media.document.size = 12 * 1024**2
+        client.messages[41] = message
+        item = self.transport.scan('channel', '-1000000000989', 1, 'all')[0]
+        started, stop = threading.Event(), threading.Event()
+        opened, closed, errors = set(), set(), []
+        async def stalled(file, *, offset, **kwargs):
+            opened.add(offset)
+            if len(opened) == 2:
+                started.set()
+            try:
+                await asyncio.sleep(60)
+                yield b'x'
+            finally:
+                closed.add(offset)
+        client.iter_download = stalled
+        def run():
+            try:
+                list(self.transport.chunks(item,0,stop))
+            except TelegramTransportError as error:
+                errors.append(error.code)
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(3))
+        finally:
+            stop.set()
+            worker.join(2)
+        self.assertEqual(closed,opened)
+        self.assertEqual(errors,['interrupted'])
+
     def test_distinct_file_requests_overlap_on_the_transport_loop(self):
         client = self.login()
         client.messages[41], client.messages[42] = make_message(41), make_message(42)

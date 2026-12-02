@@ -88,7 +88,7 @@ class TelegramDiscovery:
                     SELECT 1 FROM telegram_downloads q
                     WHERE q.library_id=? AND q.peer_id=? AND q.message_id=CAST(d.message_id AS TEXT)
                       AND q.media_id=CAST(json_extract(d.payload, '$.media_id') AS TEXT)
-                      AND (q.state!='failed' OR q.error='超过单个媒体体积上限')
+                      AND (q.ignored=1 OR q.state!='failed' OR q.error='超过单个媒体体积上限')
                 ) ORDER BY d.message_id DESC""", (*key, library, peer)).fetchall()
         return [json.loads(row[0]) for row in rows]
 

@@ -49,7 +49,8 @@ class TelegramService:
         self._previews = previews
         self._local_preview = local_preview
         self._preview_cancel = Event()
-        self._transport = TelegramTransport(Vault(data/'telegram-session.dpapi'), self._effective_proxy)
+        self._transport = TelegramTransport(Vault(data/'telegram-session.dpapi'), self._effective_proxy,
+                                            accelerate=lambda: settings.values.get('telegram_parallel_chunks', True))
         self._discovery = TelegramDiscovery(store)
         self._archive = TelegramArchive(store, libraries, collection, groups, native)
         self._queue = TelegramQueue(store, libraries, self._transport, self._archive.register, notify,

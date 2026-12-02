@@ -16,7 +16,7 @@ DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent=
                 app_icon=DEFAULT_APP_ICON,
                 comic_spread=False, comic_remember_progress=True, video_volume=70,
                 username='', quality='best', connections=4, max_mb=0, telegram_task_limit=0,
-                telegram_concurrency=1,
+                telegram_concurrency=1, telegram_parallel_chunks=True,
                 media_mode='all', request_strategy='conservative', infinite_scroll=False,
                 overview_layout='', random_video_libraries=[],
                 schedule_enabled=False, schedule_start='00:00', schedule_end='05:00',
@@ -68,12 +68,12 @@ class SettingsService:
         except FileNotFoundError: saved = {}
         if not isinstance(saved, dict): raise ValueError('设置文件格式无效')
         self.values = {**DEFAULTS, **saved}
-        for key in ('comic_spread', 'comic_remember_progress'):
+        for key in ('comic_spread', 'comic_remember_progress', 'telegram_parallel_chunks'):
             if type(self.values[key]) is not bool:
                 self.values[key] = DEFAULTS[key]
         if type(self.values['video_volume']) is not int or not 0 <= self.values['video_volume'] <= 100:
             self.values['video_volume'] = DEFAULTS['video_volume']
-        if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 4:
+        if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 8:
             self.values['telegram_concurrency'] = DEFAULTS['telegram_concurrency']
         if self.values['app_icon'] not in APP_ICONS:
             self.values['app_icon'] = DEFAULT_APP_ICON
@@ -259,8 +259,10 @@ class SettingsService:
         if type(values['connections']) is not int or values['connections'] not in (1,2,4) or type(values['max_mb']) is not int or not 0<=values['max_mb']<=65536: raise ValueError('连接数或单文件上限无效')
         if type(values['telegram_task_limit']) is not int or not 0 <= values['telegram_task_limit'] <= 100000:
             raise ValueError('Telegram 最大待处理任务数无效')
-        if type(values['telegram_concurrency']) is not int or not 1 <= values['telegram_concurrency'] <= 4:
-            raise ValueError('Telegram 同时下载文件数须为 1 到 4')
+        if type(values['telegram_parallel_chunks']) is not bool:
+            raise ValueError('Telegram 分块并行设置无效')
+        if type(values['telegram_concurrency']) is not int or not 1 <= values['telegram_concurrency'] <= 8:
+            raise ValueError('Telegram 同时下载文件数须为 1 到 8')
         if values['request_strategy'] not in REQUEST_STRATEGIES.values(): raise ValueError('请求策略无效')
         if not isinstance(values['username'],str) or values['username'] and not re.fullmatch(r'@?[A-Za-z0-9_]{1,30}',values['username']): raise ValueError('账号格式无效')
         if self._x_profiles is not None and values['username'] != self.values['username']:
