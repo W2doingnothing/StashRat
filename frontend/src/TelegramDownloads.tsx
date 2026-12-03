@@ -1,3 +1,4 @@
+import { DownloadQueue, DownloadSourcePanel, TaskStatus, downloadFilters } from "./DownloadQueue";
 import {
   useCallback,
   useEffect,
@@ -8,7 +9,6 @@ import {
 } from "react";
 import {
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -68,7 +68,7 @@ type Backfill = {
 type DateRange = { start: string; end: string };
 type Channel = { id: string; title: string };
 type ScanSource = "channel" | "saved" | "link";
-const queueTabs = { all: "未忽略", pending: "未完成", completed: "已完成", ignored: "已忽略" } as const;
+const queueTabs = downloadFilters;
 type QueueTab = keyof typeof queueTabs;
 type IgnoreAction = "ignore" | "unignore";
 type JobAction = "pause" | "resume" | "cancel" | "retry";
@@ -480,20 +480,7 @@ function TelegramMessageCard({
           )}
         </div>
         {cardJobs.length > 0 && (
-          <span
-            className={`status ${saved === items.length ? "success" : "muted"}`}
-          >
-            {saved === items.length && <CheckCircle2 size={12} />}
-            {saved === items.length
-              ? "已完成"
-              : states.includes("downloading")
-                ? "下载中"
-                : states.includes("failed")
-                  ? "有失败"
-                  : saved
-                    ? "部分完成"
-                    : "待完成"}
-          </span>
+          <TaskStatus states={states} ignored={ignored} />
         )}
       </header>
       <div className="media-grid telegram-media-grid">
@@ -684,6 +671,7 @@ function TelegramMessageCard({
 }
 
 function TelegramWorkspace({
+  studio,
   active,
   libraries,
   defaultLibrary,
@@ -691,6 +679,7 @@ function TelegramWorkspace({
   accountReset,
 }: {
   active: boolean;
+  studio: boolean;
   libraries: Library[];
   defaultLibrary: string | null;
   onOpenAccount: () => void;
@@ -1268,7 +1257,7 @@ function TelegramWorkspace({
         </section>
       )}
 
-      {authorized && (
+      {authorized && <DownloadSourcePanel studio={studio}>
         <section
           className="settings-card telegram-panel"
           aria-labelledby="telegram-scan"
@@ -1571,11 +1560,18 @@ function TelegramWorkspace({
             <p role="status">没有找到符合条件的媒体。</p>
           )}
         </section>
-      )}
+      </DownloadSourcePanel>}
+      {studio && <DownloadQueue source="Telegram" counts={queueView.counts} ready={jobs !== null}
+        speed={(jobs ?? []).reduce((sum, job) => sum + (job.library_id === targetId && job.state === "downloading" ? job.speed || 0 : 0), 0)}
+        filter={queueTab} onFilter={next => { setQueueTab(next); setVisibleLimit(60); setTaskSelection(new Set()); }}
+        libraries={libraries} target={targetId || ""} changeTarget={setLibrary} targetDisabled={locked}
+        canPause={!locked && !!canPauseAll} canResume={!locked && authorized && !!canResumeAll}
+        pause={() => void controlAll("pause")} resume={() => void controlAll("resume")}
+        resumeScope="继续所有媒体库中已暂停的 Telegram 任务" />}
 
       <section className="telegram-panel" aria-labelledby="telegram-media">
         <div className="telegram-heading">
-          <h2 id="telegram-media">电报媒体</h2>
+          <h2 id="telegram-media">{studio ? "任务列表" : "电报媒体"}</h2>
           {newIds.length > 0 && (
             <Button
               size="sm"
@@ -1594,7 +1590,7 @@ function TelegramWorkspace({
           )}
         </div>
         <div className="telegram-actions telegram-fields">
-          <label>
+          {!studio && <label>
             新任务目标媒体库
             <select
               disabled={locked || !libraries.length}
@@ -1609,7 +1605,7 @@ function TelegramWorkspace({
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
           {!!items?.length && (
             <Button
               type="button"
@@ -1641,7 +1637,7 @@ function TelegramWorkspace({
           </div>
         )}
         <div className="telegram-actions telegram-queue-controls" role="group" aria-label="全部电报任务">
-          <strong>全部电报任务</strong>
+          {!studio && <><strong>全部电报任务</strong>
           <Button
             type="button"
             variant="outline"
@@ -1659,7 +1655,7 @@ function TelegramWorkspace({
           >
             <Play size={16} />
             一键继续
-          </Button>
+          </Button></>}
           <details><summary>更多操作</summary>
           <Button
             type="button"
@@ -1687,14 +1683,14 @@ function TelegramWorkspace({
             {jobsError}
           </p>
         )}
-        <div className="tabs" role="group" aria-label="电报任务分类">
+        {!studio && <div className="tabs" role="group" aria-label="电报任务分类">
           {(Object.keys(queueTabs) as QueueTab[]).map(tab =>
             <button key={tab} className={tab === queueTab ? "active" : ""} aria-pressed={tab === queueTab}
               onClick={() => { setQueueTab(tab); setVisibleLimit(60); setTaskSelection(new Set()); }}>
               {queueTabs[tab]} <span>{queueView.counts[tab]}</span>
             </button>
           )}
-        </div>
+        </div>}
         {queueTab === "all" && queueView.scanOnly > 0 &&
           <small>另有 {queueView.scanOnly} 条扫描结果</small>}
         {!queueView.visible.length && !jobsError && (

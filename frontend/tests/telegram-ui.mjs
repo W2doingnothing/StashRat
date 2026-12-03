@@ -691,7 +691,21 @@ try {
   }
   await nav.getByRole("button", {name:"下载中心"}).click();
   const sources = page.getByRole("group", {name:"下载来源"});
+  async function checkSharedControls(source) {
+    const queue = page.getByRole("region", {name: source + " 下载队列"});
+    await queue.getByLabel("目标媒体库").waitFor();
+    await queue.getByRole("button", { name: "暂停下载", exact:true }).waitFor();
+    await queue.getByRole("button", { name: "继续下载", exact:true }).waitFor();
+    const tabs = queue.getByRole("group", { name:source + " 任务分类" });
+    assert.equal(await tabs.getByRole("button").count(), 4);
+    await tabs.getByRole("button", { name:/已完成/ }).click();
+    assert.equal(await tabs.getByRole("button", {name:/已完成/}).getAttribute("aria-pressed"), "true");
+    await tabs.getByRole("button", { name:/未忽略/ }).click();
+    assert.equal(await page.locator(".download-source-panel > summary").textContent(), "添加下载任务");
+  }
+  await checkSharedControls("X");
   await sources.getByRole("button", {name:"Telegram"}).click();
+  await checkSharedControls("Telegram");
   const more = page.getByRole("button", {name:/显示更多任务/});
   await more.waitFor();
   assert.equal(await page.locator(".telegram-message").count(), 60);

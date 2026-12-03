@@ -1,3 +1,4 @@
+import { DownloadQueue, DownloadSourcePanel, TaskStatus } from "./DownloadQueue";
 import "./studio.css";
 import { useMasonry } from "./Masonry";
 import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
@@ -142,7 +143,6 @@ const representative = (rows: Media[]) =>
   rows.find((m) => m.state === "downloading") ||
   rows.find((m) => m.state !== "completed") ||
   rows[0];
-const done = (t: Tweet) => t.media.every((m) => m.state === "completed");
 const previewCache = new Map<string, string>();
 function Thumbnail({
   media,
@@ -1046,6 +1046,14 @@ function Workspace() {
       ))}
     </select>
   );
+  const downloadEntryActions = (
+    <div className="download-entry-actions">
+      <Button variant="outline" onClick={() => setAdding("link")}>链接下载</Button>
+      <Button onClick={() => setAdding("likes")}>
+        <RefreshCw size={16} />同步点赞
+      </Button>
+    </div>
+  );
   function card(t: Tweet) {
     const media = groups(t.media);
     const shift = (delta: number) =>
@@ -1105,24 +1113,7 @@ function Workspace() {
           )}
           <ContentIdentity content={t} action={action} />
           {page === "downloads" && (
-            <span className={"status " + (done(t) ? "success" : "muted")}>
-              {t.ignored ? (
-                <EyeOff size={12} />
-              ) : done(t) ? (
-                <CheckCircle2 size={12} />
-              ) : (
-                <span className="dot" />
-              )}
-              {t.ignored
-                ? "已忽略"
-                : done(t)
-                  ? "已完成"
-                  : t.media.some((m) => m.state === "downloading")
-                    ? "下载中"
-                    : t.media.some((m) => m.state === "completed")
-                      ? "部分完成"
-                      : "待完成"}
-            </span>
+            <TaskStatus states={t.media.map(m => m.state)} ignored={!!t.ignored} />
           )}
         </div>
         {isCollection ? (
@@ -1318,7 +1309,7 @@ function Workspace() {
                       </>
                     )}
                     <span className="selection-spacer" />
-                    {page === "downloads" && filter !== "ignored" && (
+                    {page === "downloads" && !studio && filter !== "ignored" && (
                       <>
                         <div className="target-picker">
                           <FolderOpen size={13} />
@@ -1327,7 +1318,6 @@ function Workspace() {
                         <Button
                           size="sm"
                           variant="outline"
-                          aria-label={studio ? (busy ? "暂停 X 下载" : canResume ? "继续 X 下载" : "暂无待下载任务") : undefined}
                           disabled={transition || (!busy && !canResume)}
                           onClick={() =>
                             busy
@@ -1609,17 +1599,7 @@ function Workspace() {
                 </small>}
                 </div>
               </div>
-              {page === "downloads" && (
-                <div className="download-entry-actions">
-                  <Button variant="outline" onClick={() => setAdding("link")}>
-                    链接下载
-                  </Button>
-                  <Button onClick={() => setAdding("likes")}>
-                    <RefreshCw size={16} />
-                    同步点赞
-                  </Button>
-                </div>
-              )}
+              {page === "downloads" && !studio && downloadEntryActions}
               {desktop && page === "archive" && !scope && (
                 <Button variant="outline" onClick={() => setRandomVideoPicker(true)}>
                   <Play size={16} aria-hidden="true" />
@@ -1644,6 +1624,7 @@ function Workspace() {
                 </button>)}
               </div>
             )}
+            {studio && page === "downloads" && <DownloadSourcePanel studio>{downloadEntryActions}</DownloadSourcePanel>}
             {page === "downloads" && (
               <OperationStatus
                 operation={operation}
@@ -1657,7 +1638,15 @@ function Workspace() {
                 {loadError || data.credential_error}
               </div>
             )}
-            {page === "downloads" && (
+            {studio && page === "downloads" && <DownloadQueue
+              source="X" counts={data.counts} ready speed={busy ? speed : 0}
+              filter={filter} onFilter={next => { setFilter(next); setOffset(0); setSelected([]); }}
+              libraries={data.libraries} target={library} changeTarget={setLibrary}
+              canPause={busy && !transition} canResume={canResume && !busy && !transition}
+              pause={() => void action("pause", {}, "正在暂停并保存进度")}
+              resume={() => void start("continue")} resumeScope="继续所选媒体库的 X 下载"
+            />}
+            {page === "downloads" && !studio && (
               <div className="stats">
                 <div className="stat">
                   <span className="stat-icon">
@@ -1711,7 +1700,7 @@ function Workspace() {
             {(page === "downloads" || isCollection) && (
               <>
                 <div className="list-toolbar">
-                  <div className="tabs">
+                  {(!studio || isCollection) && <div className="tabs">
                     {isCollection ? (
                       <>
                         <button
@@ -1785,7 +1774,7 @@ function Workspace() {
                         </button>
                       ))
                     )}
-                  </div>
+                  </div>}
                   <div className="toolbar-right">
                     {authorView && (
                       <Button
@@ -2130,6 +2119,7 @@ function Workspace() {
               </>
             )}
             <TelegramDownloads
+              studio={studio}
               active={page === "telegram"}
               libraries={data.libraries}
               defaultLibrary={data.default_library}
