@@ -23,7 +23,7 @@ from .telegram_transport import TelegramTransportError
 _FIELDS = ('peer_id', 'peer_title', 'message_id', 'media_id', 'group_id', 'title',
            'body', 'url', 'kind', 'extension', 'size', 'width', 'height', 'name',
            'sent_at', 'forward_id', 'forward_title', 'forward_url', 'avatar_key')
-TASK_CARD_FIELDS = ('body', 'sent_at', 'forward_title', 'forward_id', 'avatar_key', 'extension', 'width', 'height')
+TASK_CARD_FIELDS = ('peer_title', 'name', 'body', 'sent_at', 'forward_title', 'forward_id', 'avatar_key', 'extension', 'width', 'height')
 _IDENTITY_FIELDS = ('peer_id', 'message_id', 'media_id')
 _CHECKPOINT_BYTES = 4 * 1024**2
 _MOVABLE = "state IN ('paused', 'failed') AND root='' AND received=0 AND partial_digest='' AND digest=''"

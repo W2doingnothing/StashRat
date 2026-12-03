@@ -1,4 +1,4 @@
-import { ArrowDownToLine, CheckCheck, CheckCircle2, EyeOff, ChevronRight, FolderOpen, Layers, Pause, Play } from "lucide-react";
+import { ArrowDownToLine, CheckCheck, CheckCircle2, EyeOff, ChevronRight, FolderOpen, Layers, Pause, Play, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import type { Filter, Library } from "./types";
@@ -44,11 +44,15 @@ type Props = {
   resume: () => void;
   canPause: boolean;
   canResume: boolean;
-  resumeScope: string;
+  query: string;
+  onQuery: (value: string) => void;
+  capacity?: ReactNode;
+  selection: ReactNode;
+  tools?: ReactNode;
 };
 
 export function DownloadQueue({ source, counts, ready, speed, filter, onFilter, target, libraries,
-  changeTarget, targetDisabled, pause, resume, canPause, canResume, resumeScope }: Props) {
+  changeTarget, targetDisabled, pause, resume, canPause, canResume, query, onQuery, capacity, selection, tools }: Props) {
   return <section className="download-queue" aria-label={source + " 下载队列"}>
     <div className="download-metrics">
       <div><ArrowDownToLine /><span>当前速度<strong>{ready ? (speed < 1024 ? Math.round(speed) + " B" : bytes(speed)) + "/s" : "—"}</strong></span></div>
@@ -56,26 +60,33 @@ export function DownloadQueue({ source, counts, ready, speed, filter, onFilter, 
       <div><CheckCheck /><span>已完成内容<strong>{ready ? counts.completed : "—"}</strong></span></div>
     </div>
     <div className="download-queue-controls">
-      <label><FolderOpen size={16} />目标媒体库
+      <div className="queue-target"><label><FolderOpen size={16} />目标媒体库
         <select value={target} disabled={targetDisabled || !libraries.length} onChange={e => changeTarget(e.target.value)}>
           {!libraries.length && <option value="">没有可用媒体库</option>}
           {libraries.map(l => <option value={l.id} key={l.id}>{l.emoji || "📁"} {l.name}
             {l.capacity_pending ? "（容量更新中）" : !l.online ? "（离线）" : ""}</option>)}
         </select>
-      </label>
+      </label>{capacity}</div>
       <div className="queue-buttons">
-        <small>{source === "Telegram" ? "控制所有库的 Telegram 任务" : "继续所选库的 X 任务"}</small>
-        <Button size="sm" variant="outline" disabled={!canPause} onClick={pause}
-          title={"暂停 " + source + " 任务"}><Pause size={14} />暂停下载</Button>
-        <Button size="sm" variant="outline" disabled={!canResume} onClick={resume}
-          title={resumeScope}><Play size={14} />继续下载</Button>
+        <Button size="sm" variant="outline" disabled={!canPause} onClick={pause}>
+          <Pause size={14} />{source === "X" ? "暂停本轮" : "暂停所有库"}</Button>
+        <Button size="sm" variant="outline" disabled={!canResume} onClick={resume}>
+          <Play size={14} />{source === "X" ? "继续所选库" : "继续所有库"}</Button>
       </div>
     </div>
-    <div className="tabs queue-filters" role="group" aria-label={source + " 任务分类"}>
+    <div className="queue-filter-row"><div className="tabs queue-filters" role="group" aria-label={source + " 任务分类"}>
       {(Object.keys(downloadFilters) as Filter[]).map(key => <button type="button" key={key}
         className={filter === key ? "active" : ""} aria-pressed={filter === key} onClick={() => onFilter(key)}>
         {downloadFilters[key]}<span>{ready ? counts[key] : "—"}</span>
       </button>)}
     </div>
+      <div className="search">
+        <Search size={15} aria-hidden="true" />
+        <input aria-label={"搜索 " + source + " 任务"} placeholder={source === "X" ? "搜索内容、作者、文件名…" : "搜索正文、频道、文件名…"}
+          value={query} onChange={e => onQuery(e.target.value)} />
+        {query && <button type="button" aria-label="清除搜索" onClick={() => onQuery("")}><X size={13} /></button>}
+      </div>
+    </div>
+    <div className="queue-selection-row">{selection}{tools}</div>
   </section>;
 }

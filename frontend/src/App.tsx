@@ -1213,6 +1213,20 @@ function Workspace() {
   const selectionLabel = mixedCollection
     ? (infiniteScroll ? "选择已加载的 X 内容（最多 50 条）" : "选择本页 X 内容")
     : infiniteTasks ? "选择已加载内容（最多 50 条）" : "选择本页";
+  function updateTagFilters(tags: string[]) {
+    setTagFilters(tags);
+    setOffset(0);
+    setSelected([]);
+  }
+  function updateUntagged(value: boolean) {
+    setUntagged(value);
+    setOffset(0);
+    setSelected([]);
+  }
+  const tagControls = (
+    <TagFilters options={data.tag_options || []} selected={tagFilters} untagged={untagged}
+      onChange={updateTagFilters} onUntagged={updateUntagged} action={action} />
+  );
   const resultsToolbar = (
     <>
       {(page === "downloads" ||
@@ -1619,7 +1633,15 @@ function Workspace() {
               libraries={data.libraries} target={library} changeTarget={setLibrary}
               canPause={busy && !transition} canResume={canResume && !busy && !transition}
               pause={() => void action("pause", {}, "正在暂停并保存进度")}
-              resume={() => void start("continue")} resumeScope="继续所选媒体库的 X 下载"
+              resume={() => void start("continue")}
+              query={query} onQuery={value => { setQuery(value); setOffset(0); setSelected([]); }}
+              selection={resultsToolbar}
+              tools={<div className="queue-tools">
+                {untagged && <button className="queue-chip" aria-label="移除未打标签筛选" onClick={() => updateUntagged(false)}>未打标签 ×</button>}
+                {tagFilters.map(tag => <button key={tag} className="queue-chip" aria-label={"移除标签筛选 " + tag}
+                  onClick={() => updateTagFilters(tagFilters.filter(t => t !== tag))}>#{tag} ×</button>)}
+                <details className="queue-menu"><summary>标签筛选</summary><div>{tagControls}</div></details>
+              </div>}
             />}
             {page === "downloads" && !studio && (
               <div className="stats">
@@ -1674,8 +1696,8 @@ function Workspace() {
             )}
             {(page === "downloads" || isCollection) && (
               <>
-                <div className="list-toolbar">
-                  {(!studio || isCollection) && <div className="tabs">
+                {(!studio || isCollection) && <div className="list-toolbar">
+                  <div className="tabs">
                     {isCollection ? (
                       <>
                         <button
@@ -1749,7 +1771,7 @@ function Workspace() {
                         </button>
                       ))
                     )}
-                  </div>}
+                  </div>
                   <div className="toolbar-right">
                     {authorView && (
                       <Button
@@ -1803,22 +1825,9 @@ function Workspace() {
                       )}
                     </div>
                   </div>
-                </div>
-                <TagFilters
-                  options={data.tag_options || []}
-                  selected={tagFilters}
-                  untagged={untagged}
-                  onChange={(tags) => {
-                    setTagFilters(tags);
-                    setOffset(0);
-                  }}
-                  onUntagged={(value) => {
-                    setUntagged(value);
-                    setOffset(0);
-                  }}
-                  action={action}
-                />
-                {!(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
+                </div>}
+                {(!studio || isCollection) && tagControls}
+                {(!studio || isCollection) && !(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
                 <div
                   className={
                     isCollection && !authorView && !sourceView

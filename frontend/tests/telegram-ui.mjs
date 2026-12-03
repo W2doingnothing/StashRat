@@ -112,7 +112,7 @@ try {
     if (new URL(location.href).searchParams.has("largeQueue")) {
       for (let i = 0; i < 2100; i++) {
         const key = "large-" + i;
-        jobs.push(makeJob({ ...items[0], message_key: key, card_key: key, media_key: key },
+        jobs.push(makeJob({ ...items[0], name: key + ".mp4", peer_title: "合成频道", message_key: key, card_key: key, media_key: key },
           key, "paused", "main", 256));
       }
     }
@@ -701,9 +701,17 @@ try {
   async function checkSharedControls(source) {
     const queue = page.getByRole("region", {name: source + " 下载队列"});
     await queue.getByLabel("目标媒体库").waitFor();
-    await queue.getByRole("button", { name: "暂停下载", exact:true }).waitFor();
-    await queue.getByRole("button", { name: "继续下载", exact:true }).waitFor();
+    await queue.getByRole("button", { name: source === "X" ? "暂停本轮" : "暂停所有库", exact:true }).waitFor();
+    await queue.getByRole("button", { name: source === "X" ? "继续所选库" : "继续所有库", exact:true }).waitFor();
+    const search = queue.getByRole("textbox", {name: "搜索 " + source + " 任务"});
     const tabs = queue.getByRole("group", { name:source + " 任务分类" });
+    const [tabBounds, searchBounds] = await Promise.all([tabs.boundingBox(), search.boundingBox()]);
+    assert.ok(searchBounds.y < tabBounds.y + tabBounds.height && searchBounds.x >= tabBounds.x + tabBounds.width,
+      source + " aligns desktop search with the categories");
+    await page.setViewportSize({width: 530, height: 950});
+    const narrowSearch = await search.boundingBox();
+    assert.ok(narrowSearch.x >= 0 && narrowSearch.x + narrowSearch.width <= 530, source + " search fits a narrow window");
+    await page.setViewportSize({width: 1320, height: 950});
     assert.equal(await tabs.getByRole("button").count(), 4);
     await tabs.getByRole("button", { name:/已完成/ }).click();
     assert.equal(await tabs.getByRole("button", {name:/已完成/}).getAttribute("aria-pressed"), "true");
@@ -716,6 +724,17 @@ try {
   const more = page.getByRole("button", {name:/显示更多任务/});
   await more.waitFor();
   assert.equal(await page.locator(".telegram-message").count(), 60);
+  const search = page.getByRole("textbox", {name: "搜索 Telegram 任务"});
+  await search.fill("合成频道 large-2099.mp4");
+  await page.waitForFunction(() => document.querySelectorAll(".telegram-message").length === 1);
+  await page.getByRole("button", {name:"选择已显示的任务", exact:true}).click();
+  await page.getByRole("button", {name:/删除所选任务（1）/}).click();
+  const deletion = page.getByRole("dialog", {name:"删除所选任务"});
+  await deletion.getByText(/1 条消息中的 1 项媒体任务/).waitFor();
+  await deletion.getByRole("button", {name:"返回"}).click();
+  await search.fill("不存在的测试项目");
+  await page.getByText("没有匹配的任务或扫描结果。").waitFor();
+  await page.getByRole("button", {name:"清除搜索"}).click();
   await more.click();
   await page.waitForFunction(() => document.querySelectorAll(".telegram-message").length === 120);
   await sources.getByRole("button", {name:"X", exact:true}).click();

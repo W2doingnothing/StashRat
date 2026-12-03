@@ -392,7 +392,7 @@ class TelegramService:
         states = {peer: self._queue.states(target, peer, include_canceled=incremental)
                   for peer in peers} if target else {}
         saved = {peer: self._archive.saved_media(target, peer) for peer in peers} if target else {}
-        fields = ('title', 'kind', 'size', 'peer_title', *TASK_CARD_FIELDS)
+        fields = ('title', 'kind', 'size', *TASK_CARD_FIELDS)
         items = []
         for identifier, item in rows:
             peer, message, media = (str(item[key]) for key in ('peer_id', 'message_id', 'media_id'))

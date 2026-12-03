@@ -34,6 +34,8 @@ type MediaKind = "video" | "image";
 type MediaMetadata = {
   id: string;
   title: string;
+  name?: string;
+  peer_title?: string;
   kind: MediaKind;
   body?: string;
   message_key?: string;
@@ -712,10 +714,11 @@ function TelegramWorkspace({
   const warnedStorage = useRef(new Set<string>());
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [deletePartial, setDeletePartial] = useState(false);
+  const [query, setQuery] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [queueTab, setQueueTab] = useState<QueueTab>("all");
   const [taskSelection, setTaskSelection] = useState<Set<string>>(new Set());
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteRequest, setDeleteRequest] = useState<{ messages: number; jobs: string[] } | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [jobsError, setJobsError] = useState("");
   const [pendingMedia, setPendingMedia] = useState<{
@@ -781,11 +784,21 @@ function TelegramWorkspace({
     }
     return {counts, visible, scanOnly};
   }, [messages, queueTab]);
-  const chosenJobs = queueView.visible.flatMap(([key, media]) =>
-    taskSelection.has(key)
-      ? media.flatMap(({ job }) => (job ? [job.id] : []))
-      : [],
-  );
+  const matches = useMemo(() => {
+    const words = studio ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+    if (!words.length) return queueView.visible;
+    return queueView.visible.filter(([, media]) => {
+      const text = media.map(({ metadata: m }) =>
+        [m.title, m.name, m.body, m.peer_title, m.forward_title, m.forward_id].join(" ")
+      ).join(" ").toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+  }, [studio, query, queueView.visible]);
+  const displayed = matches.slice(0, visibleLimit);
+  const selectableKeys = displayed.filter(([, media]) => media.some(entry => entry.job)).map(([key]) => key);
+  const allChecked = selectableKeys.length > 0 && selectableKeys.every(key => taskSelection.has(key));
+  const chosenMessages = displayed.filter(([key]) => taskSelection.has(key));
+  const chosenJobs = chosenMessages.flatMap(([, media]) => media.flatMap(({ job }) => job ? [job.id] : []));
   const scanMessageCount = useMemo(
     () => groupMessages(items ?? [], []).length,
     [items],
@@ -795,7 +808,7 @@ function TelegramWorkspace({
       ? pendingMedia.keys
       : noPendingMedia;
   const newIds = statusesCurrent && queueTab !== "ignored"
-    ? queueView.visible.flatMap(([, media]) =>
+    ? matches.flatMap(([, media]) =>
         media.flatMap((entry) =>
           entry.scan && mediaState(entry, true, pending) === "new"
             ? [entry.scan.id]
@@ -963,6 +976,7 @@ function TelegramWorkspace({
   useEffect(() => {
     setSelection({});
     setTaskSelection(new Set());
+    setQuery("");
     setVisibleLimit(60);
   }, [targetId]);
 
@@ -1014,6 +1028,7 @@ function TelegramWorkspace({
   }, [active, jobs, storage, constrained, storageWarning]);
 
   function clearScan() {
+    setQuery("");
     setScanId("");
     setScan(null);
     setIncrementalScan(false);
@@ -1234,6 +1249,36 @@ function TelegramWorkspace({
     (jobStates[state].controls as readonly JobAction[]).includes("cancel"),
   );
 
+  const capacityInfo = jobs && (
+    <div className="telegram-actions telegram-status" aria-label="下载空间预估">
+      {target && <span>{studio ? "待下载" : "当前媒体库待下载"} {capacity ? "约 " + storageBytes(capacity.needed) : "未知"}</span>}
+      {target && <span>{studio ? "磁盘可用" : "当前磁盘剩余"} {capacity?.free === undefined ? "未知" : storageBytes(capacity.free)}</span>}
+      {!!selected.size && <span>所选媒体约 {storageBytes(selectedEstimate)}</span>}
+      <details><summary>全部任务容量</summary>
+        <span>全部任务文件体积约 {storageBytes(queueUsage.total)}</span>
+        <span>待下载约 {storageBytes(queueUsage.remaining)}{queueUsage.unknown ? ` · ${queueUsage.unknown} 项大小未知` : ""}</span>
+      </details>
+      {constrained && <Button className="space-warning" type="button" size="sm" variant="outline" disabled={locked} onClick={() => {
+        setStorageDestination("");
+        setStorageWarning({ libraryId: constrained.id, selection: false });
+      }}>{studio ? constrained.name + "空间不足" : "存储空间不足"}</Button>}
+    </div>
+  );
+  const moreActions = (
+    <details className={studio ? "queue-menu" : undefined}>
+      <summary>更多操作</summary>
+      <div><Button type="button" variant="outline" disabled={locked || !canCancelAll} onClick={() => {
+        setDeletePartial(false);
+        setConfirmCancelAll(true);
+      }}>取消所有任务</Button></div>
+    </details>
+  );
+  const deleteSelected = !!chosenJobs.length && (
+    <Button type="button" variant="outline" size="sm" disabled={locked}
+      onClick={() => setDeleteRequest({ messages: chosenMessages.length, jobs: chosenJobs })}>
+      删除所选任务（{chosenJobs.length}）
+    </Button>
+  );
   if (!active) return null;
   return (
     <div className="telegram-downloads">
@@ -1568,11 +1613,21 @@ function TelegramWorkspace({
         libraries={libraries} target={targetId || ""} changeTarget={setLibrary} targetDisabled={locked}
         canPause={!locked && !!canPauseAll} canResume={!locked && authorized && !!canResumeAll}
         pause={() => void controlAll("pause")} resume={() => void controlAll("resume")}
-        resumeScope="继续所有媒体库中已暂停的 Telegram 任务" />}
+        capacity={capacityInfo} query={query}
+        onQuery={value => { setQuery(value); setTaskSelection(new Set()); setVisibleLimit(60); }}
+        selection={<div className="selection-toolbar">
+          <button type="button" className={"checkbox " + (allChecked ? "checked" : "")}
+            aria-label="选择已显示的任务" aria-pressed={allChecked} disabled={locked || !selectableKeys.length}
+            onClick={() => setTaskSelection(new Set(allChecked ? [] : selectableKeys))}>{allChecked && <Check size={12} />}</button>
+          <span>选择已显示的任务</span>
+          <span>{chosenJobs.length ? `已选 ${chosenMessages.length} 条消息 · ${chosenJobs.length} 项任务` : `${matches.length} 条内容`}</span>
+          {deleteSelected}
+          {!!chosenJobs.length && <button className="text-btn" onClick={() => setTaskSelection(new Set())}>取消选择</button>}
+        </div>} tools={moreActions} />}
 
-      <section className="telegram-panel" aria-labelledby="telegram-media">
-        <div className="telegram-heading">
-          <h2 id="telegram-media">{studio ? "任务列表" : "电报媒体"}</h2>
+      <section className="telegram-panel" aria-label={studio ? "Telegram 任务列表" : undefined} aria-labelledby={studio ? undefined : "telegram-media"}>
+        {(!studio || !!newIds.length) && <div className="telegram-heading">
+          {!studio && <h2 id="telegram-media">电报媒体</h2>}
           {newIds.length > 0 && (
             <Button
               size="sm"
@@ -1589,8 +1644,8 @@ function TelegramWorkspace({
               {selected.size === newIds.length ? "取消全选" : "全选新媒体"}
             </Button>
           )}
-        </div>
-        <div className="telegram-actions telegram-fields">
+        </div>}
+        {(!studio || !!items?.length) && <div className="telegram-actions telegram-fields">
           {!studio && <label>
             新任务目标媒体库
             <select
@@ -1617,28 +1672,10 @@ function TelegramWorkspace({
               下载所选 {selected.size} 项
             </Button>
           )}
-        </div>
-        {jobs && (
-          <div className="telegram-actions telegram-status" aria-label="下载空间预估">
-            {target && <span>当前媒体库待下载 {capacity ? "约 " + storageBytes(capacity.needed) : "未知"}</span>}
-            {target && <span>当前磁盘剩余 {capacity?.free === undefined ? "未知" : storageBytes(capacity.free)}</span>}
-            {!!selected.size && <span>所选媒体约 {storageBytes(selectedEstimate)}</span>}
-            <details><summary>全部任务容量</summary>
-            <span>全部任务文件体积约 {storageBytes(queueUsage.total)}</span>
-            <span>待下载约 {storageBytes(queueUsage.remaining)}{queueUsage.unknown ? ` · ${queueUsage.unknown} 项大小未知` : ""}</span>
-            </details>
-            {constrained && (
-              <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => {
-                setStorageDestination("");
-                setStorageWarning({ libraryId: constrained.id, selection: false });
-              }}>
-                存储空间不足
-              </Button>
-            )}
-          </div>
-        )}
-        <div className="telegram-actions telegram-queue-controls" role="group" aria-label="全部电报任务">
-          {!studio && <><strong>全部电报任务</strong>
+        </div>}
+        {!studio && capacityInfo}
+        {!studio && <div className="telegram-actions telegram-queue-controls" role="group" aria-label="全部电报任务">
+          <strong>全部电报任务</strong>
           <Button
             type="button"
             variant="outline"
@@ -1656,29 +1693,9 @@ function TelegramWorkspace({
           >
             <Play size={16} />
             一键继续
-          </Button></>}
-          <details><summary>更多操作</summary>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={locked || !canCancelAll}
-            onClick={() => {
-              setDeletePartial(false);
-              setConfirmCancelAll(true);
-            }}
-          >
-            取消所有任务
           </Button>
-          </details>
-          {!!chosenJobs.length && <Button
-            type="button"
-            variant="outline"
-            disabled={locked}
-            onClick={() => setConfirmDelete(true)}
-          >
-            删除所选任务（{chosenJobs.length}）
-          </Button>}
-        </div>
+          {moreActions}{deleteSelected}
+        </div>}
         {jobsError && (
           <p className="telegram-error" role="alert">
             {jobsError}
@@ -1692,15 +1709,15 @@ function TelegramWorkspace({
             </button>
           )}
         </div>}
-        {queueTab === "all" && queueView.scanOnly > 0 &&
+        {queueTab === "all" && (!studio || !query.trim()) && queueView.scanOnly > 0 &&
           <small>另有 {queueView.scanOnly} 条扫描结果</small>}
-        {!queueView.visible.length && !jobsError && (
+        {!matches.length && !jobsError && (
           <p className="telegram-status">
-            {jobs ? "暂无媒体。" : "正在读取媒体…"}
+            {!jobs ? "正在读取媒体…" : studio && query.trim() ? "没有匹配的任务或扫描结果。" : "暂无媒体。"}
           </p>
         )}
         <div className="telegram-messages task-list">
-          {queueView.visible.slice(0, visibleLimit).map(([key, media]) => (
+          {displayed.map(([key, media]) => (
             <TelegramMessageCard
               key={key}
               messageKey={key}
@@ -1726,9 +1743,9 @@ function TelegramWorkspace({
             />
           ))}
         </div>
-        {visibleLimit < queueView.visible.length && <div className="pagination">
+        {visibleLimit < matches.length && <div className="pagination">
           <Button variant="outline" onClick={() => setVisibleLimit(limit => limit + 60)}>
-            显示更多任务（{visibleLimit} / {queueView.visible.length}）
+            显示更多任务（{visibleLimit} / {matches.length}）
           </Button>
         </div>}
       </section>
@@ -1771,28 +1788,27 @@ function TelegramWorkspace({
         )}
       </Modal>
       <Modal
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
+        open={!!deleteRequest}
+        onClose={() => setDeleteRequest(null)}
         title="删除所选任务"
       >
         <p>
-          将从下载列表移除所选的 {chosenJobs.length}{" "}
-          项任务，并停止其中正在下载的任务。已保存的媒体和断点文件会保留。
+          将从下载列表移除 {deleteRequest?.messages} 条消息中的 {deleteRequest?.jobs.length} 项媒体任务，并停止其中正在下载的任务。已保存的媒体和断点文件会保留。
         </p>
         <div className="modal-footer">
           <Button
             type="button"
             variant="outline"
-            onClick={() => setConfirmDelete(false)}
+            onClick={() => setDeleteRequest(null)}
           >
             返回
           </Button>
           <Button
             type="button"
-            disabled={locked || !chosenJobs.length}
+            disabled={locked || !deleteRequest?.jobs.length}
             onClick={() => {
-              setConfirmDelete(false);
-              control("delete", chosenJobs);
+              setDeleteRequest(null);
+              if (deleteRequest) control("delete", deleteRequest.jobs);
             }}
           >
             确认删除

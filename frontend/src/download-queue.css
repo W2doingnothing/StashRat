@@ -17,5 +17,33 @@
 .download-queue-controls {justify-content:space-between;}
 .download-queue-controls select {max-width:min(250px,48vw);border:1px solid var(--border);background:var(--surface);
   color:var(--text);padding:6px 10px;border-radius:7px;}
-.queue-filters { border-bottom: 1px solid var(--line); }
+/* Both sources use the same three toolbar rows. */
+.queue-target, .queue-tools, .queue-selection-row, .queue-filter-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-width: 0;
+}
+.queue-filter-row { justify-content: space-between; border-bottom: 1px solid var(--line); }
+.queue-filter-row .search { margin-bottom: 5px; max-width: 100%; }
+.queue-filter-row .search input { width: 170px; min-width: 0; }
+.queue-filters { flex-wrap: wrap; }
+.queue-selection-row { justify-content: space-between; min-height: 34px; }
+.queue-selection-row .selection-toolbar { flex: 1 1 auto; flex-wrap: wrap; height: auto; min-height: 30px; margin: 0; }
+.queue-tools { justify-content: flex-end; }
+.queue-chip, .queue-menu > summary { cursor: pointer; font-size: 12px; color: var(--accent-text); }
+.queue-chip { padding: 3px 8px; border-radius: 6px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.queue-menu { position: relative; }
+.queue-menu > div {
+  position: absolute; z-index: 5; inset-inline-end: 0; top: calc(100% + 6px);
+  width: max-content; max-width: min(320px, 78vw); padding: 10px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
+}
+.queue-menu .tag-filters { max-height: 40vh; overflow: auto; margin: 0; }
+.queue-target .telegram-status { font-size: 12px; color: var(--text-muted); }
+.queue-target .telegram-status details span { display: block; }
+.queue-target .space-warning { color: var(--danger-text); }
+.telegram-downloads:has(.download-queue) > :is(.download-source-panel,.download-queue) { margin-bottom: 0; }
+@media (max-width: 760px) {
+  .queue-filter-row .search { width: 100%; }
+  .queue-filter-row .search input { flex: 1; }
+  .queue-selection-row > .queue-menu, .queue-tools { margin-inline-start: auto; }
+}
 @media(max-width:680px){.download-metrics > div {padding:8px;gap:4px}.download-metrics svg {display:none}.queue-filters {gap:6px}}
