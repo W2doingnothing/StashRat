@@ -107,7 +107,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.31 原型",
+    version: "0.8.32 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -361,18 +361,20 @@ const demo: Bridge = {
         data = keys.length;
       } else if (action === "overview_random") {
         const excluded = new Set(p.exclude as string[] ?? []);
-        const cards = new Map<string, { key: string; id: number; source: string; kind: string;
-          title: string; library: string; platform: string }>();
-        for (const task of state.tasks) {
-          for (const media of task.media) {
-            const library = state.libraries.find((item) => item.path === media.output && item.online);
-            const key = `x:${task.id}:${media.media_id}`;
-            if (!library || media.state !== "completed" || excluded.has(key) || cards.has(key)) continue;
-            cards.set(key, { key, id: media.id, source: "x", kind: media.media_type,
-              title: media.filename || `${task.id}_${media.media_id}.${media.extension}`, library: library.name, platform: "X" });
-          }
-        }
-        const choices = [...cards.values()];
+        const choices = state.tasks.flatMap(task => {
+          const key = `x:${task.id}`;
+          if (excluded.has(key)) return [];
+          const seen = new Set<string>();
+          const members = task.media.flatMap(media => {
+            const library = state.libraries.find(item => item.path === media.output && item.online);
+            const identity = `${media.media_type}:${media.media_id}`;
+            if (!library || media.state !== "completed" || seen.has(identity)) return [];
+            seen.add(identity);
+            return [{ id: media.id, source: "x", kind: media.media_type, library: library.name,
+              title: media.filename || `${task.id}_${media.media_id}.${media.extension}` }];
+          });
+          return members.length ? [{ ...members[0], key, body: task.text, platform: "X", media: members }] : [];
+        });
         for (let i = choices.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [choices[i], choices[j]] = [choices[j], choices[i]];

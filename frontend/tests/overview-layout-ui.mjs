@@ -43,6 +43,10 @@ try {
       key: `local:${i + 1}`, source: "local", id: i + 1, title, library: library.name,
       kind: i === 0 ? "comic" : "image", platform: i === 2 ? "Telegram" : "本地导入",
     }));
+    samples[2].body = "来自同一条消息的正文";
+    samples[2].media = [samples[2], { ...samples[2], id: 130, title: "第二张.png" }].map(({ media, ...member }) => member);
+    samples[3].body = "   ";
+    samples[3].media = [samples[3], { ...samples[3], id: 140, title: "备用文件名.png" }].map(({ media, ...member }) => member);
     window.layoutCalls = [];
     window.pywebview = { api: { async call(action, payload = {}) {
       const ok = (data) => ({ ok: true, data });
@@ -140,6 +144,21 @@ try {
   const keys = () => cards.evaluateAll((nodes) => nodes.map((node) => node.dataset.randomKey));
   await cards.nth(2).waitFor();
   assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
+  const grouped = cards.nth(2);
+  assert.equal(await grouped.getAttribute("data-library-source"), "telegram");
+  await grouped.getByText("来自同一条消息的正文").waitFor();
+  const firstFrame = await grouped.locator(".stack-front").boundingBox();
+  await grouped.getByRole("button", { name: "下一个预览" }).click();
+  await grouped.getByText("2 / 2", { exact: true }).waitFor();
+  const secondFrame = await grouped.locator(".stack-front").boundingBox();
+  assert.equal(secondFrame.height, firstFrame.height);
+  assert.equal(secondFrame.width, firstFrame.width);
+  await grouped.getByText("来自同一条消息的正文").waitFor();
+  await grouped.getByRole("button", { name: "打开图片" }).click();
+  await page.getByRole("dialog", { name: "图片预览" }).waitFor();
+  await page.waitForFunction(() => window.layoutCalls.some(({ action, payload }) =>
+    action === "local_media_preview" && payload.large === true && payload.id === 130));
+  await page.keyboard.press("Escape");
   await grid.getByText("约 2 分钟").waitFor();
   await cards.nth(1).hover();
   await page.clock.runFor(16000);
@@ -165,12 +184,14 @@ try {
   await cards.first().and(page.locator('[data-random-key="local:4"]')).waitFor();
   assert.deepEqual(await keys(), ["local:4", "local:5", "local:6"]);
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await cards.first().getByRole("button", { name: "下一个预览" }).click();
+  await cards.first().getByText("备用文件名.png", { exact: true }).waitFor();
   const preview = await cards.first().evaluate((node) => {
     const card = node.getBoundingClientRect();
     const image = node.querySelector(".overview-media-thumbnail").getBoundingClientRect();
     return { width: image.width / card.width, height: image.height / card.height, aspect: image.width / image.height };
   });
-  assert.ok(preview.width > 0.97 && preview.height >= 0.75 && preview.height <= 0.9, JSON.stringify(preview));
+  assert.ok(preview.width > 0.85 && preview.height > 0.55 && preview.height < 0.95, JSON.stringify(preview));
   assert.ok(Math.abs(preview.aspect - 16 / 9) < 0.01);
   await page.clock.runFor(500);
   const next = grid.getByRole("button", { name: "下一组", exact: true });

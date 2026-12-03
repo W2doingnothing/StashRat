@@ -65,6 +65,23 @@ class TelegramArchiveTests(TestCase):
         archive.open_source('library', shared, items['单独正文']['telegram']['content_id'])
         self.native.open_url.assert_called_once_with('https://t.me/channel/5')
 
+    def test_overview_uses_the_library_message_boundaries_and_captions(self):
+        from local_video.services.overview import random_media
+        archive = self.archive()
+        first = self.register(archive, 4, 11, b'shared')
+        second = self.register(archive, 4, 12, b'second')
+        self.register(archive, 5, 13, b'shared', body='')
+        self.libraries.snapshot.return_value = [dict(id='library', name='fixture', path=str(self.root))]
+        cards = random_media(self.store, self.libraries, self.groups, 9, set())
+        self.assertEqual(len(cards),2)
+        captioned, empty = sorted(cards, key=lambda card: not card['body'])
+        self.assertEqual((captioned['platform'], captioned['body']), ('Telegram','消息 4'))
+        self.assertEqual([m['id'] for m in captioned['media']], [first,second])
+        self.assertEqual([m['id'] for m in empty['media']], [first])
+        self.assertNotEqual(captioned['key'],empty['key'])
+        self.assertEqual(empty['body'],'')
+        self.assertTrue(empty['title'].endswith('.png'))
+
     def test_legacy_album_migration_preserves_manual_changes_and_receipt_ids(self):
         archive = self.archive()
         first = self.register(archive, 4, 11, b'first')

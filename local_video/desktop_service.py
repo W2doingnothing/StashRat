@@ -114,7 +114,7 @@ class DesktopService:
             'removal_retry': self._tools.retry_removal,
             'resources': self._queries.resources,
             'resource_overview': lambda p: self._queries.resources(p, overview=True),
-            'overview_random': lambda p: random_media(self._store, self._libraries, self._local.collection,
+            'overview_random': lambda p: random_media(self._store, self._libraries, self._groups,
                                                       min(9, max(1, p.get('limit', 3))), set(p.get('exclude', [])),
                                                       set(p.get('previous', []))),
             'overview_downloads': self._overview_downloads,

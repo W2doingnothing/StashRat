@@ -7,56 +7,76 @@ import { ComicReader } from "./ComicReader";
 import { Button } from "./components/ui/button";
 import { PhotoViewer } from "./PhotoViewer";
 import { usePlayback } from "./Playback";
-import { usePrivateReveal } from "./Privacy";
+import { LibraryCard, LibraryCardSource } from "./LibraryCard";
+import { MediaStack, useStackPreviewReady } from "./MediaStack";
+import { usePrivacyMode, usePrivateReveal } from "./Privacy";
 import "./overview-media.css";
 
-type Card = {
+type Member = {
   preview_version?: string;
-  key: string;
   id: number;
   source: "x" | "local";
   kind: "video" | "image" | "comic";
   title: string;
   library: string;
+};
+type Card = Member & {
+  key: string;
   platform: string;
+  body?: string;
+  media?: Member[];
 };
 const duration = 15000;
 const grace = 4000;
 const names = { video: "视频", image: "图片", comic: "漫画" };
 
-function Thumbnail({ item, hidden, studio }: { item: Card; hidden: boolean; studio: boolean }) {
-  const { image } = useThumbnail(item.source, item.id, {
+function Thumbnail({ item, hidden, studio, onOpen }: {
+  item: Member; hidden: boolean; studio: boolean; onOpen: () => void;
+}) {
+  const ready = useStackPreviewReady();
+  const { image, failed, onError } = useThumbnail(item.source, item.id, {
     version: item.source === "x" ? "saved" : item.preview_version,
   });
   const Icon = item.kind === "comic" ? BookOpen : item.kind === "video" ? Film : Image;
   const n = Math.abs(item.id) % 3;
   const preview = image || (!desktop && studio ? art(["gold", "sea", "night"][n], n) : "");
-  return <div className="overview-media-thumbnail">
-    {preview ? <img src={preview} alt="" className={hidden ? "privacy-blurred" : undefined} /> : <Icon size={30} />}
+  useEffect(() => { if (!preview && failed) ready?.(); }, [preview, failed, ready]);
+  return <button type="button" className="overview-media-thumbnail" onClick={onOpen}
+    aria-label={hidden ? "点击显示媒体" : `打开${names[item.kind]}`}>
+    {preview ? <img src={preview} alt="" className={hidden ? "privacy-blurred" : undefined}
+      onLoad={event => ready?.(event.currentTarget)} onError={() => { onError(); ready?.(); }} /> : <Icon size={30} />}
     <span>{studio && <Icon size={12} aria-hidden="true" />}{names[item.kind]}</span>
-  </div>;
+  </button>;
 }
 
 function RandomCard({ item, first, seconds, studio, onOpen }: {
-  item: Card; first: boolean; seconds: number; studio: boolean; onOpen: (item: Card) => void;
+  item: Card; first: boolean; seconds: number; studio: boolean; onOpen: (item: Member) => void;
 }) {
-  const { hidden, reveal } = usePrivateReveal(item.key);
-  const caption = hidden ? (studio ? "点击显示媒体" : "内容已折叠") : item.title;
-  return <button type="button" className="overview-media-card" data-random-key={item.key}
-    onClick={() => studio && hidden ? reveal() : onOpen(item)}>
-    <Thumbnail item={item} hidden={hidden} studio={studio} />
+  const members = item.media?.length ? item.media : [item];
+  const [slot, setSlot] = useState(0);
+  const index = slot % members.length;
+  const active = members[index];
+  const privateMode = usePrivacyMode();
+  const { hidden, reveal } = usePrivateReveal(`${item.key}:${active.id}`);
+  const caption = hidden ? "点击显示媒体" : item.body?.trim() || active.title;
+  const activate = () => hidden ? reveal() : onOpen(active);
+  const source = item.platform === "Telegram" ? "telegram" : item.source;
+  return <LibraryCard source={source} className="overview-media-card" data-random-key={item.key}>
+    <MediaStack count={members.length} index={index} onChange={setSlot} preloadAdjacent
+      render={i => <Thumbnail key={members[i].id} item={members[i]} studio={studio}
+        hidden={i === index ? hidden : privateMode} onOpen={activate} />} />
     {first && <span className="overview-media-countdown" aria-label="切换倒计时">{seconds}s</span>}
-    <span className="overview-media-caption">
+    <button type="button" className="overview-media-caption" onClick={activate}>
       <strong>{caption}</strong>
-      <small>{item.platform} · {item.library}</small>
-    </span>
-  </button>;
+    </button>
+    <footer className="library-media-card-footer"><LibraryCardSource source={source} /><small>{active.library}</small></footer>
+  </LibraryCard>;
 }
 
 export function OverviewMedia({ revision, groupSize, studio = false }: { revision: string; groupSize: number; studio?: boolean }) {
   const play = usePlayback();
   const [items, setItems] = useState<Card[]>();
-  const [viewer, setViewer] = useState<Card>();
+  const [viewer, setViewer] = useState<Member>();
   const [seconds, setSeconds] = useState(15);
   const [error, setError] = useState("");
   const section = useRef<HTMLElement>(null);
@@ -76,7 +96,7 @@ export function OverviewMedia({ revision, groupSize, studio = false }: { revisio
     setViewer(undefined);
     giveTime();
   }
-  function open(item: Card) {
+  function open(item: Member) {
     giveTime();
     viewing.current = true;
     if (item.kind === "video") play({ id: item.id, source: item.source }, close);
@@ -159,6 +179,6 @@ export function OverviewMedia({ revision, groupSize, studio = false }: { revisio
         seconds={seconds} studio={studio} onOpen={open} />)}
     </div>
     {viewer?.kind === "comic" && <ComicReader id={viewer.id} close={close} />}
-    {viewer?.kind === "image" && <PhotoViewer key={viewer.key} id={viewer.id} source={viewer.source} alt="图片预览" close={close} fallbackOnly />}
+    {viewer?.kind === "image" && <PhotoViewer key={`${viewer.source}:${viewer.id}`} id={viewer.id} source={viewer.source} alt="图片预览" close={close} fallbackOnly />}
   </section>;
 }

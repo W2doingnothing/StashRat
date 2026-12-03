@@ -69,8 +69,10 @@ class LocalGroups:
         suffix, params = self.collection.filters(query,tags,untagged,grouped=True,telegram=True)
         added = 'COALESCE(saved.added_at,e.added)' if archive_order else 'e.added'
         saved_join = 'LEFT JOIN model_saved saved ON saved.media_id=mm.id' if archive_order else ''
+        libraries = [library] if isinstance(library, str) else library
+        marks = ','.join('?' for _ in libraries)
         matches = f"""
-            SELECT COALESCE(g.id,c.id,e.id) identifier,
+            SELECT COALESCE(g.id,c.id,e.id) identifier, MIN(m.library) library,
                 CASE WHEN g.id IS NOT NULL THEN 'group' WHEN c.id IS NOT NULL THEN 'telegram'
                      ELSE 'entry' END card_type, MAX({added}) added
             FROM local_memberships m JOIN local_entries e ON e.id=m.entry
@@ -82,12 +84,12 @@ class LocalGroups:
             LEFT JOIN model_contents c ON c.id=mm.content_id
             LEFT JOIN telegram_messages tm ON tm.content=c.id
             {saved_join}
-            WHERE m.library=?
+            WHERE m.library IN ({marks})
         """
         grouping = ' GROUP BY identifier,card_type'
         # Match any member while retaining the complete card's archive date.
         matches += grouping + f' HAVING MAX(1{suffix})' if archive_order else suffix + grouping
-        return matches, [library,*params]
+        return matches, [*libraries,*params]
 
     def describe_card(self, library, card):
         if card['card_type'] == 'telegram':
@@ -95,22 +97,30 @@ class LocalGroups:
         return self.card(library, card['identifier'], card['card_type'] == 'group')
 
     def telegram_card(self, library, content):
-        rows = self.collection.rows("""
-            SELECT e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added,
+        libraries = [library] if isinstance(library, str) else library
+        marks = ','.join('?' for _ in libraries)
+        rows = self.collection.rows(f"""
+            SELECT MIN(t.library) member_library,e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added,
                    CASE WHEN e.text_edited THEN e.body ELSE c.text END message_body
             FROM telegram_saved t JOIN model_variants v ON v.id=t.variant
             JOIN model_media mm ON mm.id=v.media_id JOIN model_contents c ON c.id=mm.content_id
             JOIN local_memberships m ON m.library=t.library AND m.entry=t.entry
             JOIN local_entries e ON e.id=t.entry
-            WHERE t.library=? AND c.id=? AND NOT EXISTS(
+            WHERE t.library IN ({marks}) AND c.id=? AND NOT EXISTS(
                 SELECT 1 FROM local_group_items gi JOIN local_groups g ON g.id=gi.group_id
                 WHERE gi.library=t.library AND gi.entry=t.entry)
             GROUP BY e.id ORDER BY MIN(t.model_location)
-        """, (library, content))
+        """, [*libraries, content])
+        if not rows:
+            raise ValueError('电报消息已从媒体库移除')
         body = rows[0]['message_body']
+        items = []
         for row in rows:
             del row['message_body']
-        items = self.collection.describe(rows, library, content)
+            member_library = row.pop('member_library')
+            items.extend(self.collection.describe([row], member_library, content))
+            if not isinstance(library, str):
+                row['member_library'] = member_library
         tags = sorted({tag for item in items for tag in item['tags']}, key=str.casefold)
         return {**items[0], 'body': body, 'tags': tags, 'telegram_items': items}
 
@@ -118,6 +128,8 @@ class LocalGroups:
         if not grouped:
             rows = self.collection.rows('SELECT id,digest preview_version,title,display_title,body,kind,bytes,added FROM local_entries WHERE id=?',
                                         (identifier,))
+            if not rows:
+                raise ValueError('媒体已从媒体库移除')
             return self.collection.describe(rows,library)[0]
         group = self.group(library,identifier)
         rows = self.collection.rows("""
