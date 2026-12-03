@@ -8,10 +8,10 @@ StashRat is a Windows desktop app for downloading and organizing a local media c
 
 - Download images and videos from X likes or post links, and from Telegram channels, message links, or Saved Messages. Telegram supports incremental scanning.
 - Pause and resume downloads, retry failures, and verify files with SHA-256.
-- In the development version, set Telegram to download up to four files at once under Settings → Accounts and Downloads.
+- In the development version, set Telegram to download up to eight files at once under Settings → Accounts and Downloads.
 - Import local images, videos, and comics. Browse, tag, search, group, and play media across multiple libraries.
 - Move libraries while preserving their folder structure. Optionally store downloaded media in a single folder while keeping archive records in their original folders.
-- Customize light and dark themes, accent colors, and four rat icons. Privacy mode blurs previews. Windows DPAPI protects saved credentials.
+- Switch between light and dark modes and four rat icons. The development version opens in the collection workspace; Classic appearance restores the previous interface and accent color. Privacy mode blurs previews. Windows DPAPI protects saved credentials.
 
 ## Install on Windows
 

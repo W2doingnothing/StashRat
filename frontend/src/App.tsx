@@ -1,8 +1,9 @@
+import "./studio.css";
 import { useMasonry } from "./Masonry";
 import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
 import { TelegramDownloads } from "./TelegramDownloads";
 import { TelegramAccountSettings } from "./TelegramAccountSettings";
-import { AutomationSettings } from "./AutomationSettings";
+import { AutomationSettings, DesktopSettings } from "./AutomationSettings";
 import { XLikesStatus } from "./XLikesStatus";
 import { MediaStack, useStackPreviewReady } from "./MediaStack";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
@@ -511,8 +512,10 @@ function Workspace() {
   const views = useRef<Record<string, View>>({});
   const sectionScope = useRef<Partial<Record<Page, string | null>>>({});
   const pendingScroll = useRef<number | null>(null);
+  const lastDownloadPage = useRef<"downloads" | "telegram">("downloads");
+  const studio = (data?.settings.interface_style ?? document.documentElement.dataset.interface) === "studio";
   const [downloadsOpen, setDownloadsOpen] = useState(false);
-  const [librariesOpen, setLibrariesOpen] = useState(false);
+  const [librariesOpen, setLibrariesOpen] = useState(() => document.documentElement.dataset.interface === "studio");
   const started = data !== null;
   const summaryOnly = page !== "downloads" && (!isCollection || localView || mixedCollection);
   const request = useRef(0);
@@ -548,7 +551,7 @@ function Workspace() {
           const shell = await call<Snapshot>("bootstrap");
           if (revision !== request.current) return;
           if (shell?.settings && Array.isArray(shell.libraries)) {
-            applyTheme(shell.settings.accent, shell.settings.theme === "dark");
+            applyTheme(shell.settings.accent, shell.settings.theme === "dark", shell.settings.interface_style);
             setData(shell);
             dataRef.current = shell;
             setLibrary(shell.default_library || "");
@@ -564,7 +567,7 @@ function Workspace() {
       const requestedOffset = infiniteTasks || summaryOnly || mixedCollection ? 0 : offset;
       const result = await fetchSnapshot(requestedOffset);
       if (revision !== request.current) return;
-      applyTheme(result.settings.accent, result.settings.theme === "dark");
+      applyTheme(result.settings.accent, result.settings.theme === "dark", result.settings.interface_style);
       setData(result);
       let available = result.tasks;
       if (infiniteTasks && liveFeedScope.current === feedScope) {
@@ -728,8 +731,8 @@ function Workspace() {
     };
   }, [refresh, notify, started, page, mixedCollection]);
   useEffect(() => {
-    if (data) applyTheme(data.settings.accent, data.settings.theme === "dark");
-  }, [data?.settings.accent, data?.settings.theme]);
+    if (data) applyTheme(data.settings.accent, data.settings.theme === "dark", data.settings.interface_style);
+  }, [data?.settings.accent, data?.settings.theme, data?.settings.interface_style]);
   const appIcon = resolveAppIcon(
     data?.settings.app_icon ?? new URLSearchParams(location.search).get("app-icon"),
   );
@@ -930,7 +933,10 @@ function Workspace() {
       setResourceKind(null);
       pendingScroll.current = overviewRootScroll.current;
     }
-    if (p === "downloads" || p === "telegram") setDownloadsOpen(true);
+    if (p === "downloads" || p === "telegram") {
+      lastDownloadPage.current = p;
+      setDownloadsOpen(true);
+    }
   }
   async function ignore(ids: string[], value = true) {
     if (await action("ignore", { ids, ignored: value })) {
@@ -1321,6 +1327,7 @@ function Workspace() {
                         <Button
                           size="sm"
                           variant="outline"
+                          aria-label={studio ? (busy ? "暂停 X 下载" : canResume ? "继续 X 下载" : "暂无待下载任务") : undefined}
                           disabled={transition || (!busy && !canResume)}
                           onClick={() =>
                             busy
@@ -1386,12 +1393,20 @@ function Workspace() {
             <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />
             <strong>StashRat</strong>
           </a>
-          <div className="workspace-label">工作空间</div>
+          {!studio && <div className="workspace-label">工作空间</div>}
           <nav>
             <button className={page === "overview" ? "active" : ""} onClick={() => navigate("overview")}>
               <LayoutDashboard size={18} />总览
             </button>
-            <div>
+            {studio ? <>
+              <button className={page === "archive" && !scope ? "active" : ""} onClick={() => navigate("archive", true)}>
+                <FolderOpen size={18} />媒体库
+              </button>
+              <button className={page === "downloads" || page === "telegram" ? "active" : ""}
+                aria-label="下载中心" onClick={() => navigate(lastDownloadPage.current)}>
+                <ArrowDownToLine size={18} />下载中心
+              </button>
+            </> : <>            <div>
               <div className="nav-library-group">
                 <button className={page === "archive" ? "active" : ""} onClick={() => navigate("archive", true)}>
                   <FolderOpen size={18} />媒体库
@@ -1426,9 +1441,22 @@ function Workspace() {
                 </>}
               </div>
             </div>
+            </>}
             <button className={page === "organize" ? "active" : ""} onClick={() => navigate("organize")}>
               <Layers size={18} />媒体工具
             </button>
+            {studio && <div className="studio-library-nav">
+              <button className="studio-library-label" aria-expanded={librariesOpen} aria-label={librariesOpen ? "收起我的媒体库" : "展开我的媒体库"} aria-controls="studio-library-shortcuts"
+                onClick={() => setLibrariesOpen(value => !value)}>我的媒体库<ChevronRight size={14} /></button>
+              <div id="studio-library-shortcuts" hidden={!librariesOpen}>
+                {data.libraries.map(entry => <button key={entry.id} title={entry.name}
+                  aria-current={page === "archive" && scope === entry.id ? "page" : undefined}
+                  className={page === "archive" && scope === entry.id ? "active" : ""}
+                  onClick={() => enterLibrary(entry.id, "archive")}>
+                  <span aria-hidden="true">{entry.emoji || "📁"}</span><span>{entry.name}</span>
+                </button>)}
+              </div>
+            </div>}
           </nav>
           <div className="sidebar-bottom">
             <button
@@ -1442,7 +1470,7 @@ function Workspace() {
               <ChevronRight size={14} />
             </button>
             <div className="sidebar-foot">
-              <span className="user-avatar">XL</span>
+              {!studio && <span className="user-avatar">XL</span>}
               <div>
                 <strong>本地工作空间</strong>
                 <small>{desktop ? "Windows 桌面版" : "交互原型"}</small>
@@ -1475,6 +1503,10 @@ function Workspace() {
               <span>{scope ? currentLibrary?.name : titles[page]}</span>
             </div>
             <div className="top-right">
+              {studio && <button className="studio-privacy" aria-pressed={data.settings.privacy_mode}
+                disabled={transition} onClick={() => void save({ privacy_mode: !data.settings.privacy_mode })}>
+                <EyeOff size={16} />隐私模式
+              </button>}
               <span className="prototype-pill">
                 <span className="dot" />
                 {desktop ? "本地连接 · " + data.version : "交互原型 · 模拟数据"}
@@ -1497,14 +1529,6 @@ function Workspace() {
                 <Button size="sm" variant="outline" onClick={refresh}>重试页面</Button>
               </div>
             )}
-            {page === "downloads" && (
-              <OperationStatus
-                operation={operation}
-                onPause={() => void action("pause")}
-                onOpen={() => navigate("downloads")}
-              />
-            )}
-            {page === "downloads" && <XLikesStatus busy={busy || transition} action={action} />}
             {scope && (
               <>
                 <div className="library-breadcrumb">
@@ -1575,6 +1599,8 @@ function Workspace() {
                       ? "所有资源"
                       : page === "organize" && toolOpen
                         ? "媒体转移"
+                        : studio && page === "overview" ? "收藏总览"
+                        : studio && (page === "downloads" || page === "telegram") ? "下载中心"
                         : titles[page]}
                 </h1>
                 {scope && currentLibrary && <small>
@@ -1609,6 +1635,23 @@ function Workspace() {
                 </div>
               )}
             </div>
+            {studio && (page === "downloads" || page === "telegram") && (
+              <div className="studio-source-tabs" role="group" aria-label="下载来源">
+                {(["downloads", "telegram"] as const).map(source => <button key={source}
+                  type="button" aria-pressed={page === source}
+                  onClick={() => { if (source !== page) navigate(source); }}>
+                  {source === "downloads" ? "X" : "Telegram"}
+                </button>)}
+              </div>
+            )}
+            {page === "downloads" && (
+              <OperationStatus
+                operation={operation}
+                onPause={() => void action("pause")}
+                onOpen={() => navigate("downloads")}
+              />
+            )}
+            {page === "downloads" && <XLikesStatus busy={busy || transition} action={action} />}
             {(loadError || data.credential_error) && (
               <div className="error-banner">
                 {loadError || data.credential_error}
@@ -1965,6 +2008,9 @@ function Workspace() {
                 infiniteScroll={infiniteScroll}
                 overviewLayout={data.settings.overview_layout}
                 onSaveLayout={(value) => save({ overview_layout: value })}
+                studio={studio}
+                onOpenDownloads={(source) => navigate(source)}
+                onOpenLibrary={(id) => enterLibrary(id, "archive")}
                 librarySection={libraryCards}
                 progress={progress}
                 operation={operation}
@@ -2097,12 +2143,13 @@ function Workspace() {
               <>
                 <div className="settings-tabs tabs">
                   {[
-                    ["appearance", "外观"],
+                    ["appearance", studio ? "外观与隐私" : "外观"],
+                    ...(studio ? [["reading", "浏览与播放"], ["desktop", "桌面行为"]] : []),
                     ["libraries", "媒体库"],
                     ["account", "账号与下载"],
                     ["telegram-account", "电报账号"],
                     ["automation", "自动任务"],
-                    ["privacy", "隐私"],
+                    ...(!studio ? [["privacy", "隐私"]] : []),
                     ["management", "媒体管理"],
                   ].map(([id, label]) => (
                     <button
@@ -2124,9 +2171,22 @@ function Workspace() {
                     enabled={!!data.settings.privacy_mode}
                     save={save}
                   />
-                ) : settingsTab === "appearance" ? (
+                ) : settingsTab === "desktop" && studio ? (
+                  <DesktopSettings settings={data.settings} save={save} pending={transition} />
+                ) : settingsTab === "appearance" || settingsTab === "reading" ? (
                   <>
-                    <ThemePanel settings={data.settings} save={save} />
+                    {settingsTab === "appearance" && <>
+                    <section className="settings-card"><label className="interface-choice">
+                      界面样式
+                      <select value={studio ? "studio" : "classic"} disabled={transition}
+                        onChange={(event) => void save({ interface_style: event.currentTarget.value })}>
+                        <option value="studio">收藏工作台</option><option value="classic">经典界面</option>
+                      </select>
+                    </label></section>
+                    <ThemePanel settings={data.settings} save={save} studio={studio} />
+                    {studio && <PrivacyPanel enabled={!!data.settings.privacy_mode} save={save} />}
+                    </>}
+                    {(!studio || settingsTab === "reading") &&
                     <section className="settings-card"><h2>浏览与阅读</h2>
                     <label className="privacy-setting">
                       <input type="checkbox" checked={infiniteScroll} disabled={transition}
@@ -2138,7 +2198,7 @@ function Workspace() {
                         onChange={(event) => void save({ comic_remember_progress: event.currentTarget.checked })} />
                       记住漫画阅读进度
                     </label>
-                    </section>
+                    </section>}
                   </>
                 ) : settingsTab === "libraries" ? (
                   <>
@@ -2155,7 +2215,7 @@ function Workspace() {
                     />}
                   </>
                 ) : settingsTab === "automation" ? (
-                  <AutomationSettings settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
+                  <AutomationSettings showDesktop={!studio} settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
                 ) : settingsTab === "telegram-account" ? (
                   <TelegramAccountSettings
                     onAccountChanged={() => setTelegramAccountReset((value) => value + 1)}

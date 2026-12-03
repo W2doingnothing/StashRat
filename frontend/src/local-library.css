@@ -218,6 +218,18 @@
   font-weight: 600;
   min-width: 0;
 }
+html[data-interface="studio"] .local-card > .local-preview {
+  aspect-ratio: 16 / 9;
+  width: min(100%, calc(min(55vh, 28rem) * var(--local-preview-ratio, 1.777778)));
+  align-self: center;
+}
+html[data-interface="studio"] .local-card .local-preview {
+  background: var(--bg-subtle);
+}
+html[data-interface="studio"] .local-card-title time {
+  margin-inline-end: 6px;
+  font-variant-numeric: tabular-nums;
+}
 
 .local-card-header .local-card-title {
   flex: 1;

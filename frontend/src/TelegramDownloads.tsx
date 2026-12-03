@@ -722,6 +722,7 @@ function TelegramWorkspace({
   const warnedStorage = useRef(new Set<string>());
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [deletePartial, setDeletePartial] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [queueTab, setQueueTab] = useState<QueueTab>("all");
   const [taskSelection, setTaskSelection] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -972,6 +973,7 @@ function TelegramWorkspace({
   useEffect(() => {
     setSelection({});
     setTaskSelection(new Set());
+    setVisibleLimit(60);
   }, [targetId]);
 
   useEffect(() => {
@@ -1688,7 +1690,7 @@ function TelegramWorkspace({
         <div className="tabs" role="group" aria-label="电报任务分类">
           {(Object.keys(queueTabs) as QueueTab[]).map(tab =>
             <button key={tab} className={tab === queueTab ? "active" : ""} aria-pressed={tab === queueTab}
-              onClick={() => { setQueueTab(tab); setTaskSelection(new Set()); }}>
+              onClick={() => { setQueueTab(tab); setVisibleLimit(60); setTaskSelection(new Set()); }}>
               {queueTabs[tab]} <span>{queueView.counts[tab]}</span>
             </button>
           )}
@@ -1701,7 +1703,7 @@ function TelegramWorkspace({
           </p>
         )}
         <div className="telegram-messages task-list">
-          {queueView.visible.map(([key, media]) => (
+          {queueView.visible.slice(0, visibleLimit).map(([key, media]) => (
             <TelegramMessageCard
               key={key}
               messageKey={key}
@@ -1727,6 +1729,11 @@ function TelegramWorkspace({
             />
           ))}
         </div>
+        {visibleLimit < queueView.visible.length && <div className="pagination">
+          <Button variant="outline" onClick={() => setVisibleLimit(limit => limit + 60)}>
+            显示更多任务（{visibleLimit} / {queueView.visible.length}）
+          </Button>
+        </div>}
       </section>
       <Modal
         open={Boolean(storageWarning)}

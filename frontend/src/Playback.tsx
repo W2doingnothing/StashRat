@@ -76,6 +76,8 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
   const alive = useRef(false);
   const [view, setView] = useState<View>("loading");
   const [error, setError] = useState("");
+  const studio = document.documentElement.dataset.interface === "studio";
+  const [options, setOptions] = useState(false);
   const [openingExternal, setOpeningExternal] = useState(false);
 
   function playVideo(instance: Artplayer, isCurrent: () => boolean) {
@@ -169,7 +171,11 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
   }
 
   return (
-    <Modal open onClose={close} title="播放视频">
+    <Modal open onClose={close} title="播放视频" onEscapeKeyDown={(event) => {
+      if (!document.fullscreenElement) return;
+      event.preventDefault();
+      void document.exitFullscreen().catch(() => {});
+    }}>
       <div className="playback">
         <div className="playback-stage" ref={host} />
         {view === "loading" && <p role="status">正在打开视频…</p>}
@@ -180,8 +186,11 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
               if (player.current) playVideo(player.current, () => alive.current);
             }}>播放</Button>
           )}
-          <Button type="button" variant="outline" disabled={openingExternal}
-            onClick={() => void openExternal()}>用系统播放器打开</Button>
+          {studio && view !== "error" && <Button type="button" size="sm" variant="ghost"
+            aria-expanded={options} aria-controls="playback-external"
+            onClick={() => setOptions(!options)}>播放选项</Button>}
+          {(!studio || options || view === "error") && <Button id="playback-external" type="button" variant="outline" disabled={openingExternal}
+            onClick={() => void openExternal()}>用系统播放器打开</Button>}
         </div>
       </div>
     </Modal>

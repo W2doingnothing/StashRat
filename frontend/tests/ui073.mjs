@@ -40,7 +40,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   });
   page.setDefaultTimeout(3500);
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?interface=classic`);
   await openDownloads(page);
   await page.locator(".tweet-card").first().waitFor();
   assert.equal(

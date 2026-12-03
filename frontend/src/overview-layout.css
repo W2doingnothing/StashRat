@@ -13,6 +13,16 @@
 .overview-layout-grid > [data-width="full"] {
   grid-column: 1 / -1;
 }
+.overview-studio .overview-layout-grid { column-gap: 30px; }
+.overview-studio > .overview-layout-actions { margin: 16px 0 0; }
+.overview-studio .resource-heading { gap: 12px; margin: 0 0 13px; }
+.overview-studio .resource-heading h2 { margin: 0; font-size: 20px; letter-spacing: -.035em; }
+.overview-studio .resource-heading button { flex: none; }
+@container overview (min-width: 651px) {
+  .overview-studio .overview-layout-grid[data-default] {
+    grid-template-columns: minmax(0, 1.65fr) minmax(220px, 1fr);
+  }
+}
 .overview-layout-grid .resource-stats {
   margin: 0;
 }

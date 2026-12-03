@@ -177,6 +177,7 @@ try {
             return response(true);
           }
           if (action === "local_library") {
+            if (new URLSearchParams(location.search).has("viewer_fixture")) return response({ items: [image, comic], total: 2, offset: 0 });
             if (comicsOnly) return response({ items: [comic, alternateComic], total: 2, offset: 0 });
             if (new URLSearchParams(location.search).has("telegram_fixture")) {
               const first = { ...image, id: 34 };
@@ -523,6 +524,40 @@ try {
   assert.equal(await request("local_comic_update"), undefined);
   await comicCard("夜航漫画").locator(".local-preview").click();
   await reader.getByText("1 / 4").waitFor();
+  await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1&interface=studio&viewer_fixture=1`);
+  await page.getByRole("button", { name: "测试媒体库", exact: true }).click();
+  await comicCard("旅行样张").getByRole("button", { name: "图片 · 打开" }).click();
+  await picture.getByRole("img", { name: "本地图片" }).waitFor();
+  const photoOptions = picture.getByRole("button", { name: "图片选项" });
+  const openPhoto = picture.getByRole("button", { name: "用系统应用打开" });
+  assert.equal(await openPhoto.count(), 0);
+  await photoOptions.focus();
+  await page.keyboard.press("Enter");
+  await openPhoto.waitFor();
+  await picture.getByRole("button", { name: "全屏", exact: true }).click();
+  await page.waitForFunction(() => !!document.fullscreenElement);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await picture.waitFor();
+  await page.keyboard.press("Escape");
+  await picture.waitFor({ state: "hidden" });
+
+  await comicCard("夜航漫画").locator(".local-preview").click();
+  await reader.getByText("1 / 4").waitFor();
+  assert.equal(await spread.count(), 0);
+  await page.keyboard.press("ArrowRight");
+  await reader.getByText("2–3 / 4").waitFor();
+  const readingOptions = reader.getByRole("button", { name: "阅读选项" });
+  await readingOptions.focus();
+  await page.keyboard.press("Space");
+  await spread.waitFor();
+  assert.equal(await spread.isChecked(), true);
+  await reader.getByRole("button", { name: "编排与封面" }).click();
+  await reader.getByRole("button", { name: "返回阅读", exact: true }).click();
+  await readingOptions.click();
+  assert.equal(await spread.count(), 0);
+  await page.keyboard.press("Backspace");
+  await reader.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log("本地导入、预览、集合管理、跨库引用和 Telegram 消息卡片通过");
 } finally {

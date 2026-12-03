@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ArrowDownToLine, ArrowUpRight } from "lucide-react";
 import { call } from "./api";
 import { bytes } from "./Preferences";
 import type { Progress } from "./progress";
@@ -39,9 +40,11 @@ function Platform({ name, states, speed, remaining, status, run }: {
   </article>;
 }
 
-export function OverviewDownloads({ progress, operation }: {
+export function OverviewDownloads({ progress, operation, studio = false, onOpen }: {
   progress: Record<number, Progress>;
   operation: Operation | null;
+  studio?: boolean;
+  onOpen: (source: "downloads" | "telegram") => void;
 }) {
   const [summary, setSummary] = useState<Summary>();
   const [error, setError] = useState("");
@@ -73,6 +76,24 @@ export function OverviewDownloads({ progress, operation }: {
   const tgStates = tg?.states ?? {};
   const tgStatus = tgStates.downloading ? "下载中" : tgStates.waiting ? "等待重试" :
     tgStates.queued || tgStates.deferred ? "排队中" : tgStates.paused ? "已暂停" : tgStates.failed ? "有失败任务" : "空闲";
+  const xStatus = summary?.x_active ? operation?.reading ? "扫描中" : "下载中" :
+    xStates.paused ? "已暂停" : xStates.pending ? "待下载" : xStates.failed ? "有失败任务" : "空闲";
+  if (studio) {
+    const sources = [
+      { page: "downloads" as const, name: "X", status: xStatus, speed: xSpeed },
+      { page: "telegram" as const, name: "Telegram", status: tgStatus, speed: tg?.speed ?? 0 },
+    ];
+    return <section className="overview-download-strip" aria-label="下载动态">
+      <h2><ArrowDownToLine size={17} aria-hidden="true" />下载动态</h2>
+      {sources.map(({ page, name, status, speed }) => <button key={page} type="button"
+        aria-label={`打开 ${name} 下载任务`} onClick={() => onOpen(page)}>
+        <strong>{name}</strong>
+        <span>{error ? "状态不可用" : !summary ? "读取中…" : status}</span>
+        {speed > 0 && <span className="overview-transfer-rate">{bytes(speed)}/s</span>}
+        <ArrowUpRight size={14} aria-hidden="true" />
+      </button>)}
+    </section>;
+  }
   return <section aria-labelledby="overview-download-title">
     <div className="resource-heading"><h2 id="overview-download-title">下载任务</h2>
       {summary && <span>总速度 {bytes(xSpeed + (tg?.speed ?? 0))}/s</span>}
@@ -80,7 +101,7 @@ export function OverviewDownloads({ progress, operation }: {
     {error && <p role="status">{error}</p>}
     <div className="overview-download-grid">
       <Platform name="推特" states={xStates} speed={xSpeed} remaining={xRemaining}
-        status={summary?.x_active ? operation?.reading ? "扫描中" : "下载中" : xStates.paused ? "已暂停" : xStates.pending ? "待下载" : xStates.failed ? "有失败任务" : "空闲"}
+        status={xStatus}
         run={summary?.x_active && operation?.total ? { done: operation.processed, total: operation.total } : undefined} />
       <Platform name="电报" states={tgStates} speed={tg?.speed ?? 0}
         remaining={tg && !tg.unknown && !tgStates.paused && !tgStates.failed ? tg.remaining : null} status={tgStatus} />

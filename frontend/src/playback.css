@@ -30,3 +30,77 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+html[data-interface="studio"] .modal:has(.playback, .local-image) {
+  width: min(1060px, calc(100vw - 36px));
+  max-width: none;
+}
+
+html[data-interface="studio"] .modal:has(.playback, .local-image) .dialog-header {
+  margin-bottom: 12px;
+}
+
+html[data-interface="studio"] .playback-stage,
+html[data-interface="studio"] .local-image > img {
+  width: 100%;
+  height: clamp(140px, calc(86vh - 120px), 720px);
+  max-height: none;
+  object-fit: contain;
+  background: var(--media-bg);
+  border-radius: 8px;
+}
+
+html[data-interface="studio"] :is(.playback-actions, .photo-actions) {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-interface="studio"] .modal:fullscreen:has(.local-image) {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  transform: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--media-bg);
+}
+
+html[data-interface="studio"] .modal:fullscreen .local-image > img {
+  height: 100vh;
+  border-radius: 0;
+}
+
+html[data-interface="studio"] .modal:fullscreen:has(.local-image) .dialog-header,
+html[data-interface="studio"] .modal:fullscreen .photo-actions {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  padding: 8px 16px;
+  background: var(--card);
+  opacity: 0;
+}
+
+html[data-interface="studio"] .modal:fullscreen:has(.local-image) .dialog-header {
+  top: 0;
+}
+
+html[data-interface="studio"] .modal:fullscreen .photo-actions {
+  bottom: 0;
+}
+
+html[data-interface="studio"] .modal:fullscreen:has(.local-image) :is(.dialog-header, .photo-actions):is(:hover, :focus-within) {
+  opacity: 1;
+}
+
+html[data-interface="studio"] .modal:fullscreen .local-image [role="alert"] {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 54px;
+  background: var(--card);
+  color: var(--danger-text);
+}

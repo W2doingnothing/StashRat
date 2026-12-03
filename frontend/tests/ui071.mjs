@@ -41,7 +41,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   });
   page.setDefaultTimeout(2500);
-  await page.goto(url);
+  await page.goto(url + "/?interface=classic");
   await page.getByRole("heading", { name: "总览", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "下载任务", exact: true }).getAttribute("aria-expanded"), "false");
   await openDownloads(page);

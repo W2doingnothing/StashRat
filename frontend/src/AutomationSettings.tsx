@@ -250,7 +250,37 @@ function TelegramRules({ settings, libraries, save, pending }: {
   );
 }
 
-export function AutomationSettings({ settings, libraries, profiles, save, pending }: {
+export function DesktopSettings({ settings, save, pending }: {
+  settings: Settings;
+  save: (patch: Payload) => Promise<boolean>;
+  pending: boolean;
+}) {
+  return (<section className="settings-card">
+        <h2>后台运行</h2>
+        <div className="account-fields">
+          <label>关闭窗口时
+            <select value={settings.close_to_tray ? "tray" : "exit"} disabled={pending}
+              onChange={(event) => void save({ close_to_tray: event.currentTarget.value === "tray" })}>
+              <option value="exit">直接退出</option>
+              <option value="tray">收起到系统托盘</option>
+            </select>
+          </label>
+        </div>
+        {([
+          ["start_with_windows", "登录 Windows 后自动启动"],
+          ["startup_to_tray", "启动时收进系统托盘"],
+        ] as const).map(([key, label]) => (
+          <label key={key} className="privacy-setting">
+            <input type="checkbox" checked={Boolean(settings[key])} disabled={pending}
+              onChange={(event) => void save({ [key]: event.currentTarget.checked })} />
+            {label}
+          </label>
+        ))}
+      </section>);
+}
+
+export function AutomationSettings({ settings, libraries, profiles, save, pending, showDesktop = true }: {
+  showDesktop?: boolean;
   settings: Settings;
   libraries: Library[];
   profiles?: XProfiles;
@@ -287,28 +317,7 @@ export function AutomationSettings({ settings, libraries, profiles, save, pendin
           <Button type="submit" disabled={pending || start === end}>保存下载时段</Button>
         </form>
       </section>
-      <section className="settings-card">
-        <h2>后台运行</h2>
-        <div className="account-fields">
-          <label>关闭窗口时
-            <select value={settings.close_to_tray ? "tray" : "exit"} disabled={pending}
-              onChange={(event) => void save({ close_to_tray: event.currentTarget.value === "tray" })}>
-              <option value="exit">直接退出</option>
-              <option value="tray">收起到系统托盘</option>
-            </select>
-          </label>
-        </div>
-        {([
-          ["start_with_windows", "登录 Windows 后自动启动"],
-          ["startup_to_tray", "启动时收进系统托盘"],
-        ] as const).map(([key, label]) => (
-          <label key={key} className="privacy-setting">
-            <input type="checkbox" checked={Boolean(settings[key])} disabled={pending}
-              onChange={(event) => void save({ [key]: event.currentTarget.checked })} />
-            {label}
-          </label>
-        ))}
-      </section>
+      {showDesktop && <DesktopSettings settings={settings} save={save} pending={pending} />}
       <XScanSettings settings={settings} libraries={libraries} profiles={profiles} save={save} pending={pending} />
       <TelegramRules settings={settings} libraries={libraries} save={save} pending={pending} />
     </>

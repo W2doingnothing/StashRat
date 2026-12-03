@@ -13,7 +13,7 @@ DEFAULT_APP_ICON = 'gray-pixel'
 APP_ICONS = (DEFAULT_APP_ICON, 'black-white-pixel', 'black-white-illustration', 'gray-illustration')
 
 DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent='#397863',
-                app_icon=DEFAULT_APP_ICON,
+                app_icon=DEFAULT_APP_ICON, interface_style='studio',
                 comic_spread=False, comic_remember_progress=True, video_volume=70,
                 username='', quality='best', connections=4, max_mb=0, telegram_task_limit=0,
                 telegram_concurrency=1, telegram_parallel_chunks=True,
@@ -75,6 +75,8 @@ class SettingsService:
             self.values['video_volume'] = DEFAULTS['video_volume']
         if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 8:
             self.values['telegram_concurrency'] = DEFAULTS['telegram_concurrency']
+        if self.values['interface_style'] not in ('studio', 'classic'):
+            self.values['interface_style'] = 'studio'
         if self.values['app_icon'] not in APP_ICONS:
             self.values['app_icon'] = DEFAULT_APP_ICON
         try:
@@ -254,6 +256,7 @@ class SettingsService:
         if 'random_video_libraries' in patch:
             values['random_video_libraries'] = random_video_libraries(patch['random_video_libraries'])
         if values['theme'] not in ('light','dark') or not isinstance(values['accent'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',values['accent']): raise ValueError('主题或颜色码无效')
+        if values['interface_style'] not in ('studio', 'classic'): raise ValueError('界面样式无效')
         if values['app_icon'] not in APP_ICONS: raise ValueError('应用图标无效')
         if values['quality'] not in ('best','720p','480p') or values['media_mode'] not in ('all','video','image'): raise ValueError('画质或媒体类型无效')
         if type(values['connections']) is not int or values['connections'] not in (1,2,4) or type(values['max_mb']) is not int or not 0<=values['max_mb']<=65536: raise ValueError('连接数或单文件上限无效')

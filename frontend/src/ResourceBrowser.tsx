@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Film, FolderOpen } from "lucide-react";
+import { ArrowRight, ChevronRight, Film, FolderOpen, Image } from "lucide-react";
 import { call, desktop } from "./api";
 import { usePlayback } from "./Playback";
 import type { Library, Media, Resource, ResourcePage } from "./types";
-import { enqueuePreview } from "./Collections";
+import { enqueuePreview, LibraryCover } from "./Collections";
 import { ContinuousFooter, useContinuousPages } from "./ContinuousPages";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
@@ -20,6 +20,40 @@ import { ComicReader } from "./ComicReader";
 export type ResourceKind = "all" | "video" | "image" | "comic";
 type Overview = ResourcePage & { video_count?: number; image_count?: number; comic_count?: number };
 const previews = new Map<string, string>();
+function recentDate(timestamp: number) {
+  const added = new Date(timestamp * 1000);
+  const today = new Date();
+  if (added.toDateString() === today.toDateString()) return "今天";
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (added.toDateString() === yesterday.toDateString()) return "昨天";
+  return added.toLocaleDateString("zh-CN", {
+    ...(added.getFullYear() !== today.getFullYear() ? { year: "numeric" as const } : {}),
+    month: "short", day: "numeric",
+  });
+}
+
+function OverviewLibraries({ libraries, onOpen, onManage }: {
+  libraries: Library[]; onOpen: (id: string) => void; onManage: () => void;
+}) {
+  return <section aria-labelledby="overview-libraries-title">
+    <div className="resource-heading">
+      <h2 id="overview-libraries-title">我的媒体库</h2>
+      <Button variant="ghost" size="sm" onClick={onManage}>管理媒体库 <ArrowRight size={14} /></Button>
+    </div>
+    <div className="overview-library-list">
+      {libraries.map((library) => <button key={library.id} className="overview-library-row" type="button"
+        aria-label={`进入${library.name}`} onClick={() => onOpen(library.id)}>
+        <LibraryCover library={library} />
+        <span><strong>{library.name}</strong>
+          <small>{library.media_count == null ? "统计待更新" : `${library.media_count} 项收藏`}{!library.online && " · 离线"}</small>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>)}
+      {!libraries.length && <p>暂无媒体库</p>}
+    </div>
+  </section>;
+}
 function ResourceTile({
   resource,
   media,
@@ -125,6 +159,9 @@ export function ResourceBrowser({
   librarySection,
   progress,
   operation,
+  studio = false,
+  onOpenDownloads,
+  onOpenLibrary,
 }: {
   libraries: Library[];
   kind: ResourceKind | null;
@@ -139,6 +176,9 @@ export function ResourceBrowser({
   librarySection: ReactNode;
   progress: Record<number, Progress>;
   operation: Operation | null;
+  studio?: boolean;
+  onOpenDownloads: (source: "downloads" | "telegram") => void;
+  onOpenLibrary: (id: string) => void;
 }) {
   const play = usePlayback();
   const [comic, setComic] = useState<number | null>(null);
@@ -157,7 +197,7 @@ export function ResourceBrowser({
   const request = useRef(0);
   const pendingTop = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
-  const layout = parseOverviewLayout(overviewLayout);
+  const layout = parseOverviewLayout(overviewLayout, studio);
   const showStats = layout.some((module) => module.id === "stats" && module.visible);
   const showRecent = layout.some((module) => module.id === "recent" && module.visible);
   const loadStats = kind === null && showStats;
@@ -258,11 +298,12 @@ export function ResourceBrowser({
   }
   const scrolling = kind !== null && infiniteScroll;
   const rows = kind === null ? overview?.resources || [] : scrolling ? continuous.rows : page.resources;
+  const compactRecent = studio && kind === null;
   const media = detail?.locations[location];
   function renderCards() {
     return (
       <div ref={grid} className={kind === null ? "recent-resources" : scrolling ? "resource-grid continuous-cards" : "resource-grid"}>
-        {rows.map((resource) => (
+        {(compactRecent ? rows.slice(0, 4) : rows).map((resource) => (
           <article className="resource-card" key={resource.key}>
             <ResourceTile
               resource={resource}
@@ -275,6 +316,9 @@ export function ResourceBrowser({
               {resource.source_label ? resource.source_label + " · " : ""}{resource.media_type === "video" ? "视频" : resource.media_type === "comic" ? "漫画" : "图片"}
               {resource.locations.length > 1 ? ` · ${resource.locations.length} 个位置/版本` : ""}
             </small>
+            {compactRecent && resource.added_at != null && <time dateTime={new Date(resource.added_at * 1000).toISOString()}>
+              {recentDate(resource.added_at)}
+            </time>}
           </article>
         ))}
       </div>
@@ -309,7 +353,7 @@ export function ResourceBrowser({
     <section aria-labelledby="overview-recent-title">
       <div className="resource-heading">
         <h2 id="overview-recent-title">最近添加</h2>
-        <Button variant="outline" onClick={() => filter("all")}>查看全部</Button>
+        <Button variant={studio ? "ghost" : "outline"} onClick={() => filter("all")}>查看全部 {studio && <ArrowRight size={14} />}</Button>
       </div>
       {renderCards()}
       {overview && !rows.length && <p>暂无资源</p>}
@@ -321,8 +365,10 @@ export function ResourceBrowser({
       aria-label={kind === null ? "收藏概览" : "所有资源"}
     >
       {kind === null ? (
-        active && <OverviewLayout layout={layout} modules={{ stats: statistics, recent, libraries: librarySection,
-          random: <OverviewMedia revision={revision} />, downloads: <OverviewDownloads progress={progress} operation={operation} /> }}
+        active && <OverviewLayout studio={studio} layout={layout} modules={{ stats: statistics, recent,
+          libraries: studio ? <OverviewLibraries libraries={libraries} onOpen={onOpenLibrary} onManage={onLibraries} /> : librarySection,
+          random: <OverviewMedia studio={studio} revision={revision} />,
+          downloads: <OverviewDownloads studio={studio} progress={progress} operation={operation} onOpen={onOpenDownloads} /> }}
           onSave={onSaveLayout} />
       ) : (
         <>

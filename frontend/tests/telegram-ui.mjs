@@ -109,6 +109,13 @@ try {
       );
       jobs[1].state = "canceled";
     }
+    if (new URL(location.href).searchParams.has("largeQueue")) {
+      for (let i = 0; i < 2100; i++) {
+        const key = "large-" + i;
+        jobs.push(makeJob({ ...items[0], message_key: key, card_key: key, media_key: key },
+          key, "paused", "main", 256));
+      }
+    }
     const ok = (data) => ({ ok: true, data });
     const settings = { theme: "light", accent: "#397863", privacy_mode: true, max_mb: 0 };
     let backfill = null;
@@ -669,6 +676,39 @@ try {
   });
   await page.waitForFunction(() => !window.fixtureTelegramEvent);
   assert.equal(await page.evaluate(() => window.fixtureSnapshots), xSnapshots);
+  assert.deepEqual(errors, []);
+  // Navigation, pagination and appearance changes may only read this existing queue.
+  await page.goto(`${url}/?desktop=1&interface=studio&authorizedFixture=1&largeQueue=1`);
+  await page.getByRole("heading", { name: "收藏总览" }).waitFor();
+  const nav = page.locator("nav");
+  const libraryButtons = nav.locator("#studio-library-shortcuts button");
+  await libraryButtons.first().waitFor();
+  for (const pair of [[nav.getByRole("button", {name: "媒体库", exact: true}),
+      nav.getByRole("button", {name: "下载中心", exact: true})],
+      [libraryButtons.nth(0), libraryButtons.nth(1)]]) {
+    const [first, next] = await Promise.all(pair.map(button => button.boundingBox()));
+    assert.ok(next.y - first.y - first.height >= 5, "selected and hovered sidebar entries stay separate");
+  }
+  await nav.getByRole("button", {name:"下载中心"}).click();
+  const sources = page.getByRole("group", {name:"下载来源"});
+  await sources.getByRole("button", {name:"Telegram"}).click();
+  const more = page.getByRole("button", {name:/显示更多任务/});
+  await more.waitFor();
+  assert.equal(await page.locator(".telegram-message").count(), 60);
+  await more.click();
+  await page.waitForFunction(() => document.querySelectorAll(".telegram-message").length === 120);
+  await sources.getByRole("button", {name:"X", exact:true}).click();
+  await sources.getByRole("button", {name:"Telegram"}).click();
+  await more.waitFor();
+  assert.equal(await page.locator(".telegram-message").count(), 120);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  assert.equal(await page.getByRole("textbox", {name:"十六进制主题色"}).count(), 0);
+  await page.getByLabel("界面样式").selectOption("classic");
+  await page.getByRole("textbox", {name:"十六进制主题色"}).waitFor();
+  await page.getByLabel("界面样式").selectOption("studio");
+  await nav.getByRole("button", {name:"下载中心"}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.requests.filter(({action}) =>
+    ["tg_control", "tg_bulk_control", "tg_enqueue", "tg_move_pending", "tg_scan", "tg_backfill"].includes(action))), []);
   assert.deepEqual(errors, []);
   console.log(
     "PASS Telegram credentials, sign-in, private preview, scan and queue controls, history backfill and automation settings",

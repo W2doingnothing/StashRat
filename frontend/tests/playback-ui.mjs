@@ -213,6 +213,18 @@ try {
   await close.click();
   video = await openInMode(false);
   assert.equal(await video.evaluate((element) => element.volume), 0.5);
+  await close.click();
+  await page.goto(origin + "/?desktop=1&interface=studio");
+  await page.getByRole("button", { name: "播放测试库", exact: true }).click();
+  await localTile.click();
+  await playing();
+  const systemPlayer = dialog.getByRole("button", { name: "用系统播放器打开" });
+  assert.equal(await systemPlayer.count(), 0);
+  await dialog.getByRole("button", { name: "播放选项" }).focus();
+  await page.keyboard.press("Enter");
+  await systemPlayer.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual((await actionCalls("local_media_open")).at(-1).payload, { id: 17 });
   assert.deepEqual(errors, []);
   console.log("PASS ArtPlayer decoding, overview/X/local clicks, private mute, persisted volume, fallback and ticket release");
 } finally {

@@ -34,7 +34,8 @@ try {
       tags: [],
     };
     const settings = {
-      theme: "light", accent: "#397863", privacy_mode: false,
+      theme: "light", accent: "#397863", privacy_mode: location.search.includes("private=1"),
+      interface_style: new URLSearchParams(location.search).get("interface") || "classic",
       overview_layout: localStorage.getItem("fixture-overview-layout") || "",
     };
     const samples = ["合成漫画", "合成图片", "合成电报", "另一张图片"].map((title, i) => ({
@@ -177,7 +178,41 @@ try {
   await page.clock.runFor(16000);
   assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
   assert.equal(await grid.getByLabel("切换倒计时").textContent(), "15s");
-  console.log("PASS dashboard customization, selective data, layout persistence, narrow view, reset and back navigation");
+  await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1&interface=studio&private=1`);
+  await cards.nth(2).waitFor();
+  assert.deepEqual(await overviewModules(), [...newModules, ["recent", "half"], ["libraries", "half"], ["stats", "full"]]);
+  const boxes = await cards.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+  assert.ok(boxes[0].width > boxes[1].width * 1.2 && boxes[0].height >= 210);
+  assert.equal(boxes[0].top, boxes[2].top);
+  const recentBox = await grid.locator('[data-module="recent"]').boundingBox();
+  const libraryBox = await grid.locator('[data-module="libraries"]').boundingBox();
+  assert.equal(recentBox.y, libraryBox.y);
+  assert.ok(recentBox.width > libraryBox.width);
+  assert.ok(await cards.nth(1).locator("img.privacy-blurred").isVisible());
+  await cards.nth(1).click();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await cards.nth(1).getByText("合成图片").waitFor();
+  await cards.nth(1).click();
+  await page.getByRole("dialog", { name: "图片预览" }).waitFor();
+  await page.keyboard.press("Escape");
+  for (const source of ["X", "Telegram"]) {
+    await grid.getByRole("button", { name: `打开 ${source} 下载任务` }).click();
+    await page.getByRole("group", { name: "下载来源" }).getByRole("button", { name: source, pressed: true }).waitFor();
+    await page.getByRole("navigation").getByRole("button", { name: "总览", exact: true }).click();
+  }
+  await grid.getByRole("button", { name: "进入合成库" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileCards = await cards.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+  assert.ok(mobileCards[0].bottom <= mobileCards[1].top && mobileCards[1].top === mobileCards[2].top);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.evaluate(() => localStorage.setItem("fixture-overview-layout", JSON.stringify([
+    { id: "libraries", width: "half", visible: true }, { id: "stats", width: "full", visible: false },
+    { id: "recent", width: "full", visible: true },
+  ])));
+  await page.reload();
+  await grid.getByRole("button", { name: "进入合成库" }).waitFor();
+  assert.deepEqual(await overviewModules(), [["libraries", "half"], ["recent", "full"], ...newModules]);
+  console.log("PASS classic and studio dashboard customization, selective data, layouts, transfer routing, privacy and narrow view");
 } finally {
   await browser?.close();
   server.close();

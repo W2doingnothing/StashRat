@@ -15,7 +15,7 @@ type ModuleId = keyof typeof names;
 type Width = "half" | "full";
 type Module = { id: ModuleId; visible: boolean; width: Width };
 
-const defaults: Module[] = [
+const classicDefaults: Module[] = [
   { id: "stats", visible: true, width: "full" },
   { id: "recent", visible: true, width: "full" },
   { id: "libraries", visible: true, width: "full" },
@@ -23,7 +23,16 @@ const defaults: Module[] = [
   { id: "downloads", visible: true, width: "full" },
 ];
 
-export function parseOverviewLayout(value?: string): Module[] {
+const studioDefaults: Module[] = [
+  { id: "random", visible: true, width: "full" },
+  { id: "downloads", visible: true, width: "full" },
+  { id: "recent", visible: true, width: "half" },
+  { id: "libraries", visible: true, width: "half" },
+  { id: "stats", visible: true, width: "full" },
+];
+
+export function parseOverviewLayout(value?: string, studio = false): Module[] {
+  const defaults = studio ? studioDefaults : classicDefaults;
   if (!value) return defaults;
   try {
     const parsed = JSON.parse(value);
@@ -50,11 +59,14 @@ export function OverviewLayout({
   layout,
   modules,
   onSave,
+  studio = false,
 }: {
   layout: Module[];
   modules: Record<ModuleId, ReactNode>;
   onSave: (value: string) => Promise<boolean>;
+  studio?: boolean;
 }) {
+  const defaults = studio ? studioDefaults : classicDefaults;
   const [draft, setDraft] = useState<Module[] | null>(null);
   const [saving, setSaving] = useState(false);
   const dragged = useRef<ModuleId | null>(null);
@@ -92,15 +104,16 @@ export function OverviewLayout({
     }
   }
 
+  const editButton = !draft && (
+    <div className="overview-layout-actions">
+      <Button size="sm" variant="outline" onClick={() => setDraft(layout)}>
+        编辑布局
+      </Button>
+    </div>
+  );
   return (
-    <div className="overview-layout">
-      {!draft && (
-        <div className="overview-layout-actions">
-          <Button size="sm" variant="outline" onClick={() => setDraft(layout)}>
-            编辑布局
-          </Button>
-        </div>
-      )}
+    <div className={studio ? "overview-layout overview-studio" : "overview-layout"}>
+      {!studio && editButton}
       {draft && (
         <section className="overview-layout-editor" aria-label="编辑总览布局">
           <ol className="overview-module-list">
@@ -163,13 +176,14 @@ export function OverviewLayout({
           </div>
         </section>
       )}
-      <div className="overview-layout-grid">
+      <div className="overview-layout-grid" data-default={layout === defaults || undefined}>
         {visible.map((item) => (
           <div key={item.id} data-module={item.id} data-width={item.width}>
             {modules[item.id]}
           </div>
         ))}
       </div>
+      {studio && editButton}
     </div>
   );
 }

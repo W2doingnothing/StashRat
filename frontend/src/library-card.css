@@ -52,3 +52,42 @@
   line-height: 16px;
   white-space: nowrap;
 }
+
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) > .library-media-card {
+  padding: 12px;
+  gap: 10px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) > .library-media-card:is(:hover, :focus-within) {
+  border-color: var(--border-strong);
+}
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) > .library-media-card:is(.selected, .local-card-selected, .local-card-drop) {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) .library-media-card > :is(.local-preview, .media-stack) {
+  order: -1;
+}
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) .library-media-card-header {
+  align-items: flex-start;
+  gap: 8px;
+}
+html[data-interface="studio"] :is(.collection-content-list, .local-grid) .library-media-card-footer {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-interface="studio"] .library-media-card-source {
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 1px 6px;
+  vertical-align: middle;
+}
+html[data-interface="studio"] .library-media-card-header :is(.avatar, .content-symbol, .local-telegram-avatar) {
+  width: 30px;
+  height: 30px;
+}

@@ -153,7 +153,7 @@ test("blocking boot restores only current validated palette colors before app mo
         style: { setProperty: (k, v) => values.set(k, v) },
       };
     runInNewContext(script, {
-      location: { search: "" },
+      location: { search: "?interface=classic" },
       URLSearchParams,
       document: { documentElement: root },
       localStorage: { getItem: () => JSON.stringify(saved) },
@@ -219,7 +219,7 @@ test("native appearance query overrides stale cache before canvas and main mount
     };
     const context = {
       document: { documentElement: root },
-      location: { search },
+      location: { search: search + "&interface=classic" },
       URLSearchParams,
       localStorage: {
         getItem: () =>

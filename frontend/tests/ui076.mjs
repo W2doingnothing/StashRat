@@ -42,7 +42,7 @@ try {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?interface=classic`);
   await openDownloads(page);
   await page.locator(".tweet-card").first().waitFor();
   const first = page.locator(".tweet-card").first();

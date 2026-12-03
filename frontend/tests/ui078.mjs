@@ -42,7 +42,7 @@ try {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?interface=classic`);
   await openDownloads(page);
   await page.getByRole("button", { name: "同步点赞", exact: true }).click();
   const likes = page.getByRole("dialog", { name: "同步点赞", exact: true });

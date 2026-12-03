@@ -1,0 +1,48 @@
+/* Desktop workspace. Legacy layout is isolated by the root preference. */
+html[data-interface="studio"] {
+  font-variant-numeric: tabular-nums;
+}
+[data-interface="studio"] .sidebar nav {
+  margin-top: 32px;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+}
+[data-interface="studio"] .sidebar .brand { padding-inline: 12px; }
+[data-interface="studio"] .brand strong { font-size: 27px; letter-spacing: -1px; }
+[data-interface="studio"] .sidebar-bottom { padding-top: 12px; }
+[data-interface="studio"] .sidebar nav button { min-height: 41px; font-weight: 500; }
+[data-interface="studio"] .sidebar nav button:hover:not(.active),
+[data-interface="studio"] .side-settings:hover:not(.active) {
+  background: color-mix(in srgb, var(--side) 54%, var(--accent-subtle));
+}
+[data-interface="studio"] .sidebar nav button.active { font-weight: 650; background: var(--accent-subtle); }
+.studio-library-nav { margin-top: 18px; }
+.sidebar nav .studio-library-label { font-size: 12px; min-height: 32px; justify-content: space-between; }
+.studio-library-label[aria-expanded=true] svg { transform: rotate(90deg); }
+#studio-library-shortcuts:not([hidden]) { display: grid; gap: 6px; margin-top: 6px; }
+#studio-library-shortcuts button { min-width: 0; }
+#studio-library-shortcuts button span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-interface="studio"] .topbar { background: var(--bg); height: 58px; }
+[data-interface="studio"] .page-heading h1 { font-size: clamp(28px, 2.8vw, 40px); line-height: 1.2; letter-spacing: -.035em; }
+[data-interface="studio"] .page-heading { margin-bottom: 22px; }
+.studio-privacy { padding: 6px 10px; color: var(--muted); border-radius: 7px; }
+.studio-privacy:hover, .studio-privacy[aria-pressed=true] { color: var(--accent-text); background: var(--accent-subtle); }
+.studio-source-tabs { display: flex; gap: 6px; margin-bottom: 20px; }
+.studio-source-tabs button { padding: 7px 20px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; font-weight: 600; }
+.studio-source-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent-text); background: var(--accent-subtle); }
+[data-interface="studio"] .stats { gap: 12px; margin-block: 12px 20px; }
+[data-interface="studio"] .stat { box-shadow: none; padding: 12px 16px; min-height: 70px; }
+[data-interface="studio"] .stat .spark { display: none; }
+[data-interface="studio"] .settings-card, [data-interface="studio"] .tweet-card { box-shadow: none; }
+[data-interface="studio"] .settings-tabs { flex-wrap: wrap; height: auto; gap: 8px 14px; }
+.interface-choice { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.interface-choice select { color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px; padding: 6px 10px; }
+@media (max-width:800px) {
+  [data-interface="studio"] .sidebar nav { padding-inline: 1px; }
+  .sidebar nav .studio-library-label { justify-content: center; font-size: 0; }
+  #studio-library-shortcuts button span:first-child { font-size: 16px; }
+  #studio-library-shortcuts button span:last-child { display: none; }
+}

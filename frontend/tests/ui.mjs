@@ -40,7 +40,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 try {
-  await page.goto(url);
+  await page.goto(url + "/?interface=classic");
   await openDownloads(page);
   await page.locator(".tweet-card").first().waitFor();
   await page.getByRole("button", { name: "设置", exact: true }).click();

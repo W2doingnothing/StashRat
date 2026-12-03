@@ -190,6 +190,65 @@
 .stack-controls button:hover {
   background: var(--accent-soft);
 }
+html[data-interface="studio"] .media-stack.multiple .stack-front {
+  aspect-ratio: 4 / 3;
+}
+html[data-interface="studio"] .media-stack.multiple .stack-layer {
+  position: absolute;
+  inset: 0;
+}
+html[data-interface="studio"] .media-stack.multiple :is(.local-preview, .tile-wrap, .media-tile) {
+  height: 100%;
+  width: 100%;
+  max-height: none;
+}
+html[data-interface="studio"] .media-stack.multiple .stack-deck {
+  padding: 0 4px 9px;
+}
+html[data-interface="studio"] .media-stack.multiple .stack-back {
+  inset: 0 4px 9px;
+  width: min(calc(100% - 8px), 560px);
+  margin-inline: auto;
+  transform-origin: bottom center;
+}
+html[data-interface="studio"] .media-stack.multiple .stack-back-near {
+  transform: translateY(4px) scaleX(.97);
+  background: var(--surface-2);
+}
+html[data-interface="studio"] .media-stack.multiple .stack-back-far {
+  transform: translateY(8px) scaleX(.94);
+  background: var(--bg-subtle);
+}
+html[data-interface="studio"] .stack-controls {
+  gap: 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+html[data-interface="studio"] .stack-controls button {
+  background: transparent;
+}
+html[data-interface="studio"] .stack-controls button:hover {
+  background: var(--accent-soft);
+}
+html[data-interface="studio"] .source-card,
+html[data-interface="studio"] .author-card {
+  border-radius: 12px;
+  box-shadow: none;
+}
+html[data-interface="studio"] .author-card:is(:hover, :focus-within) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+html[data-interface="studio"] .source-card {
+  gap: 4px;
+  padding: 18px;
+}
+html[data-interface="studio"] .tag-filters {
+  gap: 6px;
+}
+html[data-interface="studio"] .tag-filters button {
+  border-radius: 14px;
+}
 .collection-content-list > .empty {
   grid-column: 1/-1;
 }

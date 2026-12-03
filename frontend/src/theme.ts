@@ -173,9 +173,26 @@ export function themeColors(color: string, dark: boolean) {
   };
 }
 
-export function applyTheme(color: string, dark: boolean) {
-  const { tokens, source } = themeColors(color, dark),
-    root = document.documentElement;
+export function studioThemeColors(dark: boolean) {
+  const palette = themeColors("#236550", dark);
+  const { tokens } = palette;
+  Object.assign(tokens, dark ? {
+      bg: "#18211e", "bg-subtle": "#131c19", surface: "#212c27", "surface-2": "#29352f",
+      text: "#e9eee9", "text-muted": "#b0beb4", border: "#37473e", accent: "#99d2b7",
+      "accent-text": "#99d2b7", "accent-subtle": "#304c3e", "on-accent": "#12271d",
+    } : {
+      bg: "#f8f8f4", "bg-subtle": "#efefe8", surface: "#ffffff", "surface-2": "#f4f5ef",
+      text: "#24342e", "text-muted": "#59685f", border: "#d7ddd2", accent: "#236550",
+      "accent-text": "#236550", "accent-subtle": "#dce8dc", "on-accent": "#ffffff",
+    });
+  return { ...palette, fill: tokens.accent, text: tokens["accent-text"],
+    on: tokens["on-accent"], soft: tokens["accent-subtle"] };
+}
+
+export function applyTheme(color: string, dark: boolean, style?: "studio" | "classic") {
+  const root = document.documentElement;
+  if (style) root.dataset.interface = style;
+  const { tokens } = root.dataset.interface === "studio" ? studioThemeColors(dark) : themeColors(color, dark);
   root.dataset.theme = dark ? "dark" : "light";
   const aliases: Record<string, string> = {
     card: "surface",
@@ -211,7 +228,8 @@ export function applyTheme(color: string, dark: boolean) {
       "x2lt-theme",
       JSON.stringify({
         version: 1,
-        accent: source,
+        accent: color,
+        interface: root.dataset.interface,
         theme: dark ? "dark" : "light",
         tokens,
       }),

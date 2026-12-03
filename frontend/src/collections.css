@@ -47,6 +47,10 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.collection-view-switch,
+.collection-card-actions button > svg {
+  display: none;
+}
 .collection-entry {
   display: block;
   width: 100%;
@@ -241,6 +245,173 @@
 @keyframes collection-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+html[data-interface="studio"] .collections-panel {
+  container: library-shelf / inline-size;
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+html[data-interface="studio"] .collections-heading {
+  justify-content: flex-start;
+  gap: 8px;
+}
+html[data-interface="studio"] .collections-heading h2 {
+  flex: 1;
+  font-size: 19px;
+}
+html[data-interface="studio"] .collection-view-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+html[data-interface="studio"] .collection-view-switch button {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+html[data-interface="studio"] .collection-view-switch button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent-text);
+  box-shadow: var(--shadow1);
+}
+html[data-interface="studio"] .collections-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+}
+html[data-interface="studio"] .collection-card {
+  padding: 12px;
+  border-radius: 14px;
+}
+html[data-interface="studio"] .collection-entry {
+  display: block;
+}
+html[data-interface="studio"] .collection-card .collection-cover {
+  height: auto;
+  aspect-ratio: 2.35;
+  background: var(--bg-subtle);
+  font-size: 40px;
+}
+html[data-interface="studio"] .collection-entry h3 {
+  margin: 12px 0 0;
+  line-height: 1.45;
+  text-align: start;
+  font-size: 16px;
+}
+html[data-interface="studio"] .collection-entry h3 small {
+  white-space: nowrap;
+  font-weight: 500;
+  margin-inline-start: 4px;
+}
+html[data-interface="studio"] .collection-default-emoji {
+  display: none;
+}
+html[data-interface="studio"] .collection-card > p {
+  font-size: 13px;
+  margin: 5px 0 0;
+}
+html[data-interface="studio"] .collection-card .library-capacity {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin: 12px 0;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-interface="studio"] .collection-card .library-capacity progress {
+  height: 4px;
+}
+html[data-interface="studio"] .collection-card-actions {
+  gap: 4px;
+  align-items: center;
+}
+html[data-interface="studio"] .collection-card-actions button {
+  min-height: 32px;
+  padding: 0 8px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+html[data-interface="studio"] .collection-card-actions button:enabled:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+html[data-interface="studio"] .collection-card-actions button:disabled {
+  opacity: .7;
+}
+html[data-interface="studio"] .collection-card-actions button > svg {
+  display: block;
+}
+html[data-interface="studio"] .collection-card-actions button:not(.primary) > span {
+  display: none;
+}
+html[data-interface="studio"] .collection-card-actions .primary {
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+html[data-interface="studio"] .collections-grid[data-view="list"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-block: 1px solid var(--border);
+}
+html[data-interface="studio"] [data-view="list"] > .collection-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "entry actions" "counts counts" "capacity capacity";
+  align-items: center;
+  gap: 6px 12px;
+  border: 0;
+  border-radius: 0;
+  padding: 14px 4px;
+  background: transparent;
+}
+html[data-interface="studio"] [data-view="list"] > .collection-card + .collection-card {
+  border-top: 1px solid var(--border);
+}
+html[data-interface="studio"] [data-view="list"] .collection-entry {
+  grid-area: entry;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+html[data-interface="studio"] [data-view="list"] .collection-cover {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  font-size: 23px;
+}
+html[data-interface="studio"] [data-view="list"] .collection-entry h3,
+html[data-interface="studio"] [data-view="list"] .collection-card > p {
+  margin: 0;
+}
+html[data-interface="studio"] [data-view="list"] .collection-card > p {
+  grid-area: counts;
+}
+html[data-interface="studio"] [data-view="list"] .library-capacity {
+  grid-area: capacity;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+html[data-interface="studio"] [data-view="list"] .collection-card-actions {
+  grid-area: actions;
+  justify-content: flex-end;
+}
+@container library-shelf (min-width: 650px) {
+  html[data-interface="studio"] [data-view="list"] > .collection-card {
+    grid-template-columns: minmax(0, 1.2fr) minmax(180px, 1fr) auto;
+    grid-template-areas: "entry capacity actions" "counts capacity actions";
+    gap: 3px 24px;
+  }
+  html[data-interface="studio"] [data-view="list"] .collection-card > p {
+    padding-inline-start: 54px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

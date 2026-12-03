@@ -13,6 +13,7 @@ export type TelegramScanRule = {
 };
 export type Settings = {
   comic_remember_progress?: boolean;
+  interface_style?: "studio" | "classic";
   confirm_removal: boolean;
   privacy_mode: boolean;
   infinite_scroll?: boolean;

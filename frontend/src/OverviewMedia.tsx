@@ -1,11 +1,12 @@
 import { BookOpen, ChevronRight, Film, Image } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { call } from "./api";
+import { call, desktop } from "./api";
+import { art } from "./art";
 import { ComicReader } from "./ComicReader";
 import { Button } from "./components/ui/button";
-import { Modal } from "./components/ui/dialog";
+import { PhotoViewer } from "./PhotoViewer";
 import { usePlayback } from "./Playback";
-import { usePrivacyMode } from "./Privacy";
+import { usePrivateReveal } from "./Privacy";
 import "./overview-media.css";
 
 type Card = {
@@ -21,7 +22,7 @@ const duration = 15000;
 const grace = 4000;
 const names = { video: "视频", image: "图片", comic: "漫画" };
 
-function Thumbnail({ item, privateMode }: { item: Card; privateMode: boolean }) {
+function Thumbnail({ item, hidden, studio }: { item: Card; hidden: boolean; studio: boolean }) {
   const [image, setImage] = useState("");
   useEffect(() => {
     let live = true;
@@ -32,36 +33,32 @@ function Thumbnail({ item, privateMode }: { item: Card; privateMode: boolean }) 
     return () => { live = false; };
   }, [item.id, item.source]);
   const Icon = item.kind === "comic" ? BookOpen : item.kind === "video" ? Film : Image;
+  const n = Math.abs(item.id) % 3;
+  const preview = image || (!desktop && studio ? art(["gold", "sea", "night"][n], n) : "");
   return <div className="overview-media-thumbnail">
-    {image ? <img src={image} alt="" className={privateMode ? "privacy-blurred" : undefined} /> : <Icon size={30} />}
-    <span>{names[item.kind]}</span>
+    {preview ? <img src={preview} alt="" className={hidden ? "privacy-blurred" : undefined} /> : <Icon size={30} />}
+    <span>{studio && <Icon size={12} aria-hidden="true" />}{names[item.kind]}</span>
   </div>;
 }
 
-function ImageViewer({ item, close }: { item: Card; close: () => void }) {
-  const [image, setImage] = useState<string | null>();
-  useEffect(() => {
-    let live = true;
-    const promise = item.source === "local"
-      ? call<string | null>("local_media_preview", { id: item.id, large: true })
-      : call<string | null>("saved_image", { job_id: item.id });
-    void promise.then((src) => { if (live) setImage(src); }).catch(() => { if (live) setImage(null); });
-    return () => { live = false; };
-  }, [item.id, item.source]);
-  return <Modal open title="图片预览" onClose={close}>
-    <div className="local-image">
-      {image ? <img src={image} alt="图片预览" /> : <p role="status">{image === null ? "无法显示此图片" : "正在读取图片…"}</p>}
-      {image === null && <Button variant="outline" onClick={() => void (item.source === "local"
-        ? call("local_media_open", { id: item.id }) : call("open_media", { job_id: item.id })).catch(() => {})}>
-        用系统应用打开
-      </Button>}
-    </div>
-  </Modal>;
+function RandomCard({ item, first, seconds, studio, onOpen }: {
+  item: Card; first: boolean; seconds: number; studio: boolean; onOpen: (item: Card) => void;
+}) {
+  const { hidden, reveal } = usePrivateReveal(item.key);
+  const caption = hidden ? (studio ? "点击显示媒体" : "内容已折叠") : item.title;
+  return <button type="button" className="overview-media-card" data-random-key={item.key}
+    onClick={() => studio && hidden ? reveal() : onOpen(item)}>
+    <Thumbnail item={item} hidden={hidden} studio={studio} />
+    {first && <span className="overview-media-countdown" aria-label="切换倒计时">{seconds}s</span>}
+    <span className="overview-media-caption">
+      <strong>{caption}</strong>
+      <small>{item.platform} · {item.library}</small>
+    </span>
+  </button>;
 }
 
-export function OverviewMedia({ revision }: { revision: string }) {
+export function OverviewMedia({ revision, studio = false }: { revision: string; studio?: boolean }) {
   const play = usePlayback();
-  const privateMode = usePrivacyMode();
   const [items, setItems] = useState<Card[]>();
   const [viewer, setViewer] = useState<Card>();
   const [seconds, setSeconds] = useState(15);
@@ -193,23 +190,16 @@ export function OverviewMedia({ revision }: { revision: string }) {
       onPointerLeave={() => { mouseInside.current = false; }}
       onPointerDown={giveTime} onKeyDown={giveTime}
       onFocus={(event) => { if (event.currentTarget.contains(event.target) && event.target.matches(":focus-visible")) giveTime(); }}>
-    <div className="resource-heading"><h2 id="overview-random-title">随机媒体</h2>
+    <div className="resource-heading"><h2 id="overview-random-title">{studio ? "随机收藏" : "随机媒体"}</h2>
       <Button type="button" size="sm" variant="outline" disabled={!items || items.length < 2}
         onClick={() => advance.current?.()}>下一条 <ChevronRight size={15} aria-hidden="true" /></Button>
     </div>
     {error ? <p role="status">{error}</p> : items?.length === 0 ? <p>暂无可播放或预览的媒体</p> : null}
     <div className="overview-media-grid" ref={grid}>
-      {items?.map((item, index) => <button type="button" className="overview-media-card" key={item.key}
-        data-random-key={item.key} onClick={() => open(item)}>
-        <Thumbnail item={item} privateMode={privateMode} />
-        {index === 0 && <span className="overview-media-countdown" aria-label="切换倒计时">{seconds}s</span>}
-        <span className="overview-media-caption">
-          <strong>{privateMode ? "内容已折叠" : item.title}</strong>
-          <small>{item.platform} · {item.library}</small>
-        </span>
-      </button>)}
+      {items?.map((item, index) => <RandomCard key={item.key} item={item} first={index === 0}
+        seconds={seconds} studio={studio} onOpen={open} />)}
     </div>
     {viewer?.kind === "comic" && <ComicReader id={viewer.id} close={close} />}
-    {viewer?.kind === "image" && <ImageViewer item={viewer} close={close} />}
+    {viewer?.kind === "image" && <PhotoViewer key={viewer.key} id={viewer.id} source={viewer.source} alt="图片预览" close={close} fallbackOnly />}
   </section>;
 }

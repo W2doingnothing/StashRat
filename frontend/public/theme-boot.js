@@ -2,6 +2,13 @@
 (() => {
   const root = document.documentElement;
   const params = new URLSearchParams(location.search);
+  let appearance = params.get("interface");
+  if (!appearance) {
+    try { appearance = JSON.parse(localStorage.getItem("x2lt-theme") || "null")?.interface; } catch {}
+  }
+  // Older desktop bridges supplied no interface preference.
+  root.dataset.interface = appearance === "classic" || (!appearance && params.get("desktop") === "1")
+    ? "classic" : "studio";
   const nativeMode =
     params.get("desktop") === "1" &&
     ["light", "dark"].includes(params.get("appearance"))
@@ -16,6 +23,20 @@
   root.style.setProperty("color", "var(--text)");
   root.dataset.theme = system;
   root.style.setProperty("color-scheme", system);
+  if (root.dataset.interface === "studio") {
+    let mode = system;
+    if (!nativeMode) {
+      try {
+        const cached = JSON.parse(localStorage.getItem("x2lt-theme") || "null")?.theme;
+        if (cached === "light" || cached === "dark") mode = cached;
+      } catch {}
+    }
+    root.dataset.theme = mode;
+    root.style.setProperty("color-scheme", mode);
+    root.style.setProperty("--bg", mode === "dark" ? "#18211e" : "#f8f8f4");
+    root.style.setProperty("--text", mode === "dark" ? "#e9eee9" : "#24342e");
+    return;
+  }
   // Native settings are authoritative, even on a new private WebView origin.
   if (nativeMode) return;
   try {

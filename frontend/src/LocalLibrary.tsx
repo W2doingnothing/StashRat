@@ -1,3 +1,4 @@
+import { PhotoViewer } from "./PhotoViewer";
 import {
   BookOpen,
   Film,
@@ -8,7 +9,7 @@ import {
   Pencil,
   Radio,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { call } from "./api";
 import { enqueuePreview } from "./Collections";
 import { ComicReader } from "./ComicReader";
@@ -574,7 +575,7 @@ function LocalPreview({
   const preview = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [image, setImage] = useState("");
-  const [aspectRatio, setAspectRatio] = useState<string>();
+  const [aspectRatio, setAspectRatio] = useState<number>();
   const { hidden, reveal } = usePrivateReveal(`local-${item.id}`);
   const stackReady = useStackPreviewReady();
   const available = item.locations.some(
@@ -631,7 +632,10 @@ function LocalPreview({
     <div
       ref={preview}
       className="local-preview"
-      style={{ aspectRatio: !stackReady && available && (image || continuous) ? aspectRatio : undefined }}
+      style={!stackReady && aspectRatio && available && (image || continuous) ? {
+        aspectRatio,
+        "--local-preview-ratio": aspectRatio,
+      } as CSSProperties : undefined}
     >
       {image ? (
         <img
@@ -642,7 +646,7 @@ function LocalPreview({
           onLoad={({ currentTarget }) => {
             if (stackReady) stackReady(currentTarget);
             else if (currentTarget.naturalWidth > 0 && currentTarget.naturalHeight > 0)
-              setAspectRatio(`${currentTarget.naturalWidth} / ${currentTarget.naturalHeight}`);
+              setAspectRatio(currentTarget.naturalWidth / currentTarget.naturalHeight);
           }}
           onError={() => {
             setImage("");
@@ -1193,56 +1197,6 @@ function LocalDetails({
   );
 }
 
-function LocalImage({ item, close }: { item: Entry; close: () => void }) {
-  const [src, setSrc] = useState<string | null>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void call<string | null>("local_media_preview", {
-      id: item.id,
-      large: true,
-    })
-      .then((value) => {
-        if (alive) setSrc(value);
-      })
-      .catch((reason) => {
-        if (alive) {
-          setError(String(reason));
-          setSrc(null);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [item.id]);
-  return (
-    <Modal open onClose={close} title="图片预览">
-      <div className="local-image">
-        {src ? (
-          <img src={src} alt="本地图片" onError={() => setSrc(null)} />
-        ) : (
-          <p role="status">
-            {src === undefined ? "正在读取图片…" : error || "无法显示此图片"}
-          </p>
-        )}
-        <div className="local-actions">
-          <Button
-            variant="outline"
-            onClick={() =>
-              void call("local_media_open", { id: item.id }).catch((reason) =>
-                setError(String(reason)),
-              )
-            }
-          >
-            用系统应用打开
-          </Button>
-          {src && error && <p role="alert">{error}</p>}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 function GroupDetails({
   group,
   managing,
@@ -1731,7 +1685,7 @@ export function LocalLibrary({
         />
       )}
       {image && (
-        <LocalImage key={image.id} item={image} close={() => setImage(null)} />
+        <PhotoViewer key={image.id} id={image.id} source="local" alt="本地图片" close={() => setImage(null)} />
       )}
       {comic !== null && (
         <ComicReader

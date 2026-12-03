@@ -21,7 +21,7 @@ try {
       libraries: ["main"], locations: [{ id: 1, state: "missing", managed: false, label: "fixture.png" }] };
     const telegram = { ...local, id: 2, title: "电报合成图片", body: "电报合成正文",
       telegram: { content_id: 2, sent_at: 1767240000, channel: "样本频道", has_url: true, forward: null },
-      telegram_items: [{ ...local, id: 2 }],
+      telegram_items: [{ ...local, id: 2 }, { ...local, id: 30 }],
     };
     const task = { id: "123456", author: "样本作者", display_name: "样本作者", title: "", text: "混合推文",
       ignored: false, tags: ["混合"], handle: "", platform: "x", updated: 1767250000,
@@ -34,7 +34,7 @@ try {
         entry: { ...local, id: index + 4, title: `额外文件 ${index}`, tags: [] },
       })),
     ];
-    const snapshot = { version: "fixture", settings: { theme: "light", accent: "#397863", privacy_mode: false },
+    const snapshot = { version: "fixture", settings: { theme: "light", interface_style: "studio", accent: "#397863", privacy_mode: false },
       library_cards: true, has_credentials: false, credential_error: "", libraries: [library],
       default_library: "main", busy: false, tasks: [], total: 0, offset: 0,
       tag_options: [{ name: "混合", count: 3 }], counts: { all: 0, pending: 0, completed: 0, ignored: 0 },
@@ -59,6 +59,26 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?desktop=1`);
   await page.locator(".sidebar").getByRole("button", { name: "媒体库", exact: true }).click();
+  const library = page.locator(".collections-panel:visible");
+  await library.getByRole("button", { name: "列表视图" }).click();
+  assert.equal(await library.locator(".collections-grid").getAttribute("data-view"), "list");
+  for (const name of ["编辑信息", "封面 混合测试库", "扫描新增"]) {
+    assert.ok(await library.getByRole("button", { name, exact: true }).isVisible());
+  }
+  const entry = library.getByRole("button", { name: "进入混合测试库" });
+  for (const width of [1350, 780, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await entry.evaluate((element) => {
+      const cover = element.querySelector(".collection-cover").getBoundingClientRect();
+      const title = element.querySelector("h3").getBoundingClientRect();
+      return title.left >= cover.right && document.documentElement.scrollWidth <= window.innerWidth;
+    }), `library entry in list view at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1350, height: 900 });
+  await library.getByRole("button", { name: "卡片视图" }).click();
+  assert.ok(await entry.evaluate((element) =>
+    element.querySelector("h3").getBoundingClientRect().top >=
+    element.querySelector(".collection-cover").getBoundingClientRect().bottom));
   await page.getByRole("button", { name: "进入混合测试库" }).click();
   const grid = page.locator(".collection-content-list");
   const cards = grid.locator(":scope > .library-media-card");
@@ -69,7 +89,19 @@ try {
     ["telegram", "x", "local"]);
   for (const [index, label] of ["Telegram", "X", "本地导入"].entries()) {
     await cards.nth(index).getByText(label, { exact: true }).waitFor();
+    assert.ok(await cards.nth(index).evaluate((card) => {
+      const media = card.querySelector(":scope > :is(.local-preview,.media-stack)");
+      return media.getBoundingClientRect().bottom <= card.querySelector("header,.tweet-head").getBoundingClientRect().top;
+    }), `${label} preview precedes metadata`);
   }
+  const stack = cards.first().locator(".stack-front");
+  const frame = await stack.boundingBox();
+  await stack.hover();
+  await page.mouse.wheel(0, 120);
+  await cards.first().getByText("2 / 2", { exact: true }).waitFor();
+  const next = await stack.boundingBox();
+  assert.equal(next.height, frame.height);
+  assert.equal(next.width, frame.width);
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await grid.getByText("额外文件 21", { exact: true }).waitFor();
   assert.equal(await cards.count(), 1);

@@ -5,7 +5,7 @@ import { bytes, LibraryEditor, type Action } from "./Preferences";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { EmojiPicker, validEmoji } from "./EmojiPicker";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, ImagePlus, LayoutGrid, List, Pencil, Plus, ScanLine } from "lucide-react";
 import { ProtectedImage } from "./Privacy";
 import { TagPickerButton } from "./TagPicker";
 import "./collections.css";
@@ -297,6 +297,7 @@ export function Collections({
   const [editing, setEditing] = useState<Library | null>(null),
     [emoji, setEmoji] = useState("📁");
   const [libraryEdit, setLibraryEdit] = useState<Library | null>(null);
+  const [view, setView] = useState<"cards" | "list">("cards");
   return (
     <section className="collections-panel" aria-label="我的媒体库">
       <div className="collections-heading">
@@ -309,8 +310,16 @@ export function Collections({
         >
           <Plus size={20} aria-hidden="true" />
         </Button>
+        <div className="collection-view-switch" role="group" aria-label="媒体库视图">
+          <button aria-label="卡片视图" title="卡片视图" aria-pressed={view === "cards"} onClick={() => setView("cards")}>
+            <LayoutGrid size={16} aria-hidden="true" />
+          </button>
+          <button aria-label="列表视图" title="列表视图" aria-pressed={view === "list"} onClick={() => setView("list")}>
+            <List size={17} aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <div className="collections-grid">
+      <div className="collections-grid" data-view={view}>
         {libraries.map((l) => (
           <article className="collection-card" key={l.id}>
             <button
@@ -320,7 +329,7 @@ export function Collections({
             >
               <LibraryCover library={l} />
               <h3>
-                {l.emoji || "📁"} {l.name} {l.default && <small>默认库</small>} <ChevronRight size={15} aria-hidden="true" />
+                <span className={l.emoji ? undefined : "collection-default-emoji"}>{l.emoji || "📁"} </span>{l.name} {l.default && <small>默认库</small>} <ChevronRight size={15} aria-hidden="true" />
               </h3>
             </button>
             <p>
@@ -332,24 +341,27 @@ export function Collections({
               {l.scan_mode !== "comic" && !!l.comic_count && ` · ${l.comic_count} 本漫画`}
             </p>
             <LibraryCapacity library={l} />
-            <div className="collection-card-actions">
-              <Button variant="outline" size="sm" onClick={() => setLibraryEdit(l)}>
-                编辑信息
+            <div className="collection-card-actions" role="group" aria-label={l.name + "操作"}>
+              <Button variant="outline" size="sm" title="编辑信息" aria-label="编辑信息" onClick={() => setLibraryEdit(l)}>
+                <Pencil size={15} aria-hidden="true" /><span>编辑信息</span>
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 aria-label={"封面 " + l.name}
+                title="更换封面"
                 onClick={() => {
                   setEditing(l);
                   setEmoji(l.emoji || (l.cover?.kind === "emoji" ? l.cover.value : "📁"));
                 }}
               >
-                更换封面
+                <ImagePlus size={15} aria-hidden="true" /><span>更换封面</span>
               </Button>
               {onScan && (
-                <Button size="sm" disabled={!l.online} onClick={() => onScan(l)}>
-                  {l.online ? "扫描新增" : l.capacity_pending ? "检查路径中" : "媒体库离线"}
+                <Button size="sm" disabled={!l.online} onClick={() => onScan(l)}
+                  title={l.online ? "扫描新增" : l.capacity_pending ? "检查路径中" : "媒体库离线"}>
+                  <ScanLine size={15} aria-hidden="true" />
+                  <span>{l.online ? "扫描新增" : l.capacity_pending ? "检查路径中" : "媒体库离线"}</span>
                 </Button>
               )}
             </div>

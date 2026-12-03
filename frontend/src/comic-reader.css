@@ -225,3 +225,49 @@
     height: 52vh;
   }
 }
+
+.comic-reading-options:not([hidden]) {
+  display: contents;
+}
+
+html[data-interface="studio"] .modal:not(:fullscreen):has(.comic-reader) {
+  width: min(1120px, calc(100vw - 36px));
+}
+
+html[data-interface="studio"] .modal:not(:fullscreen):has(.comic-reader) .dialog-header {
+  margin-bottom: 12px;
+}
+
+html[data-interface="studio"] .comic-reader {
+  gap: 8px;
+}
+
+html[data-interface="studio"] .comic-reader-title {
+  font-weight: 600;
+}
+
+html[data-interface="studio"] .modal:not(:fullscreen) .comic-viewport {
+  height: clamp(160px, calc(86vh - 160px), 820px);
+  background: var(--media-bg);
+}
+
+html[data-interface="studio"] .comic-reader-bar .comic-reading-options:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-inline-start: auto;
+}
+
+@media (max-width: 650px) {
+  html[data-interface="studio"] .comic-reader-bar .comic-reading-options:not([hidden]) {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal:fullscreen:has(.comic-reader) :is(.dialog-header, .comic-reader-bar) {
+    transition: none;
+  }
+}

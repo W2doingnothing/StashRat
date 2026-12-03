@@ -19,7 +19,7 @@ import {
 import type { Library, Settings, Payload, XProfiles } from "./types";
 import { XAccounts } from "./XAccounts";
 import { call, desktop } from "./api";
-import { applyTheme, themeColors, contrast } from "./theme";
+import { applyTheme, themeColors, studioThemeColors, contrast } from "./theme";
 import { appIcons, appIconUrl, resolveAppIcon } from "./app-icons";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
@@ -41,8 +41,10 @@ export type Action = (
 export function ThemePanel({
   settings,
   save,
+  studio = false,
 }: {
   settings: Settings;
+  studio?: boolean;
   save: (p: Payload) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(settings.accent),
@@ -97,12 +99,13 @@ export function ThemePanel({
             ["dark", Moon, "深色"],
           ] as const
         ).map(([mode, Icon, label]) => {
-          const palette = themeColors(source, mode === "dark");
+          const palette = studio ? studioThemeColors(mode === "dark") : themeColors(source, mode === "dark");
           const t = palette.tokens;
           return (
             <button
               key={mode}
               aria-label={label}
+              aria-pressed={settings.theme === mode}
               className={
                 "theme-option " + (settings.theme === mode ? "chosen" : "")
               }
@@ -134,107 +137,109 @@ export function ThemePanel({
           );
         })}
       </div>
-      <hr />
-      <h3>主题色</h3>
-      <div className="accent-editor">
-        <label
-          className="color-picker"
-          title="打开主题色盘"
-          style={{
-            background: source,
-            color:
-              contrast(source, "#ffffff") > contrast(source, "#000000")
-                ? "#ffffff"
-                : "#000000",
-          }}
-        >
-          <input
-            type="color"
-            aria-label="主题色盘"
-            value={
-              /^#[0-9a-f]{6}$/i.test(normalize(draft))
-                ? normalize(draft)
-                : settings.accent
-            }
-            onChange={(e) => {
-              preview(e.target.value);
-              void commit(e.target.value);
-            }}
-          />
-          <Palette size={17} />
-        </label>
-        <label className="field hex-field">
-          <span>HEX</span>
-          <input
-            aria-label="十六进制主题色"
-            value={draft}
-            maxLength={7}
-            onChange={(e) => preview(e.target.value)}
-            onBlur={() => void commit(draft)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
-            }}
-          />
-        </label>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            preview("#397863");
-            void commit("#397863");
-          }}
-        >
-          恢复默认
-        </Button>
-      </div>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="swatches">
-        {[
-          "#397863",
-          "#4f6bd9",
-          "#7c5bb4",
-          "#b65779",
-          "#ba6a36",
-          "#64748b",
-          "#111827",
-        ].map((color) => (
-          <button
-            key={color}
-            aria-label={`选择主题色 ${color}`}
+      {!studio && <>
+        <hr />
+        <h3>主题色</h3>
+        <div className="accent-editor">
+          <label
+            className="color-picker"
+            title="打开主题色盘"
             style={{
-              background: color,
+              background: source,
               color:
-                contrast(color, "#ffffff") >= contrast(color, "#000000")
+                contrast(source, "#ffffff") > contrast(source, "#000000")
                   ? "#ffffff"
                   : "#000000",
             }}
+          >
+            <input
+              type="color"
+              aria-label="主题色盘"
+              value={
+                /^#[0-9a-f]{6}$/i.test(normalize(draft))
+                  ? normalize(draft)
+                  : settings.accent
+              }
+              onChange={(e) => {
+                preview(e.target.value);
+                void commit(e.target.value);
+              }}
+            />
+            <Palette size={17} />
+          </label>
+          <label className="field hex-field">
+            <span>HEX</span>
+            <input
+              aria-label="十六进制主题色"
+              value={draft}
+              maxLength={7}
+              onChange={(e) => preview(e.target.value)}
+              onBlur={() => void commit(draft)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+            />
+          </label>
+          <Button
+            size="sm"
+            variant="outline"
             onClick={() => {
-              preview(color);
-              void commit(color);
+              preview("#397863");
+              void commit("#397863");
             }}
           >
-            {settings.accent === color && <Check size={14} />}
-          </button>
-        ))}
-      </div>
-      <div className="theme-sample">
-        <div>
-          <span className="sample-dot" />
-          效果预览
+            恢复默认
+          </Button>
         </div>
-        <Button size="sm">主要按钮</Button>
-        <span className="status success">
-          <CheckCircle2 size={12} />
-          标签
-        </span>
-        <div className="sample-progress">
-          <span />
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="swatches">
+          {[
+            "#397863",
+            "#4f6bd9",
+            "#7c5bb4",
+            "#b65779",
+            "#ba6a36",
+            "#64748b",
+            "#111827",
+          ].map((color) => (
+            <button
+              key={color}
+              aria-label={`选择主题色 ${color}`}
+              style={{
+                background: color,
+                color:
+                  contrast(color, "#ffffff") >= contrast(color, "#000000")
+                    ? "#ffffff"
+                    : "#000000",
+              }}
+              onClick={() => {
+                preview(color);
+                void commit(color);
+              }}
+            >
+              {settings.accent === color && <Check size={14} />}
+            </button>
+          ))}
         </div>
-      </div>
+        <div className="theme-sample">
+          <div>
+            <span className="sample-dot" />
+            效果预览
+          </div>
+          <Button size="sm">主要按钮</Button>
+          <span className="status success">
+            <CheckCircle2 size={12} />
+            标签
+          </span>
+          <div className="sample-progress">
+            <span />
+          </div>
+        </div>
+      </>}
       <hr />
       <h3 id="app-icon-heading">应用图标</h3>
       <div className="app-icon-options" role="group" aria-labelledby="app-icon-heading">

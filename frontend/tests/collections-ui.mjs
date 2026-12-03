@@ -38,7 +38,7 @@ import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 try {
-  await page.goto(url);
+  await page.goto(url + "/?interface=classic");
   await page.getByRole("button", { name: "总览", exact: true }).click();
   await page
     .getByRole("button", { name: "进入日常收藏", exact: true })
@@ -341,7 +341,7 @@ try {
   const longPage = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
   });
-  await longPage.goto(url);
+  await longPage.goto(url + "/?interface=classic");
   await openDownloads(longPage);
   await longPage.locator(".tweet-card").first().waitFor();
   const longCard = longPage.locator(".tweet-card").first();

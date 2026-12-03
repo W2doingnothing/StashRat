@@ -41,7 +41,7 @@ try {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?interface=classic`);
   await page.getByRole("heading", { name: "总览", exact: true }).waitFor();
   const nav = (name) =>
     page.locator(".sidebar").getByRole("button", { name, exact: true });

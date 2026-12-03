@@ -79,17 +79,24 @@ def refresh_window_icons(windows, settings):
                 continue
 
 
+def window_background(appearance, settings):
+    if settings.get('interface_style', 'studio') == 'studio':
+        return '#18211e' if appearance == 'dark' else '#f8f8f4'
+    return '#0b120a' if appearance == 'dark' else '#f2f9f2'
+
+
 def open_random_player(webview, service, feed, hidden=False):
     from System import Action
 
     appearance = service._settings['theme']
     query = urlencode({'desktop': '1', 'appearance': appearance,
                        'accent': service._settings['accent'], 'view': 'random-feed',
+                       'interface': service._settings.get('interface_style', 'studio'),
                        'app-icon': service._settings['app_icon']})
     url = urlsplit(service._window.real_url)._replace(query=query, fragment='').geturl()
     window = webview.create_window('StashRat · 随机刷视频', url=url, width=900, height=760,
                                    min_size=(520, 420), hidden=True,
-                                   background_color='#0b120a' if appearance == 'dark' else '#f2f9f2')
+                                   background_color=window_background(appearance, service._settings))
     if window is None:
         raise ValueError('无法打开随机播放器窗口')
     bridge = RandomFeedBridge(feed, service._playback, window, url,
@@ -220,13 +227,14 @@ def main(data_dir=None,smoke=False):
         if appearance not in ('light','dark'):appearance='light'
         if not isinstance(accent,str) or not re.fullmatch('#[0-9a-fA-F]{6}',accent):accent='#397863'
         startup_query=urlencode({'desktop':'1','appearance':appearance,'accent':accent,
+                                 'interface':service._settings.get('interface_style', 'studio'),
                                  'app-icon':service._settings['app_icon']})
         start_hidden = not smoke and os.name == 'nt' and service._settings['startup_to_tray']
         size_path = data / 'window-size.json'
         preferred_size = read_window_size(size_path) if os.name == 'nt' else DEFAULT_SIZE
         window=webview.create_window('StashRat · 本地媒体归档',url=str(index)+'?'+startup_query,
                                      width=preferred_size[0],height=preferred_size[1],min_size=MIN_SIZE,
-                                     hidden=smoke or start_hidden,background_color='#0b120a' if appearance=='dark' else '#f2f9f2')
+                                     hidden=smoke or start_hidden,background_color=window_background(appearance, service._settings))
         bind_bridge(window,service)
         service._window=window
         service._create_random_player = lambda feed: open_random_player(webview, service, feed, hidden=smoke)
@@ -301,18 +309,10 @@ def main(data_dir=None,smoke=False):
                     if report and window.evaluate_js("!!document.querySelector('.app')"):break
                     time.sleep(.1)
                 if not report or not report.get('saved') or report.get('secretLeak') or report.get('accent')!='#4f6bd9':raise RuntimeError(f'Bridge smoke failed: {report}')
-                report['react_rendered']=bool(window.evaluate_js("document.querySelector('h1')?.textContent==='总览'"))
-                report['downloads_collapsed']=bool(window.evaluate_js(
-                    """document.querySelector('nav button[aria-label="下载任务"]')?.getAttribute('aria-expanded')==='false'"""))
-                window.evaluate_js("""document.querySelector('nav button[aria-label="下载任务"]')?.click()""")
-                deadline=time.monotonic()+5
-                while time.monotonic()<deadline:
-                    if window.evaluate_js("""(()=>{
-                      const item=Array.from(document.querySelectorAll('nav button')).find(button=>
-                        button.getAttribute('aria-label')==='推特下载'||button.textContent.trim()==='推特下载');
-                      if(!item)return false;item.click();return true;
-                    })()"""):break
-                    time.sleep(.1)
+                report['react_rendered']=bool(window.evaluate_js("document.querySelector('h1')?.textContent==='收藏总览'"))
+                report['download_center']=bool(window.evaluate_js(
+                    """(()=>{const button=document.querySelector('nav button[aria-label="下载中心"]');
+                    if(!button)return false;button.click();return true})()"""))
                 # A hidden native WebView can suspend IntersectionObserver. Exercise
                 # the same preview bridge directly and decode it with the web engine.
                 window.evaluate_js("""(async()=>{const result=await window.pywebview.api.call('preview',{job_id:1});
@@ -328,8 +328,8 @@ def main(data_dir=None,smoke=False):
                   const call=(action,payload)=>window.pywebview.api.call(action,payload);
                   const status=await call('tg_status',{});
                   const invalid=await call('tg_import',{path:'fake.txt'});
-                  const tab=Array.from(document.querySelectorAll('nav button'))
-                    .find(button=>button.textContent.trim()==='电报下载');
+                  const tab=Array.from(document.querySelectorAll('.studio-source-tabs button'))
+                    .find(button=>button.textContent.trim()==='Telegram');
                   tab?.click();
                   window.__x2ltTelegram=status.ok&&!status.data.configured&&!status.data.authorized&&!invalid.ok;
                 })()""")
@@ -357,7 +357,7 @@ def main(data_dir=None,smoke=False):
                 while time.monotonic()<deadline and not blocked_navigation:time.sleep(.05)
                 report['navigation_blocked']=bool(blocked_navigation) and allowed_navigation(window.evaluate_js('location.href'),window.real_url)
                 report['restricted_bridge']=window._js_api is None and set(window._functions)=={'call'}
-                report['success']=report['success'] and report['navigation_blocked'] and report['restricted_bridge'] and report['grouped_card'] and report['real_preview_bridge'] and report.get('library_tags') and report.get('cover_emoji') and report.get('avatar_bridge') and report.get('privacy_setting') and report.get('icons') and report.get('bootstrap') and report['downloads_collapsed'] and report.get('telegram')
+                report['success']=report['success'] and report['navigation_blocked'] and report['restricted_bridge'] and report['grouped_card'] and report['real_preview_bridge'] and report.get('library_tags') and report.get('cover_emoji') and report.get('avatar_bridge') and report.get('privacy_setting') and report.get('icons') and report.get('bootstrap') and report['download_center'] and report.get('telegram')
                 if os.name == 'nt' and size_path.is_file():
                     from System.Windows.Forms import Screen
                     form = window.native

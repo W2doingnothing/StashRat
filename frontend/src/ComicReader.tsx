@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Maximize, Minimize } from "lucide-react";
+import { Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { call } from "./api";
 import { comicPages, turnComicPage } from "./comicNavigation";
 import { Button } from "./components/ui/button";
@@ -145,6 +145,9 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [order, setOrder] = useState<Page[]>([]);
+  const studio = document.documentElement.dataset.interface === "studio";
+  const [options, setOptions] = useState(false);
+  const showOptions = !studio || options;
   const [jump, setJump] = useState("");
   const moved = useRef<string | undefined>(undefined);
   const mounted = useRef(false);
@@ -348,9 +351,13 @@ function Reader({ id, close, onChanged }: ReaderProps) {
             {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
             {fullscreen ? "退出全屏" : "全屏"}
           </Button>}
+          {studio && !editing && <Button size="sm" variant="ghost" aria-expanded={options}
+            aria-controls="comic-reading-options" onClick={() => setOptions(!options)}>
+            <SlidersHorizontal size={15} aria-hidden="true" />阅读选项
+          </Button>}
           {editing ? <Button size="sm" variant="outline" onClick={() => setEditing(false)} disabled={busy}>
             {dirty ? "放弃未保存的页序并返回" : "返回阅读"}
-          </Button> : <Button size="sm" variant="outline" onClick={() => {
+          </Button> : showOptions && <Button size="sm" variant="outline" onClick={() => {
             if (fullscreen) void document.exitFullscreen().catch(() => {});
             setOrder(comic.pages);
             setEditing(true);
@@ -402,6 +409,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
             </span>
             <Button size="sm" variant="outline" onClick={() => turn(1)}
               disabled={!showExternalCover && turnComicPage(comic.page, comic.pages.length, spread, 1) === comic.page}>下一页</Button>
+            <div id="comic-reading-options" className="comic-reading-options" hidden={!showOptions}>
             <form className="comic-jump" onSubmit={(event) => {
               event.preventDefault();
               if (jump) select(Number(jump) - 1);
@@ -415,6 +423,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
               <option value="ltr">从左到右</option>
               <option value="rtl">从右到左</option>
             </select></label>
+            </div>
           </div>
           <div ref={viewport} className={`comic-viewport${positions.length > 1 ? " comic-spread" : ""}${comic.rtl ? " comic-rtl" : ""}`}
             tabIndex={0} aria-label="漫画画面">
