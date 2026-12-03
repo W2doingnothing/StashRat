@@ -1,6 +1,6 @@
 import { useThumbnail } from "./useThumbnail";
 import { BookOpen, ChevronRight, Film, Image } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, desktop } from "./api";
 import { art } from "./art";
 import { ComicReader } from "./ComicReader";
@@ -53,7 +53,7 @@ function RandomCard({ item, first, seconds, studio, onOpen }: {
   </button>;
 }
 
-export function OverviewMedia({ revision, studio = false }: { revision: string; studio?: boolean }) {
+export function OverviewMedia({ revision, groupSize, studio = false }: { revision: string; groupSize: number; studio?: boolean }) {
   const play = usePlayback();
   const [items, setItems] = useState<Card[]>();
   const [viewer, setViewer] = useState<Card>();
@@ -62,8 +62,6 @@ export function OverviewMedia({ revision, studio = false }: { revision: string; 
   const section = useRef<HTMLElement>(null);
   const mouseInside = useRef(false);
   const viewing = useRef(false);
-  const positions = useRef(new Map<string, DOMRect>());
-  const grid = useRef<HTMLDivElement>(null);
   const remaining = useRef(duration);
   const advance = useRef<(() => void) | null>(null);
   const nextAllowed = useRef(0);
@@ -88,32 +86,11 @@ export function OverviewMedia({ revision, studio = false }: { revision: string; 
   useEffect(() => {
     if (!missing) return;
     let live = true;
-    void call<Card[] | null>("overview_random", { limit: 3 }).then((rows) => {
+    void call<Card[] | null>("overview_random", { limit: groupSize }).then((rows) => {
       if (live) { setItems(Array.isArray(rows) ? rows : []); setError(""); }
     }).catch(() => { if (live) setError("无法读取随机媒体"); });
     return () => { live = false; };
-  }, [missing, revision]);
-
-  useLayoutEffect(() => {
-    if (!items || !grid.current) return;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const nodes = [...grid.current.querySelectorAll<HTMLElement>("[data-random-key]")];
-    const next = new Map(nodes.map((node) => [node.dataset.randomKey!, node.getBoundingClientRect()]));
-    if (positions.current.size && !reduced) {
-      for (const node of nodes) {
-        const key = node.dataset.randomKey!;
-        const now = next.get(key)!;
-        const old = positions.current.get(key);
-        if (old) node.animate([
-          { transform: `translate(${old.left - now.left}px,${old.top - now.top}px)` },
-          { transform: "translate(0,0)" },
-        ], { duration: 320, easing: "ease-out" });
-        else node.animate([{ transform: "translateX(30%)", opacity: 0 }, { transform: "translateX(0)", opacity: 1 }],
-          { duration: 320, easing: "ease-out" });
-      }
-    }
-    positions.current = next;
-  }, [items]);
+  }, [missing, revision, groupSize]);
 
   useEffect(() => {
     if (!items?.length) return;
@@ -134,26 +111,12 @@ export function OverviewMedia({ revision, studio = false }: { revision: string; 
       if (pending) return;
       pending = true;
       try {
-        const exclude = items!.map((item) => item.key);
-        const request = (keys: string[]) => call<Card[] | null>("overview_random", { limit: 1, exclude: keys });
-        let next = (await request(exclude))?.[0];
-        if (!next && items!.length > 1) next = (await request(exclude.slice(1)))?.[0];
+        const next = await call<Card[]>("overview_random", {
+          limit: groupSize, previous: items!.map(item => item.key),
+        });
         if (!live || blocked()) return;
-        if (next) {
-          if (grid.current) {
-            positions.current = new Map([...grid.current.querySelectorAll<HTMLElement>("[data-random-key]")]
-              .map((node) => [node.dataset.randomKey!, node.getBoundingClientRect()]));
-          }
-          const outgoing = grid.current?.firstElementChild;
-          if (!matchMedia("(prefers-reduced-motion: reduce)").matches && outgoing && next.key !== items![0].key) {
-            const animation = outgoing.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
-            await animation.finished.catch(() => {});
-            animation.cancel();
-            if (!live || blocked()) return;
-          }
-          nextAllowed.current = performance.now() + 320;
-          setItems(!manual && items!.length < 3 && !exclude.includes(next.key) ? [...items!, next] : [...items!.slice(1), next]);
-        }
+        nextAllowed.current = performance.now() + 320;
+        setItems(next);
         remaining.current = duration;
         setSeconds(15);
         setError("");
@@ -179,7 +142,7 @@ export function OverviewMedia({ revision, studio = false }: { revision: string; 
       if (!remaining.current) void rotate();
     }, 150);
     return () => { live = false; advance.current = null; window.clearInterval(timer); };
-  }, [items]);
+  }, [items, groupSize]);
 
   return <section ref={section} aria-labelledby="overview-random-title"
       onPointerEnter={(event) => { if (event.pointerType === "mouse") { mouseInside.current = true; giveTime(); } }}
@@ -187,11 +150,11 @@ export function OverviewMedia({ revision, studio = false }: { revision: string; 
       onPointerDown={giveTime} onKeyDown={giveTime}
       onFocus={(event) => { if (event.currentTarget.contains(event.target) && event.target.matches(":focus-visible")) giveTime(); }}>
     <div className="resource-heading"><h2 id="overview-random-title">{studio ? "随机收藏" : "随机媒体"}</h2>
-      <Button type="button" size="sm" variant="outline" disabled={!items || items.length < 2}
-        onClick={() => advance.current?.()}>下一条 <ChevronRight size={15} aria-hidden="true" /></Button>
+      <Button type="button" size="sm" variant="outline" disabled={!items?.length}
+        onClick={() => advance.current?.()}>下一组 <ChevronRight size={15} aria-hidden="true" /></Button>
     </div>
     {error ? <p role="status">{error}</p> : items?.length === 0 ? <p>暂无可播放或预览的媒体</p> : null}
-    <div className="overview-media-grid" ref={grid}>
+    <div className="overview-media-grid" data-count={items && items.length > 3 ? "many" : items?.length}>
       {items?.map((item, index) => <RandomCard key={item.key} item={item} first={index === 0}
         seconds={seconds} studio={studio} onOpen={open} />)}
     </div>

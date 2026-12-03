@@ -1970,6 +1970,7 @@ function Workspace() {
                 active={page === "overview" && !scope}
                 infiniteScroll={infiniteScroll}
                 overviewLayout={data.settings.overview_layout}
+                groupSize={data.settings.overview_group_size ?? 3}
                 onSaveLayout={(value) => save({ overview_layout: value })}
                 studio={studio}
                 onOpenDownloads={(source) => navigate(source)}
@@ -2145,6 +2146,14 @@ function Workspace() {
                       <select value={studio ? "studio" : "classic"} disabled={transition}
                         onChange={(event) => void save({ interface_style: event.currentTarget.value })}>
                         <option value="studio">收藏工作台</option><option value="classic">经典界面</option>
+                      </select>
+                    </label>
+                    <label className="interface-choice">
+                      随机收藏每组数量
+                      <select value={data.settings.overview_group_size ?? 3} disabled={transition}
+                        onChange={(event) => void save({ overview_group_size: Number(event.currentTarget.value) })}>
+                        {Array.from({ length: 9 }, (_, index) =>
+                          <option key={index + 1} value={index + 1}>{index + 1} 条</option>)}
                       </select>
                     </label></section>
                     <ThemePanel settings={data.settings} save={save} studio={studio} />

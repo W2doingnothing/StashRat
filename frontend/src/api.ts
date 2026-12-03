@@ -107,13 +107,14 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.30 原型",
+    version: "0.8.31 原型",
     operation: null,
     settings: {
       confirm_removal: true,
       privacy_mode: false,
       infinite_scroll: false,
       overview_layout: "",
+      overview_group_size: 3,
       theme: "light",
       accent: "#397863",
       app_icon: defaultAppIcon,
@@ -376,6 +377,8 @@ const demo: Bridge = {
           const j = Math.floor(Math.random() * (i + 1));
           [choices[i], choices[j]] = [choices[j], choices[i]];
         }
+        const previous = new Set(p.previous as string[] ?? []);
+        choices.sort((a, b) => Number(previous.has(a.key)) - Number(previous.has(b.key)));
         data = choices.slice(0, Number(p.limit || 3));
       } else if (action === "overview_downloads") {
         const x: Record<string, number> = {};

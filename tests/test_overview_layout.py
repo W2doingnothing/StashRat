@@ -65,6 +65,20 @@ class OverviewTests(unittest.TestCase):
         exclude = [item['key'] for item in sampled[:2]]
         next_card = self.service.call('overview_random', {'limit':1, 'exclude':exclude})['data']
         self.assertEqual(next_card, sampled[2:])
+        group = self.service.call('overview_random', {'limit':9, 'previous':exclude})['data']
+        self.assertEqual(group[0], sampled[2])
+        self.assertEqual({item['key'] for item in group}, {item['key'] for item in sampled})
+        self.assertEqual(len(group), 3)
+
+    def test_group_size_defaults_validates_and_persists(self):
+        self.assertEqual(self.service._settings_service.public()['overview_group_size'],3)
+        for invalid in (0,10,True):
+            self.assertFalse(self.service.call('settings', {'overview_group_size':invalid})['ok'])
+        for size in (1,9):
+            self.assertTrue(self.service.call('settings', {'overview_group_size':size})['ok'])
+        self.assertTrue(self.service._close())
+        self.service = self.reopen()
+        self.assertEqual(self.service._settings_service.public()['overview_group_size'],9)
 
     def test_overview_reports_pending_telegram_bytes_without_resuming_task(self):
         library = self.service._libraries.get()

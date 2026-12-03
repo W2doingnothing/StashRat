@@ -39,6 +39,7 @@ html[data-interface="studio"] {
 [data-interface="studio"] .settings-card, [data-interface="studio"] .tweet-card { box-shadow: none; }
 [data-interface="studio"] .settings-tabs { flex-wrap: wrap; height: auto; gap: 8px 14px; }
 .interface-choice { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.interface-choice + .interface-choice { margin-block-start: 14px; }
 .interface-choice select { color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px; padding: 6px 10px; }
 @media (max-width:800px) {
   [data-interface="studio"] .sidebar nav { padding-inline: 1px; }

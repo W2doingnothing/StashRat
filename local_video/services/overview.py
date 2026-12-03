@@ -7,7 +7,7 @@ from pathlib import Path
 from ..runner import destination_for
 
 
-def random_media(store, libraries, collection, limit, excluded):
+def random_media(store, libraries, collection, limit, excluded, previous=()):
     roots = [item for item in libraries.snapshot(cached_only=True) if Path(item['path']).is_dir()]
     if not roots:
         return []
@@ -38,6 +38,8 @@ def random_media(store, libraries, collection, limit, excluded):
                                     title=(row['display_title'] or row['title'])[:160],
                                     library=names[row['library']], platform='Telegram' if row['telegram'] else '本地导入'), None))
     random.shuffle(candidates)
+    if previous:
+        candidates.sort(key=lambda candidate: candidate[0]['key'] in previous)
     chosen = []
     for card, saved in candidates:
         try:

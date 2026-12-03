@@ -166,7 +166,28 @@
   .overview-studio .overview-media-thumbnail span { top: 6px; left: 6px; }
   .overview-studio .overview-media-countdown { top: 6px; right: 6px; }
 }
+/* Keep the three-card feature layout; larger groups form even rows. */
+.overview-media-grid[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+.overview-media-grid[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.overview-studio .overview-media-grid[data-count="many"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container showcase (max-width: 470px) {
+  .overview-studio .overview-media-grid:is([data-count="2"], [data-count="many"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-studio .overview-media-grid:is([data-count="2"], [data-count="many"]) .overview-media-card:first-child {
+    grid-column: auto;
+    height: 123px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .overview-studio .overview-media-thumbnail img { transition: none; }
   .overview-studio .overview-media-card:hover img { transform: none; }
+}
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .overview-media-card { animation: overview-card-enter 180ms ease-out; }
+  @keyframes overview-card-enter { from { opacity: 0; } to { opacity: 1; } }
 }

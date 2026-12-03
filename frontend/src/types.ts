@@ -18,6 +18,7 @@ export type Settings = {
   privacy_mode: boolean;
   infinite_scroll?: boolean;
   overview_layout?: string;
+  overview_group_size?: number;
   random_video_libraries?: string[];
   theme: "light" | "dark";
   accent: string;

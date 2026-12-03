@@ -18,7 +18,7 @@ DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent=
                 username='', quality='best', connections=4, max_mb=0, telegram_task_limit=0,
                 telegram_concurrency=1, telegram_parallel_chunks=True,
                 media_mode='all', request_strategy='conservative', infinite_scroll=False,
-                overview_layout='', random_video_libraries=[],
+                overview_layout='', overview_group_size=3, random_video_libraries=[],
                 schedule_enabled=False, schedule_start='00:00', schedule_end='05:00',
                 close_to_tray=False, startup_to_tray=False, start_with_windows=False,
                 telegram_scan_rules=[], x_scan_on_start=False, x_scan_in_window=False,
@@ -75,6 +75,8 @@ class SettingsService:
             self.values['video_volume'] = DEFAULTS['video_volume']
         if type(self.values['telegram_concurrency']) is not int or not 1 <= self.values['telegram_concurrency'] <= 8:
             self.values['telegram_concurrency'] = DEFAULTS['telegram_concurrency']
+        if type(self.values['overview_group_size']) is not int or not 1 <= self.values['overview_group_size'] <= 9:
+            self.values['overview_group_size'] = DEFAULTS['overview_group_size']
         if self.values['interface_style'] not in ('studio', 'classic'):
             self.values['interface_style'] = 'studio'
         if self.values['app_icon'] not in APP_ICONS:
@@ -251,6 +253,8 @@ class SettingsService:
             raise ValueError('视频音量无效')
         if type(values['confirm_removal']) is not bool: raise ValueError('移除确认开关无效')
         if type(values['infinite_scroll']) is not bool: raise ValueError('连续加载开关无效')
+        if type(values['overview_group_size']) is not int or not 1 <= values['overview_group_size'] <= 9:
+            raise ValueError('随机收藏每组数量应为 1 至 9')
         if 'overview_layout' in patch:
             values['overview_layout'] = overview_layout(patch['overview_layout'])
         if 'random_video_libraries' in patch:

@@ -127,6 +127,7 @@ export function ResourceBrowser({
   active,
   infiniteScroll = false,
   overviewLayout,
+  groupSize = 3,
   onSaveLayout,
   librarySection,
   progress,
@@ -144,6 +145,7 @@ export function ResourceBrowser({
   active: boolean;
   infiniteScroll?: boolean;
   overviewLayout?: string;
+  groupSize?: number;
   onSaveLayout: (value: string) => Promise<boolean>;
   librarySection: ReactNode;
   progress: Record<number, Progress>;
@@ -339,7 +341,7 @@ export function ResourceBrowser({
       {kind === null ? (
         active && <OverviewLayout studio={studio} layout={layout} modules={{ stats: statistics, recent,
           libraries: studio ? <OverviewLibraries libraries={libraries} onOpen={onOpenLibrary} onManage={onLibraries} /> : librarySection,
-          random: <OverviewMedia studio={studio} revision={revision} />,
+          random: <OverviewMedia key={groupSize} groupSize={groupSize} studio={studio} revision={revision} />,
           downloads: <OverviewDownloads studio={studio} progress={progress} operation={operation} onOpen={onOpenDownloads} /> }}
           onSave={onSaveLayout} />
       ) : (

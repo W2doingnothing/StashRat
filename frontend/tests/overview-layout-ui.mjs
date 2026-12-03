@@ -36,9 +36,10 @@ try {
     const settings = {
       theme: "light", accent: "#397863", privacy_mode: location.search.includes("private=1"),
       interface_style: new URLSearchParams(location.search).get("interface") || "classic",
+      overview_group_size: Number(localStorage.getItem("fixture-group-size") || 3),
       overview_layout: localStorage.getItem("fixture-overview-layout") || "",
     };
-    const samples = ["合成漫画", "合成图片", "合成电报", "另一张图片"].map((title, i) => ({
+    const samples = ["合成漫画", "合成图片", "合成电报", "另一张图片", ...Array.from({ length: 8 }, (_, i) => `图片 ${i}`)].map((title, i) => ({
       key: `local:${i + 1}`, source: "local", id: i + 1, title, library: library.name,
       kind: i === 0 ? "comic" : "image", platform: i === 2 ? "Telegram" : "本地导入",
     }));
@@ -57,10 +58,10 @@ try {
         total: payload.recent === false ? 0 : 1, offset: 0,
       });
       if (action === "resources") return ok({ resources: [resource], total: 1, offset: 0 });
-      if (action === "overview_random" && payload.limit === 1 && window.holdRotation) {
+      if (action === "overview_random" && payload.previous && window.holdRotation) {
         await new Promise(resolve => { window.releaseRotation = resolve; });
       }
-      if (action === "overview_random") return ok(samples.filter((item) => !(payload.exclude ?? []).includes(item.key)).slice(0, payload.limit));
+      if (action === "overview_random") return ok([...samples].sort((a, b) => Number(payload.previous?.includes(a.key) || false) - Number(payload.previous?.includes(b.key) || false)).slice(0, payload.limit));
       if (action === "overview_downloads") return ok({
         x: { completed: 2, paused: 1 }, x_ids: [], x_active: false,
         telegram: { states: { completed: 1, downloading: 2 }, speed: 1024, remaining: 122880, unknown: 0 },
@@ -68,6 +69,7 @@ try {
       if (action === "local_media_preview") return ok("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'/%3E");
       if (action === "settings") {
         Object.assign(settings, payload);
+        localStorage.setItem("fixture-group-size", settings.overview_group_size);
         localStorage.setItem("fixture-overview-layout", settings.overview_layout);
         return ok(settings);
       }
@@ -160,8 +162,8 @@ try {
   await page.waitForFunction(() => typeof window.releaseRotation === "function");
   assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
   await page.evaluate(() => { window.holdRotation = false; window.releaseRotation(); });
-  await cards.first().and(page.locator('[data-random-key="local:2"]')).waitFor();
-  assert.deepEqual(await keys(), ["local:2", "local:3", "local:4"]);
+  await cards.first().and(page.locator('[data-random-key="local:4"]')).waitFor();
+  assert.deepEqual(await keys(), ["local:4", "local:5", "local:6"]);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const preview = await cards.first().evaluate((node) => {
     const card = node.getBoundingClientRect();
@@ -171,12 +173,12 @@ try {
   assert.ok(preview.width > 0.97 && preview.height >= 0.75 && preview.height <= 0.9, JSON.stringify(preview));
   assert.ok(Math.abs(preview.aspect - 16 / 9) < 0.01);
   await page.clock.runFor(500);
-  const next = grid.getByRole("button", { name: "下一条", exact: true });
+  const next = grid.getByRole("button", { name: "下一组", exact: true });
   await next.dblclick();
-  await cards.first().and(page.locator('[data-random-key="local:3"]')).waitFor();
-  assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
+  await cards.first().and(page.locator('[data-random-key="local:1"]')).waitFor();
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
   await page.clock.runFor(16000);
-  assert.deepEqual(await keys(), ["local:3", "local:4", "local:1"]);
+  assert.deepEqual(await keys(), ["local:1", "local:2", "local:3"]);
   assert.equal(await grid.getByLabel("切换倒计时").textContent(), "15s");
   await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1&interface=studio&private=1`);
   await cards.nth(2).waitFor();
@@ -212,6 +214,21 @@ try {
   await page.reload();
   await grid.getByRole("button", { name: "进入合成库" }).waitFor();
   assert.deepEqual(await overviewModules(), [["libraries", "half"], ["recent", "full"], ...newModules]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  for (const size of [1, 9]) {
+    await page.locator(".sidebar").getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByLabel("随机收藏每组数量").selectOption(String(size));
+    await page.waitForFunction(size => Number(localStorage.getItem("fixture-group-size")) === size, size);
+    await page.reload();
+    await cards.nth(size - 1).waitFor();
+    assert.equal(await cards.count(), size);
+    const before = await keys();
+    await grid.getByRole("button", { name: "下一组", exact: true }).click();
+    await page.waitForFunction(first => document.querySelector("[data-random-key]")?.getAttribute("data-random-key") !== first, before[0]);
+    const after = await keys();
+    assert.equal(new Set(after).size, size);
+    assert.equal(after.filter(key => before.includes(key)).length, Math.max(0, size * 2 - 12));
+  }
   console.log("PASS classic and studio dashboard customization, selective data, layouts, transfer routing, privacy and narrow view");
 } finally {
   await browser?.close();
