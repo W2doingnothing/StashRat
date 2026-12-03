@@ -18,7 +18,7 @@ try {
   await page.addInitScript(() => {
     const library = { id: "main", name: "混合测试库", path: "F:\\Fixture", default: true, online: true, quota_bytes: 0 };
     const local = { id: 1, title: "本地合成图片", kind: "image", bytes: 100, tags: ["混合"],
-      libraries: ["main"], locations: [{ id: 1, state: "missing", managed: false, label: "fixture.png" }] };
+      libraries: ["main"], locations: [{ id: 1, state: "available", managed: false, label: "fixture.png" }] };
     const telegram = { ...local, id: 2, title: "电报合成图片", body: "电报合成正文",
       telegram: { content_id: 2, sent_at: 1767240000, channel: "样本频道", has_url: true, forward: null },
       telegram_items: [{ ...local, id: 2 }, { ...local, id: 30 }],
@@ -34,8 +34,8 @@ try {
         entry: { ...local, id: index + 4, title: `额外文件 ${index}`, tags: [] },
       })),
     ];
-    const snapshot = { version: "fixture", settings: { theme: "light", interface_style: "studio", accent: "#397863", privacy_mode: false },
-      library_cards: true, has_credentials: false, credential_error: "", libraries: [library],
+    const snapshot = { version: "fixture", settings: { theme: "light", interface_style: "studio", accent: "#397863", privacy_mode: !!sessionStorage.testSwitch },
+      library_cards: true, has_credentials: false, credential_error: "", libraries: sessionStorage.testSwitch ? [library, { ...library, id: "books", name: "漫画测试库", default: false }] : [library],
       default_library: "main", busy: false, tasks: [], total: 0, offset: 0,
       tag_options: [{ name: "混合", count: 3 }], counts: { all: 0, pending: 0, completed: 0, ignored: 0 },
     };
@@ -45,6 +45,13 @@ try {
       window.cardRequests.push({ action, p });
       if (action === "snapshot" || action === "bootstrap") return ok(snapshot);
       if (action === "poll") return ok({ events: [], busy: false });
+      if (action === "local_media_preview" || action === "preview") {
+        const id = p.id ?? p.job_id;
+        return ok("data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="180" height="120"><text y="20">${action}-${id}</text></svg>`));
+      }
+      if (action === "library_cards" && p.library_id === "books") {
+        return ok({ items: [{ type: "local", entry: { ...local, id: 40, kind: "comic", title: "测试漫画" } }], total: 1, offset: 0 });
+      }
       if (action === "library_cards") {
         const matches = rows.filter((row) => {
           const item = row.entry ?? row.task;
@@ -113,6 +120,33 @@ try {
   const requests = calls.filter(({ action }) => action === "library_cards").map(({ p }) => p);
   assert.deepEqual([...new Set(requests.filter(({ query }) => !query).map(({ offset }) => offset))], [0, 24]);
   assert.ok(requests.some(({ query, offset }) => query === "合成" && offset === 0));
+  // Exercise the actual sidebar navigation with privacy enabled.
+  await page.evaluate(() => { sessionStorage.testSwitch = "1"; });
+  await page.reload();
+  const sidebar = page.locator(".sidebar");
+  const expand = sidebar.getByRole("button", { name: "展开我的媒体库" });
+  await sidebar.locator(".studio-library-label").waitFor();
+  const openLibrary = async (name) => {
+    const shortcuts = sidebar.locator("#studio-library-shortcuts");
+    if (!(await shortcuts.isVisible())) await expand.click();
+    await shortcuts.getByTitle(name, { exact: true }).click();
+  };
+  const reads = (action, id) => page.evaluate(([action, id]) =>
+    window.cardRequests.filter(c => c.action === action && (c.p.id ?? c.p.job_id) === id).length, [action, id]);
+  const assertImage = async (action, id) => {
+    const image = grid.locator(`img.privacy-blurred[src*="${action}-${id}%3C"]`).first();
+    await image.waitFor();
+    assert.equal(await reads(action, id), 1, `${action} ${id} should only be read once`);
+  };
+  for (let visit = 0; visit < 2; visit++) {
+    await openLibrary("混合测试库");
+    await assertImage("local_media_preview", 2);
+    await assertImage("preview", 3);
+    await cards.nth(2).scrollIntoViewIfNeeded();
+    await assertImage("local_media_preview", 1);
+    await openLibrary("漫画测试库");
+    await assertImage("local_media_preview", 40);
+  }
   assert.deepEqual(errors, []);
   console.log("PASS mixed library keeps Telegram, X and local in one grid with shared pagination and search");
 } finally {

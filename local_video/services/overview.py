@@ -19,7 +19,7 @@ def random_media(store, libraries, collection, limit, excluded):
             GROUP BY tweet_id,media_id,media_type ORDER BY RANDOM() LIMIT 32
             """, tuple(outputs)).fetchall()
         local_rows = store.db.execute(f"""
-            SELECT e.id,e.kind,e.title,e.display_title, MIN(m.library) library,
+            SELECT e.id,e.digest,e.kind,e.title,e.display_title, MIN(m.library) library,
                    EXISTS(SELECT 1 FROM telegram_saved t WHERE t.entry=e.id) telegram
             FROM local_memberships m JOIN local_entries e ON e.id=m.entry
             WHERE m.library IN ({','.join('?' for _ in names)}) GROUP BY e.id
@@ -34,7 +34,7 @@ def random_media(store, libraries, collection, limit, excluded):
     for row in local_rows:
         key = f"local:{row['id']}"
         if key not in excluded:
-            candidates.append((dict(key=key, id=row['id'], source='local', kind=row['kind'],
+            candidates.append((dict(key=key, id=row['id'], source='local', kind=row['kind'], preview_version=row['digest'],
                                     title=(row['display_title'] or row['title'])[:160],
                                     library=names[row['library']], platform='Telegram' if row['telegram'] else '本地导入'), None))
     random.shuffle(candidates)

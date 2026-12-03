@@ -1,3 +1,4 @@
+import { useThumbnail } from "./useThumbnail";
 import { DownloadQueue, DownloadSourcePanel, TaskStatus } from "./DownloadQueue";
 import "./studio.css";
 import { useMasonry } from "./Masonry";
@@ -99,7 +100,6 @@ import {
   Avatar,
   OperationStatus,
   LibraryCover,
-  enqueuePreview,
 } from "./Collections";
 type Page =
   "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings";
@@ -143,7 +143,6 @@ const representative = (rows: Media[]) =>
   rows.find((m) => m.state === "downloading") ||
   rows.find((m) => m.state !== "completed") ||
   rows[0];
-const previewCache = new Map<string, string>();
 function Thumbnail({
   media,
   tweet,
@@ -165,8 +164,10 @@ function Thumbnail({
 }) {
   const { hidden, reveal } = usePrivateReveal(String(media.id));
   const stackReady = useStackPreviewReady();
-  const [image, setImage] = useState<string | null>(null),
-    [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const { image, failed, onError } = useThumbnail("x", media.id, {
+    available: desktop, visible, version: media.state === "completed" ? "saved" : "remote",
+  });
   const [dimensions, setDimensions] = useState<[number, number] | null>(null);
   useEffect(() => setDimensions(null), [media.id]);
   const [previewWidth, previewHeight] = dimensions || [
@@ -189,34 +190,7 @@ function Thumbnail({
     observer.observe(element.current);
     return () => observer.disconnect();
   }, [media.id]);
-  useEffect(() => {
-    let mounted = true;
-    const key = media.id + ":" + media.state;
-    if (!desktop || !visible) return;
-    const cached = previewCache.get(key);
-    if (cached) {
-      setImage(cached);
-      return;
-    }
-    void enqueuePreview(async () => {
-      if (!mounted) return;
-      const image = await call<string | null>("preview", { job_id: media.id });
-      if (image) {
-        previewCache.set(key, image);
-        if (previewCache.size > 200)
-          previewCache.delete(previewCache.keys().next().value!);
-      }
-      if (mounted) {
-        setImage(image);
-        if (!image) stackReady?.();
-      }
-    }).catch(() => {
-      if (mounted) stackReady?.();
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [media.id, media.state, stackReady, visible]);
+  useEffect(() => { if (failed) stackReady?.(); }, [failed, stackReady]);
   const percent =
     media.state === "completed"
       ? 100
@@ -289,7 +263,7 @@ function Thumbnail({
               ]);
           }}
           onError={stackReady ? () => {
-            setImage(null);
+            onError();
             stackReady();
           } : undefined}
           src={image || art(tweet.demoColor || "gold", index)}

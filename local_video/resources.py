@@ -65,7 +65,7 @@ class Resources:
         for lib in memberships:
             choices = [r for r in paths if r['owner'] == lib] or paths[:1]
             for row in choices or [None]:
-                locations.append(dict(id=-identifier,local_entry=identifier,local_location=row['id'] if row else None,
+                locations.append(dict(id=-identifier,local_entry=identifier,preview_version=e['digest'],local_location=row['id'] if row else None,
                     library_id=lib,output=libraries[lib],filename=Path(row['path']).name if row else e['title'],
                     media_id=str(identifier),media_type=e['kind'],extension=e['extension'],bytes=e['bytes'],
                     state='completed' if row else 'missing',quality='原件',width=0,height=0,error='',verification=''))
@@ -136,9 +136,11 @@ class Resources:
             if not entries:return {'resources':[],'total':total,'offset':offset}
             ids=[r['id'] for r in entries]
             locations_scope,location_args=self._scope(outputs)
+            preview_version = 'le.digest' if libraries else 'NULL'
+            local_join = ' LEFT JOIN local_entries le ON le.id=ts.entry' if libraries else ''
             rows=self.db.execute('SELECT l.*,v.media_id,v.quality,v.extension,v.width,v.height,'
-                'ts.entry local_entry,ts.local_location,ts.library,ts.url'+self._base()+
-                ' LEFT JOIN telegram_saved ts ON ts.model_location=l.id WHERE '+locations_scope+
+                f'{preview_version} preview_version,ts.entry local_entry,ts.local_location,ts.library,ts.url'+self._base()+
+                ' LEFT JOIN telegram_saved ts ON ts.model_location=l.id'+local_join+' WHERE '+locations_scope+
                 ' AND m.id IN ('+','.join('?' for _ in ids)+') ORDER BY v.width*v.height DESC,l.bytes DESC,l.id DESC',[*location_args,*ids]).fetchall()
             by_media={}
             for row in rows:by_media.setdefault(row['media_id'],[]).append(row)
@@ -155,7 +157,7 @@ class Resources:
                     filename=Path(r['local_path']).name if r['local_path'] else f"{entry['message_id']}_{entry['media_id']}.{r['extension']}"
                     item = dict(id=r['legacy_job_id'] if r['legacy_job_id'] is not None else -r['id'],media_id=entry['media_id'],media_type=entry['media_type'],extension=r['extension'],state=r['state'],error=r['error'],bytes=r['bytes'],width=r['width'],height=r['height'],quality=r['quality'],output=r['output'],verification=r['verification'],filename=filename)
                     if r['local_entry']:
-                        item.update(local_entry=r['local_entry'], local_location=r['local_location'],
+                        item.update(local_entry=r['local_entry'], preview_version=r['preview_version'], local_location=r['local_location'],
                                     library_id=r['library'], has_source=bool(r['url']), content_id=entry['content_id'])
                     locations.append(item)
                     if local_tags and r['local_entry']:

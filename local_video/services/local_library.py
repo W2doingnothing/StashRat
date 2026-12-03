@@ -690,7 +690,18 @@ class LocalLibraryService:
                 if self.collection.state(row) != 'available':
                     continue
                 try:
-                    return self.data_image(read_page(Path(row['path']), p['page_id'], size))
+                    path = Path(row['path'])
+                    page = p['page_id']
+                    if not p.get('thumbnail'):
+                        return self.data_image(read_page(path, page, size))
+                    source = selected_path(path / page) if path.is_dir() else path
+                    if path.is_dir() and path not in source.parents:
+                        continue
+                    token = f"comic-page-v1:{entry['digest']}:{page}:{file_signature(source)}"
+                    key = sha256(token.encode()).hexdigest()
+                    image = self.local_preview_cache().load_generated(
+                        key, lambda: read_page(path, page, size), self.runtime.cancel, size)
+                    return self.data_image(image)
                 except (OSError, ValueError):
                     continue
         raise ValueError('漫画页面无法读取，文件可能已移动或发生变化')

@@ -1,3 +1,4 @@
+import { useThumbnail } from "./useThumbnail";
 import { BookOpen, ChevronRight, Film, Image } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, desktop } from "./api";
@@ -10,6 +11,7 @@ import { usePrivateReveal } from "./Privacy";
 import "./overview-media.css";
 
 type Card = {
+  preview_version?: string;
   key: string;
   id: number;
   source: "x" | "local";
@@ -23,15 +25,9 @@ const grace = 4000;
 const names = { video: "视频", image: "图片", comic: "漫画" };
 
 function Thumbnail({ item, hidden, studio }: { item: Card; hidden: boolean; studio: boolean }) {
-  const [image, setImage] = useState("");
-  useEffect(() => {
-    let live = true;
-    const promise = item.source === "local"
-      ? call<string | null>("local_media_preview", { id: item.id })
-      : call<string | null>("preview", { job_id: item.id });
-    void promise.then((src) => { if (live && src) setImage(src); }).catch(() => {});
-    return () => { live = false; };
-  }, [item.id, item.source]);
+  const { image } = useThumbnail(item.source, item.id, {
+    version: item.source === "x" ? "saved" : item.preview_version,
+  });
   const Icon = item.kind === "comic" ? BookOpen : item.kind === "video" ? Film : Image;
   const n = Math.abs(item.id) % 3;
   const preview = image || (!desktop && studio ? art(["gold", "sea", "night"][n], n) : "");

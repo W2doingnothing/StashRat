@@ -1,3 +1,4 @@
+import { useThumbnail } from "./useThumbnail";
 import { PhotoViewer } from "./PhotoViewer";
 import {
   BookOpen,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { call } from "./api";
-import { enqueuePreview } from "./Collections";
+import { enqueuePreview } from "./thumbnailCache";
 import { ComicReader } from "./ComicReader";
 import { TagPickerButton } from "./TagPicker";
 import { ContinuousFooter, useContinuousPages } from "./ContinuousPages";
@@ -37,6 +38,7 @@ type Location = {
 };
 type TelegramForward = { id: string; title: string; url: string; avatar_key: string };
 type Entry = {
+  preview_version?: string;
   id: number;
   title: string;
   body?: string;
@@ -559,28 +561,28 @@ export function LocalImportDialog({
 
 function LocalPreview({
   item,
-  revision,
   open,
   label,
   managing = false,
   continuous = false,
 }: {
   item: Entry;
-  revision: number;
   open: () => void;
   label: string;
   managing?: boolean;
   continuous?: boolean;
 }) {
   const preview = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [image, setImage] = useState("");
+  const [visible, setVisible] = useState<boolean | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number>();
   const { hidden, reveal } = usePrivateReveal(`local-${item.id}`);
   const stackReady = useStackPreviewReady();
   const available = item.locations.some(
     (location) => location.state === "available",
   );
+  const { image, failed, onError } = useThumbnail("local", item.id, {
+    available, visible, version: item.preview_version, unloadOffscreen: continuous,
+  });
   const Icon =
     item.kind === "video" ? Film : item.kind === "comic" ? BookOpen : Image;
   useEffect(() => {
@@ -601,33 +603,8 @@ function LocalPreview({
     return () => observer.disconnect();
   }, [continuous]);
   useEffect(() => {
-    if (!visible || !available) {
-      setImage("");
-      if (!available && visible) stackReady?.();
-      return;
-    }
-    let alive = true;
-    void enqueuePreview(() =>
-      alive
-        ? call<string | null>("local_media_preview", { id: item.id })
-        : Promise.resolve(null),
-    )
-      .then((src) => {
-        if (alive) {
-          setImage(src || "");
-          if (!src) stackReady?.();
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setImage("");
-          stackReady?.();
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [visible, available, item.id, revision, stackReady]);
+    if ((visible && !available) || failed) stackReady?.();
+  }, [visible, available, failed, stackReady]);
   return (
     <div
       ref={preview}
@@ -649,7 +626,7 @@ function LocalPreview({
               setAspectRatio(currentTarget.naturalWidth / currentTarget.naturalHeight);
           }}
           onError={() => {
-            setImage("");
+            onError();
             stackReady?.();
           }}
         />
@@ -706,7 +683,6 @@ function ForwardedChannel({ forward }: { forward: TelegramForward }) {
 
 function LocalCard({
   item,
-  revision,
   open,
   details,
   openSource,
@@ -714,7 +690,6 @@ function LocalCard({
   continuous,
 }: {
   item: LocalRow;
-  revision: number;
   open: (member: Entry) => void;
   details: (member: Entry) => void;
   openSource: () => void;
@@ -816,7 +791,7 @@ function LocalCard({
             <LocalPreview
               key={previews[index].id}
               item={previews[index]}
-              revision={revision}
+
               open={() => previews[index].locations.some((location) => location.state === "available")
                 ? open(previews[index]) : details(previews[index])}
               label={previews[index].kind === "video" ? "播放视频" : archive ? "打开图片" : "打开集合"}
@@ -828,7 +803,7 @@ function LocalCard({
       ) : (
         <LocalPreview
           item={item}
-          revision={revision}
+
           open={() => (isAvailable ? open(item) : details(item))}
           label={item.kind === "video" ? "播放视频" : kindLabel[item.kind] + " · 打开"}
           managing={!!management}
@@ -1613,7 +1588,7 @@ export function LocalLibrary({
           <LocalCard
             key={rowKey(row.entry)}
             item={row.entry}
-            revision={revision}
+
             open={(member) => {
               const playable = member.kind === "video" &&
                 member.locations.some((location) => location.state === "available");

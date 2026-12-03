@@ -1,3 +1,5 @@
+import { enqueuePreview } from "./thumbnailCache";
+import { useThumbnail } from "./useThumbnail";
 import { useState, useEffect, useRef } from "react";
 import type { Library, Tweet, Operation } from "./types";
 import { call } from "./api";
@@ -9,23 +11,6 @@ import { ChevronRight, ImagePlus, LayoutGrid, List, Pencil, Plus, ScanLine } fro
 import { ProtectedImage } from "./Privacy";
 import { TagPickerButton } from "./TagPicker";
 import "./collections.css";
-let workers = 0;
-const jobs: Array<() => void> = [];
-export function enqueuePreview<T>(work: () => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const run = () => {
-      workers++;
-      work()
-        .then(resolve, reject)
-        .finally(() => {
-          workers--;
-          jobs.shift()?.();
-        });
-    };
-    if (workers < 2) run();
-    else jobs.push(run);
-  });
-}
 const avatars = new Map<string, string | null>();
 const avatarPending = new Map<string, Promise<string | null>>();
 export function Avatar({
@@ -253,22 +238,10 @@ export function TagFilters({
   );
 }
 export function LibraryCover({ library }: { library: Library }) {
-  const [image, setImage] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    setImage(null);
-    if (library.cover?.kind === "image")
-      void enqueuePreview(() =>
-        call<string | null>("cover", { id: library.id }),
-      )
-        .then((v) => {
-          if (alive) setImage(v);
-        })
-        .catch(() => null);
-    return () => {
-      alive = false;
-    };
-  }, [library.id, library.cover?.kind, library.cover?.value]);
+  const { image } = useThumbnail("cover", library.id, {
+    available: library.cover?.kind === "image",
+    version: library.cover?.value,
+  });
   return (
     <div className="collection-cover">
       {image ? (

@@ -155,8 +155,17 @@ class LocalLibraryTests(unittest.TestCase):
         order = [p['id'] for p in reversed(state['pages'])]
         self.call('local_comic_update',id=key,order=order,cover=order[1],spread=True,rtl=True)
         self.call('local_comic_update',id=key,page=1)
+        before_restart = self.call('local_media_preview',id=key)
         self.assertTrue(self.service._close())
         self.service = self.new_service()
+        with patch('local_video.services.local_library.read_page', side_effect=AssertionError('archive reopened')):
+            self.assertEqual(self.call('local_media_preview',id=key), before_restart)
+        self.call('local_comic_update',id=key,cover=order[0])
+        from local_video.local_import_files import read_page
+        with patch('local_video.services.local_library.read_page', wraps=read_page) as read:
+            self.assertTrue(self.call('local_media_preview',id=key))
+            self.assertEqual(read.call_args.args[1],order[0])
+        self.call('local_comic_update',id=key,cover=order[1])
         state = self.call('local_comic_get',id=key)
         self.assertEqual([p['id'] for p in state['pages']],order)
         self.assertEqual((state['page'],state['spread'],state['rtl'],state['cover']),(1,True,True,order[1]))

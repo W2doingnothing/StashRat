@@ -1,9 +1,10 @@
+import { useThumbnail } from "./useThumbnail";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ChevronRight, Film, FolderOpen, Image } from "lucide-react";
 import { call, desktop } from "./api";
 import { usePlayback } from "./Playback";
 import type { Library, Media, Resource, ResourcePage } from "./types";
-import { enqueuePreview, LibraryCover } from "./Collections";
+import { LibraryCover } from "./Collections";
 import { ContinuousFooter, useContinuousPages } from "./ContinuousPages";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
@@ -19,7 +20,6 @@ import "./resources.css";
 import { ComicReader } from "./ComicReader";
 export type ResourceKind = "all" | "video" | "image" | "comic";
 type Overview = ResourcePage & { video_count?: number; image_count?: number; comic_count?: number };
-const previews = new Map<string, string>();
 function recentDate(timestamp: number) {
   const added = new Date(timestamp * 1000);
   const today = new Date();
@@ -65,53 +65,25 @@ function ResourceTile({
   onOpen: () => void;
   continuous?: boolean;
 }) {
-  const [image, setImage] = useState<string | null>(null);
-  const previewKey = resource.key + ":" + media.id;
+  const [visible, setVisible] = useState<boolean | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
   const { hidden, reveal } = usePrivateReveal(resource.key + media.id);
+  const { image } = useThumbnail(media.local_entry ? "local" : "x", media.local_entry || media.id, {
+    version: media.local_entry ? media.preview_version : "saved", available: desktop && media.state === "completed", visible, unloadOffscreen: continuous,
+  });
   useEffect(() => {
-    let alive = true;
-    let visible = false;
-    let sequence = 0;
-    setImage(null);
     if (!desktop) return;
-    function loadPreview() {
-      const version = ++sequence;
-      void enqueuePreview(async () => {
-        if (!alive || !visible || version !== sequence) return;
-        const value =
-          previews.get(previewKey) ||
-          (await (media.local_entry
-            ? call<string | null>("local_media_preview", { id: media.local_entry })
-            : call<string | null>("preview", { job_id: media.id })));
-        if (value) {
-          previews.set(previewKey, value);
-          if (previews.size > 200)
-            previews.delete(previews.keys().next().value!);
-        }
-        if (alive && visible && version === sequence) setImage(value || null);
-      }).catch(() => null);
-    }
     if (!window.IntersectionObserver) {
-      visible = true;
-      loadPreview();
-      return () => { alive = false; };
+      setVisible(true);
+      return;
     }
     const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      if (!visible) {
-        if (continuous) setImage(null);
-        return;
-      }
-      if (!continuous) observer.disconnect();
-      loadPreview();
+      setVisible(entry.isIntersecting);
+      if (entry.isIntersecting && !continuous) observer.disconnect();
     }, continuous ? { rootMargin: "250px" } : undefined);
     if (ref.current) observer.observe(ref.current);
-    return () => {
-      alive = false;
-      observer.disconnect();
-    };
-  }, [previewKey, media.id, media.local_entry, continuous]);
+    return () => observer.disconnect();
+  }, [continuous]);
   return (
     <button
       ref={ref}

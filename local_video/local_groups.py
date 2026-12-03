@@ -96,7 +96,7 @@ class LocalGroups:
 
     def telegram_card(self, library, content):
         rows = self.collection.rows("""
-            SELECT e.id,e.title,e.display_title,e.body,e.kind,e.bytes,e.added,
+            SELECT e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added,
                    CASE WHEN e.text_edited THEN e.body ELSE c.text END message_body
             FROM telegram_saved t JOIN model_variants v ON v.id=t.variant
             JOIN model_media mm ON mm.id=v.media_id JOIN model_contents c ON c.id=mm.content_id
@@ -116,12 +116,12 @@ class LocalGroups:
 
     def card(self, library, identifier, grouped):
         if not grouped:
-            rows = self.collection.rows('SELECT id,title,display_title,body,kind,bytes,added FROM local_entries WHERE id=?',
+            rows = self.collection.rows('SELECT id,digest preview_version,title,display_title,body,kind,bytes,added FROM local_entries WHERE id=?',
                                         (identifier,))
             return self.collection.describe(rows,library)[0]
         group = self.group(library,identifier)
         rows = self.collection.rows("""
-            SELECT e.id,e.title,e.display_title,e.body,e.kind,e.bytes,e.added FROM local_group_items gi
+            SELECT e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added FROM local_group_items gi
             JOIN local_entries e ON e.id=gi.entry WHERE gi.group_id=? ORDER BY gi.position
             """,(identifier,))
         items = self.collection.describe(rows,library)

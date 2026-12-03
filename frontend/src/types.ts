@@ -80,6 +80,7 @@ export type Library = {
 };
 export type Media = {
   local_entry?: number;
+  preview_version?: string;
   local_location?: number;
   content_id?: number;
   library_id?: string;

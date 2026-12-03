@@ -85,7 +85,10 @@ class PreviewCache:
             from .runner import destination_for
             local = destination_for(row)
             if local.is_file() and not local.is_symlink():
-                return read_image(local, size=size)
+                stamp = local.stat()
+                token = f"saved-image-v1:{local}:{stamp.st_ino}:{stamp.st_size}:{stamp.st_mtime_ns}:{size}"
+                key = hashlib.sha256(token.encode()).hexdigest()
+                return self.load_generated(key, lambda: read_image(local, size=size), cancel, size)
         url = thumbnail_url(row.get('preview_url', ''))
         key = hashlib.sha256(url.encode()).hexdigest()
         return self.load_raster(key, lambda: url, proxy, cancel, size)

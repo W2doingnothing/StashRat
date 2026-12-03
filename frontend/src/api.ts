@@ -1,3 +1,4 @@
+import { invalidateThumbnail } from "./thumbnailCache";
 import { validEmoji } from "./EmojiPicker";
 import { defaultAppIcon } from "./app-icons";
 import type {
@@ -32,6 +33,9 @@ export async function call<T = unknown>(
   const bridge = desktop ? await desktopBridge() : demo;
   const result = await bridge.call(action, payload);
   if (!result.ok) throw Error(result.error || "操作失败");
+  if (action === "clear_previews") invalidateThumbnail();
+  if (action === "local_comic_update" && ("order" in payload || "cover" in payload || payload.custom_cover))
+    invalidateThumbnail(`local:${payload.id}:`);
   return result.data as T;
 }
 function initial(): Snapshot {
@@ -103,7 +107,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.29 原型",
+    version: "0.8.30 原型",
     operation: null,
     settings: {
       confirm_removal: true,

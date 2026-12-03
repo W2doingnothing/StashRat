@@ -350,6 +350,6 @@ class LocalCollection:
         total = self.one('SELECT COUNT(*) n' + base, args)['n']
         limit = min(60, max(1, limit))
         offset = min(max(0, offset), max(0, (total-1)//limit)*limit)
-        rows = self.rows('SELECT e.id,e.title,e.display_title,e.body,e.kind,e.bytes,e.added' + base +
+        rows = self.rows('SELECT e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added' + base +
                          ' ORDER BY e.added DESC,e.id DESC LIMIT ? OFFSET ?', [*args, limit, offset])
         return dict(items=self.describe(rows, library), total=total, offset=offset)
