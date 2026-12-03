@@ -24,6 +24,7 @@ try {
   await page.addInitScript(() => {
     const library = {
       id: "fixture", name: "合成库", path: "F:\\Synthetic", quota_bytes: 0,
+      cover: { kind: "image", value: "fixture-cover" },
       used_bytes: 12, disk_total: 100, disk_free: 88, default: true, online: true,
       video_count: 1, image_count: 0, media_count: 1, message_count: 1,
     };
@@ -70,7 +71,7 @@ try {
         x: { completed: 2, paused: 1 }, x_ids: [], x_active: false,
         telegram: { states: { completed: 1, downloading: 2 }, speed: 1024, remaining: 122880, unknown: 0 },
       });
-      if (action === "local_media_preview") return ok("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'/%3E");
+      if (action === "cover" || action === "local_media_preview") return ok("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'/%3E");
       if (action === "settings") {
         Object.assign(settings, payload);
         localStorage.setItem("fixture-group-size", settings.overview_group_size);
@@ -212,12 +213,40 @@ try {
   assert.equal(recentBox.y, libraryBox.y);
   assert.ok(recentBox.width > libraryBox.width);
   assert.ok(await cards.nth(1).locator("img.privacy-blurred").isVisible());
+  const coverRow = grid.locator(".overview-library-row").first();
+  const coverButton = coverRow.getByRole("button", { name: "显示封面", exact: true });
+  await coverButton.waitFor();
+  const coverBox = await coverButton.boundingBox();
+  const eyeBox = await coverButton.locator("svg").boundingBox();
+  assert.ok(coverBox.width === 40 && eyeBox.width >= 15 && eyeBox.width <= 17);
+  assert.ok(Math.abs(coverBox.x + 20 - eyeBox.x - eyeBox.width / 2) < 1);
+  assert.ok(await coverButton.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), "the entry navigation must not intercept the cover");
+  await coverButton.press("Space");
+  await coverRow.locator("img:not(.privacy-blurred)").waitFor();
+  assert.ok(await grid.isVisible());
+  await cards.nth(1).getByRole("button", { name: "显示预览" }).locator("svg.lucide-eye").waitFor();
+  const maskedCaption = await cards.nth(1).locator(".overview-media-caption").boundingBox();
+  assert.equal(await cards.nth(1).locator(".overview-media-caption").innerText(), "");
+
   await cards.nth(1).click();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await cards.nth(1).getByText("合成图片").waitFor();
+  assert.equal((await cards.nth(1).locator(".overview-media-caption").boundingBox()).height, maskedCaption.height);
   await cards.nth(1).click();
   await page.getByRole("dialog", { name: "图片预览" }).waitFor();
   await page.keyboard.press("Escape");
+  const privateGroup = cards.nth(2);
+  await privateGroup.getByRole("button", { name: "显示预览" }).press("Enter");
+  await privateGroup.getByText("来自同一条消息的正文").waitFor();
+  await privateGroup.getByRole("button", { name: "下一个预览" }).click();
+  await privateGroup.getByText("2 / 2", { exact: true }).waitFor();
+  await privateGroup.getByRole("button", { name: "显示预览" }).waitFor();
+  await privateGroup.getByRole("button", { name: "上一个预览" }).click();
+  await privateGroup.getByText("1 / 2", { exact: true }).waitFor();
+  await privateGroup.getByRole("button", { name: "显示预览" }).waitFor();
   for (const source of ["X", "Telegram"]) {
     await grid.getByRole("button", { name: `打开 ${source} 下载任务` }).click();
     await page.getByRole("group", { name: "下载来源" }).getByRole("button", { name: source, pressed: true }).waitFor();

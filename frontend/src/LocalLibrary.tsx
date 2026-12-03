@@ -21,7 +21,7 @@ import { LibraryCard, LibraryCardSource } from "./LibraryCard";
 import { usePlayback } from "./Playback";
 import { useMasonry } from "./Masonry";
 import { bytes } from "./Preferences";
-import { PrivateText, usePrivateReveal } from "./Privacy";
+import { RevealIcon, PrivateText, usePrivateReveal } from "./Privacy";
 import type { Library, Payload, Tweet } from "./types";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
@@ -638,13 +638,14 @@ function LocalPreview({
         <button
           type="button"
           className="local-preview-open"
+          title={hidden ? "显示预览" : undefined}
           aria-label={hidden ? "显示预览" : label}
           onClick={() => (hidden ? reveal() : open())}
         />
       )}
       {hidden && (managing
-        ? <button type="button" className="privacy-hint local-preview-reveal" onClick={reveal}>点击显示</button>
-        : <span className="privacy-hint">点击显示</span>)}
+        ? <button type="button" className="local-preview-reveal" title="显示预览" aria-label="显示预览" onClick={reveal}><RevealIcon /></button>
+        : <RevealIcon />)}
       {!available && <span className="local-preview-state">不可用</span>}
     </div>
   );

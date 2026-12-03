@@ -384,9 +384,16 @@ try {
   assert.ok(Math.abs(forwardingCard.width - albumCard.width) < 1);
   assert.equal(await album.locator(".media-stack").count(), 0);
   await photo.locator(".telegram-thumbnail img").waitFor();
-  await video.getByRole("button", { name: "显示封面" }).click();
+  await video.getByRole("button", { name: "显示预览" }).click();
   assert.equal(await video.getByRole("img", { name: "媒体预览图" }).isVisible(), true);
-  assert.equal(await photo.getByRole("img", { name: "已模糊的封面" }).isVisible(), true);
+  assert.ok(await photo.locator("img.privacy-blurred").isVisible());
+  assert.ok(await photo.getByRole("button", { name: "显示预览" }).locator("svg.lucide-eye").isVisible());
+  await forwarded.scrollIntoViewIfNeeded();
+  const avatar = forwarded.getByRole("button", { name: "显示头像" });
+  await avatar.locator("svg.lucide-eye").waitFor();
+  await avatar.press("Enter");
+  await forwarded.getByRole("img", { name: "转发来源头像" }).waitFor();
+  assert.ok(await photo.locator("img.privacy-blurred").isVisible());
   await page.setViewportSize({ width: 530, height: 950 });
   assert.equal(await album.locator(".media-grid [data-media-key]").count(), 2);
   await page.setViewportSize({ width: 1320, height: 950 });

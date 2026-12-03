@@ -72,7 +72,7 @@ try {
   for (const name of ["编辑信息", "封面 混合测试库", "扫描新增"]) {
     assert.ok(await library.getByRole("button", { name, exact: true }).isVisible());
   }
-  const entry = library.getByRole("button", { name: "进入混合测试库" });
+  const entry = library.locator(".collection-entry").filter({ has: page.getByRole("button", { name: "进入混合测试库" }) });
   for (const width of [1350, 780, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await entry.evaluate((element) => {

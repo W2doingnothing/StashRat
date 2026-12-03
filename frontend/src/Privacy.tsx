@@ -1,3 +1,4 @@
+import { Eye } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -38,54 +39,36 @@ export function usePrivateReveal(resource = "") {
     hidden:
       enabled && (revealed?.epoch !== epoch || revealed?.resource !== resource),
     reveal: () => setRevealed({ epoch, resource }),
+    conceal: () => setRevealed(null),
   };
 }
 export function usePrivacyMode() {
   return useContext(PrivacyContext).enabled;
 }
+export function RevealIcon() {
+  return <span className="privacy-hint" aria-hidden="true"><Eye /></span>;
+}
+
 export function ProtectedImage({
-  src,
-  alt,
-  className = "",
-  onLoad,
-  onError,
+  src, alt, revealLabel = "显示封面", className = "", onLoad, onError,
 }: {
   src: string;
   alt: string;
+  revealLabel?: string;
   className?: string;
   onLoad?: (image: HTMLImageElement) => void;
   onError?: () => void;
 }) {
   const { hidden, reveal } = usePrivateReveal(src);
   return (
-    <span
-      className="protected-image"
-      role={hidden ? "button" : undefined}
-      tabIndex={hidden ? 0 : undefined}
-      aria-label={hidden ? "显示封面" : undefined}
-      onClick={(e) => {
-        if (hidden) {
-          e.preventDefault();
-          e.stopPropagation();
-          reveal();
-        }
-      }}
-      onKeyDown={(e) => {
-        if (hidden && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          e.stopPropagation();
-          reveal();
-        }
-      }}
-    >
-      <img
-        src={src}
-        alt={hidden ? "已模糊的封面" : alt}
+    <span className="protected-image">
+      <img src={src} alt={hidden ? "" : alt}
         className={className + (hidden ? " privacy-blurred" : "")}
-        onLoad={(event) => onLoad?.(event.currentTarget)}
-        onError={onError}
-      />
-      {hidden && <span className="privacy-hint">显示封面</span>}
+        onLoad={(event) => onLoad?.(event.currentTarget)} onError={onError} />
+      {hidden && <button type="button" className="privacy-reveal-area" aria-label={revealLabel}
+        title={revealLabel} onClick={(event) => { event.stopPropagation(); reveal(); }}>
+        <RevealIcon />
+      </button>}
     </span>
   );
 }

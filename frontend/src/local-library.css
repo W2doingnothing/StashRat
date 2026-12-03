@@ -193,7 +193,14 @@
 }
 
 .local-preview > .local-preview-reveal {
-  pointer-events: auto;
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  z-index: 2;
+  border: 0;
+  background: transparent;
 }
 
 .local-preview-kind,

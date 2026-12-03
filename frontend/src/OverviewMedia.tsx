@@ -9,7 +9,7 @@ import { PhotoViewer } from "./PhotoViewer";
 import { usePlayback } from "./Playback";
 import { LibraryCard, LibraryCardSource } from "./LibraryCard";
 import { MediaStack, useStackPreviewReady } from "./MediaStack";
-import { usePrivacyMode, usePrivateReveal } from "./Privacy";
+import { RevealIcon, usePrivacyMode, usePrivateReveal } from "./Privacy";
 import "./overview-media.css";
 
 type Member = {
@@ -42,10 +42,11 @@ function Thumbnail({ item, hidden, studio, onOpen }: {
   const preview = image || (!desktop && studio ? art(["gold", "sea", "night"][n], n) : "");
   useEffect(() => { if (!preview && failed) ready?.(); }, [preview, failed, ready]);
   return <button type="button" className="overview-media-thumbnail" onClick={onOpen}
-    aria-label={hidden ? "点击显示媒体" : `打开${names[item.kind]}`}>
+    title={hidden ? "显示预览" : undefined} aria-label={hidden ? "显示预览" : `打开${names[item.kind]}`}>
     {preview ? <img src={preview} alt="" className={hidden ? "privacy-blurred" : undefined}
       onLoad={event => ready?.(event.currentTarget)} onError={() => { onError(); ready?.(); }} /> : <Icon size={30} />}
-    <span>{studio && <Icon size={12} aria-hidden="true" />}{names[item.kind]}</span>
+    {hidden && <RevealIcon />}
+    <span className="overview-media-kind">{studio && <Icon size={12} aria-hidden="true" />}{names[item.kind]}</span>
   </button>;
 }
 
@@ -57,18 +58,19 @@ function RandomCard({ item, first, seconds, studio, onOpen }: {
   const index = slot % members.length;
   const active = members[index];
   const privateMode = usePrivacyMode();
-  const { hidden, reveal } = usePrivateReveal(`${item.key}:${active.id}`);
-  const caption = hidden ? "点击显示媒体" : item.body?.trim() || active.title;
+  const { hidden, reveal, conceal } = usePrivateReveal(`${item.key}:${active.id}`);
+  const caption = item.body?.trim() || active.title;
   const activate = () => hidden ? reveal() : onOpen(active);
   const source = item.platform === "Telegram" ? "telegram" : item.source;
   return <LibraryCard source={source} className="overview-media-card" data-random-key={item.key}>
-    <MediaStack count={members.length} index={index} onChange={setSlot} preloadAdjacent
+    <MediaStack count={members.length} index={index} onChange={next => { conceal(); setSlot(next); }} preloadAdjacent
       render={i => <Thumbnail key={members[i].id} item={members[i]} studio={studio}
         hidden={i === index ? hidden : privateMode} onOpen={activate} />} />
     {first && <span className="overview-media-countdown" aria-label="切换倒计时">{seconds}s</span>}
-    <button type="button" className="overview-media-caption" onClick={activate}>
-      <strong>{caption}</strong>
-    </button>
+    {hidden ? <div className="overview-media-caption private-caption" aria-hidden="true" /> :
+      <button type="button" className={"overview-media-caption" + (privateMode ? " private-caption" : "")} onClick={activate}>
+        <strong>{caption}</strong>
+      </button>}
     <footer className="library-media-card-footer"><LibraryCardSource source={source} /><small>{active.library}</small></footer>
   </LibraryCard>;
 }

@@ -295,16 +295,12 @@ export function Collections({
       <div className="collections-grid" data-view={view}>
         {libraries.map((l) => (
           <article className="collection-card" key={l.id}>
-            <button
-              className="collection-entry"
-              aria-label={"进入" + l.name}
-              onClick={() => onEnter(l.id)}
-            >
+            <div className="collection-entry">
               <LibraryCover library={l} />
-              <h3>
+              <h3><button type="button" className="library-enter" aria-label={"进入" + l.name} onClick={() => onEnter(l.id)}>
                 <span className={l.emoji ? undefined : "collection-default-emoji"}>{l.emoji || "📁"} </span>{l.name} {l.default && <small>默认库</small>} <ChevronRight size={15} aria-hidden="true" />
-              </h3>
-            </button>
+              </button></h3>
+            </div>
             <p>
               {l.video_count === undefined && l.image_count === undefined && l.comic_count === undefined
                 ? "正在载入收藏统计…"

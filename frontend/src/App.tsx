@@ -71,6 +71,7 @@ import { applyTheme } from "./theme";
 import { appIconUrl, applyAppIcon, resolveAppIcon } from "./app-icons";
 import { reconcileProgress, type Progress } from "./progress";
 import {
+  RevealIcon,
   PrivacyProvider,
   PrivacyPanel,
   PrivateText,
@@ -243,6 +244,7 @@ function Thumbnail({
         }
         if (!swiped.current) onClick();
       }}
+      title={hidden ? "显示预览" : undefined}
       aria-label={`${mediaAction}第 ${index + 1} 个媒体`}
     >
       {image || !desktop ? (
@@ -279,7 +281,7 @@ function Thumbnail({
       {hidden && (
         <>
           <span className="privacy-shield" />
-          <span className="privacy-hint">点击显示</span>
+          <RevealIcon />
         </>
       )}
       <span className="media-type">
@@ -297,7 +299,6 @@ function Thumbnail({
       ) : media.error === "超过单个媒体体积上限" ? (
         <span className="media-done">超过体积上限</span>
       ) : (
-        !hidden &&
         !detail && (
           <div className="media-cover">
             <div

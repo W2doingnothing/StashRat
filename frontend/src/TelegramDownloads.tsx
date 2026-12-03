@@ -273,6 +273,7 @@ function TelegramThumbnail({
         <ProtectedImage
           src={image}
           alt={avatar ? "转发来源头像" : "媒体预览图"}
+          revealLabel={avatar ? "显示头像" : "显示预览"}
           onError={() => setImage(null)}
         />
       ) : (

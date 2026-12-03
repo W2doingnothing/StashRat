@@ -8,7 +8,7 @@ import { LibraryCover } from "./Collections";
 import { ContinuousFooter, useContinuousPages } from "./ContinuousPages";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
-import { PrivateText, usePrivateReveal } from "./Privacy";
+import { RevealIcon, PrivateText, usePrivateReveal } from "./Privacy";
 import { art } from "./art";
 import { bytes } from "./Preferences";
 import { OverviewLayout, parseOverviewLayout } from "./OverviewLayout";
@@ -42,14 +42,13 @@ function OverviewLibraries({ libraries, onOpen, onManage }: {
       <Button variant="ghost" size="sm" onClick={onManage}>管理媒体库 <ArrowRight size={14} /></Button>
     </div>
     <div className="overview-library-list">
-      {libraries.map((library) => <button key={library.id} className="overview-library-row" type="button"
-        aria-label={`进入${library.name}`} onClick={() => onOpen(library.id)}>
+      {libraries.map((library) => <div key={library.id} className="overview-library-row">
         <LibraryCover library={library} />
-        <span><strong>{library.name}</strong>
-          <small>{library.media_count == null ? "统计待更新" : `${library.media_count} 项收藏`}{!library.online && " · 离线"}</small>
-        </span>
+        <span><strong><button type="button" className="library-enter" aria-label={`进入${library.name}`}
+          onClick={() => onOpen(library.id)}>{library.name}</button></strong>
+          <small>{library.media_count == null ? "统计待更新" : `${library.media_count} 项收藏`}{!library.online && " · 离线"}</small></span>
         <ChevronRight size={16} aria-hidden="true" />
-      </button>)}
+      </div>)}
       {!libraries.length && <p>暂无媒体库</p>}
     </div>
   </section>;
@@ -87,7 +86,7 @@ function ResourceTile({
   return (
     <button
       ref={ref}
-      className="resource-preview"
+      className="resource-preview" title={hidden ? "显示预览" : undefined}
       aria-label={(hidden ? "显示资源 " : "打开资源 ") + resource.media_id}
       onClick={() => (hidden ? reveal() : onOpen())}
     >
@@ -103,7 +102,7 @@ function ResourceTile({
       {hidden && (
         <>
           <span className="privacy-shield" />
-          <span className="privacy-hint">点击显示</span>
+          <RevealIcon />
         </>
       )}
       <span className="resource-badge">

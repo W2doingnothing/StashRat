@@ -68,7 +68,10 @@ try {
   await page.getByRole("button", { name: "推特下载", exact: true }).click();
   const tile = page.locator(".media-tile.unfinished").first();
   assert.equal(await tile.locator(".privacy-hint").count(), 1);
-  assert.equal(await tile.locator(".media-progress-ring").count(), 0);
+  await tile.locator(".media-progress-ring").waitFor();
+  const ring = await tile.locator(".media-progress-ring").boundingBox();
+  const eye = await tile.locator(".privacy-hint svg").boundingBox();
+  assert.ok(eye.x + eye.width <= ring.x || eye.y >= ring.y + ring.height, "private preview keeps progress unobstructed");
   await tile.click();
   assert.equal(await tile.locator(".privacy-hint").count(), 0);
   assert.equal(await tile.locator(".media-progress-ring").count(), 1);

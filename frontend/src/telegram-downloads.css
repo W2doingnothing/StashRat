@@ -247,9 +247,6 @@
   object-fit: contain;
 }
 
-.telegram-avatar .privacy-hint {
-  display: none;
-}
 
 .telegram-media-info {
   min-width: 0;
