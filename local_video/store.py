@@ -269,13 +269,13 @@ class Store:
                 self.db.execute('INSERT OR REPLACE INTO x_likes_checkpoints VALUES (?, ?)',
                                 (json.dumps(scope), json.dumps(head)))
 
-    def claim(self, job_id, force=False, baseline=None):
+    def claim(self, job_id, force=False, baseline=None, *, failed_only=False):
         # Ignore and start share this transaction/lock. A successful claim may finish.
         with self.lock, self.db:
             if baseline is not None:
                 row=self.db.execute('SELECT tweet_id FROM jobs WHERE id=?',(job_id,)).fetchone()
                 if not row or self.ignore_versions.get(row[0],0)!=baseline.get(row[0],0):return False
-            cursor=self.db.execute("UPDATE jobs SET state='downloading',error='',force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=? WHERE id=? AND state NOT IN ('removed','removing') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)",(int(force),time.time(),job_id))
+            cursor=self.db.execute("UPDATE jobs SET state='downloading',error='',force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=? WHERE id=? AND state NOT IN ('removed','removing') AND (?=0 OR state='failed') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)",(int(force),time.time(),job_id,failed_only))
             return cursor.rowcount==1
 
     def rows_for_tweets(self, ids):

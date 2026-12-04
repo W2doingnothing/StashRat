@@ -107,7 +107,7 @@ function initial(): Snapshot {
     output: "E:\\Inspiration",
   });
   return {
-    version: "0.8.34 原型",
+    version: "0.8.35 原型",
     operation: null,
     settings: {
       confirm_removal: true,
@@ -157,7 +157,7 @@ function initial(): Snapshot {
     ],
     default_library: "main",
     tasks,
-    counts: { all: 3, pending: 2, completed: 1, ignored: 1 },
+    counts: { all: 3, pending: 2, completed: 1, ignored: 1, failed: 0 },
     total: 3,
     offset: 0,
     busy: false,
@@ -338,6 +338,7 @@ const demo: Bridge = {
         data = {
           items: items.slice(off, off + 50),
           total: items.length,
+          all_total: all.size,
           offset: off,
         };
       } else if (action === "filters_clear") {
@@ -351,6 +352,7 @@ const demo: Bridge = {
               ]),
             ]
           : (p.keys as string[]);
+        if (p.all && p.expected_count !== undefined && keys.length !== p.expected_count) throw Error("名单已变化，请重新确认清空范围");
         keys.forEach((key) => {
           removedFilters.delete(key);
           const [, id] = JSON.parse(key);
@@ -382,6 +384,8 @@ const demo: Bridge = {
         const previous = new Set(p.previous as string[] ?? []);
         choices.sort((a, b) => Number(previous.has(a.key)) - Number(previous.has(b.key)));
         data = choices.slice(0, Number(p.limit || 3));
+      } else if (action === "overview_resume_comic") {
+        data = null;
       } else if (action === "overview_downloads") {
         const x: Record<string, number> = {};
         const x_ids: number[] = [];
@@ -488,6 +492,7 @@ const demo: Bridge = {
         const counts = {
           all: matched.filter((t) => !t.ignored).length,
           pending: matched.filter((t) => !t.ignored && !complete(t)).length,
+          failed: matched.filter(t => !t.ignored && t.media.some(m => m.state === "failed")).length,
           completed: matched.filter((t) => !t.ignored && archived(t)).length,
           ignored: matched.filter((t) => t.ignored).length,
         };
@@ -498,7 +503,7 @@ const demo: Bridge = {
               ? t.ignored
               : !t.ignored &&
                 (filter === "all" ||
-                  (filter === "completed" ? archived(t) : !complete(t))),
+                  (filter === "failed" ? t.media.some(m => m.state === "failed") : filter === "completed" ? archived(t) : !complete(t))),
         );
         const authors = new Map<string, Author>();
         if (collection)

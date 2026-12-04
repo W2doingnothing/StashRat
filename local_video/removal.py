@@ -243,6 +243,7 @@ class RemovalManager:
         words = str(query)[:200].casefold().split()
         with self.lock:
             rows = [dict(r) for r in self.db.execute('SELECT * FROM content_filters ORDER BY created DESC,platform,message_id')]
+            all_total = len(rows)
             rows = [r for r in rows if all(w in (r['author']+' '+r['text']+' '+r['message_id']).casefold() for w in words)]
             total = len(rows)
             if offset >= total: offset = max(0,(total-1)//limit)*limit
@@ -252,13 +253,15 @@ class RemovalManager:
                     JOIN jobs j ON j.id=i.job_id WHERE j.tweet_id=? AND i.status!='done' ''', (row['message_id'],))]
                 notes = [r[0] for r in self.db.execute("SELECT DISTINCT i.error FROM removal_items i JOIN jobs j ON j.id=i.job_id WHERE j.tweet_id=? AND i.status='done' AND i.error!=''", (row['message_id'],))]
                 items.append({**row, 'key':content_key(row['platform'],row['message_id']), 'operations':operations,'notes':notes})
-            return {'items':items,'total':total,'offset':offset}
+            return {'items':items,'total':total,'all_total':all_total,'offset':offset}
 
-    def clear(self, keys=None):
+    def clear(self, keys=None, expected_count=None):
         with self.lock, self.db:
             if keys is None:
                 keys = [content_key(r[0],r[1]) for r in self.db.execute('SELECT platform,message_id FROM content_filters')]
-            if not isinstance(keys,list) or len(keys)>10000: raise ValueError('过滤名单选择无效')
+                if expected_count is not None and len(keys) != expected_count:
+                    raise ValueError('名单已变化，请重新确认清空范围')
+            elif not isinstance(keys,list) or len(keys)>10000: raise ValueError('过滤名单选择无效')
             identities=[]
             for key in keys:
                 try: platform, message = json.loads(key)

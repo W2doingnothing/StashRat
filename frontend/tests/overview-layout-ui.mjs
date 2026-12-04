@@ -266,8 +266,9 @@ try {
   assert.deepEqual(await overviewModules(), [["libraries", "half"], ["recent", "full"], ...newModules]);
   await page.setViewportSize({ width: 1440, height: 1000 });
   for (const size of [1, 9]) {
-    await page.locator(".sidebar").getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByLabel("随机收藏每组数量").selectOption(String(size));
+    await page.getByRole("button", {name:"编辑布局", exact:true}).click();
+    await editor.getByLabel("随机收藏每组数量").selectOption(String(size));
+    await editor.getByRole("button", {name:"保存布局", exact:true}).click();
     await page.waitForFunction(size => Number(localStorage.getItem("fixture-group-size")) === size, size);
     await page.reload();
     await cards.nth(size - 1).waitFor();

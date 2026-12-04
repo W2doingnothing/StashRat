@@ -1,5 +1,6 @@
+import { useSettingsDrafts } from "./settingsDrafts";
 import { useThumbnail } from "./useThumbnail";
-import { DownloadQueue, DownloadSourcePanel, TaskStatus } from "./DownloadQueue";
+import { DownloadQueue, QueueSelectButton, DownloadSourcePanel, TaskStatus } from "./DownloadQueue";
 import "./studio.css";
 import { useMasonry } from "./Masonry";
 import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
@@ -352,6 +353,7 @@ function Workspace() {
   const [data, setData] = useState<Snapshot | null>(null),
     [page, setPage] = useState<Page>("overview"),
     [filter, setFilter] = useState<Filter>("all"),
+    [telegramFailureRequest, setTelegramFailureRequest] = useState(0),
     [query, setQuery] = useState(""),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<string[]>([]),
@@ -368,6 +370,7 @@ function Workspace() {
     [loadError, setLoadError] = useState(""),
     [busy, setBusy] = useState(false),
     [transition, setTransition] = useState(false);
+  const settingsDrafts = useSettingsDrafts(data?.settings);
   const progressRun = useRef<string | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -977,6 +980,8 @@ function Workspace() {
   const currentLibrary =
     data.libraries.find((l) => l.id === (scope || library)) ||
     data.libraries.find((l) => l.default);
+  const retryFailures = <Button size="sm" variant="outline" disabled={busy || transition || !data.counts.failed}
+    onClick={() => void start("retry_failed", { query, tags: tagFilters, untagged })}>重试筛选中的失败任务</Button>;
   const canResume = data.libraries.find((item) => item.id === library)?.can_resume ?? true;
   const selectableTasks = mixedCollection ? mixedTasks.slice(0, taskPageSize)
     : infiniteTasks ? taskRows.slice(0, taskPageSize) : taskRows;
@@ -1227,40 +1232,15 @@ function Workspace() {
     <TagFilters options={data.tag_options || []} selected={tagFilters} untagged={untagged}
       onChange={updateTagFilters} onUntagged={updateUntagged} action={action} />
   );
+  const pageChecked = selectableTasks.length > 0 && selectableTasks.every(task => selected.includes(task.id));
   const resultsToolbar = (
     <>
       {(page === "downloads" ||
                   (isCollection && !authorView && !sourceView && !localView && !!selectableTasks.length)) && (
                   <div className="selection-toolbar">
-                    <button
-                      className={
-                        "checkbox " +
-                        (selectableTasks.length &&
-                        selectableTasks.every((t) => selected.includes(t.id))
-                          ? "checked"
-                          : "")
-                      }
-                      aria-label={selectionLabel}
-                      aria-pressed={!!selectableTasks.length && selectableTasks.every((task) => selected.includes(task.id))}
-                      onClick={() =>
-                        setSelected(
-                          selectableTasks.every((t) => selected.includes(t.id))
-                            ? []
-                            : [
-                                ...new Set([
-                                  ...selected,
-                                  ...selectableTasks.map((t) => t.id),
-                                ]),
-                              ].slice(0, taskPageSize),
-                        )
-                      }
-                    >
-                      {!!selectableTasks.length &&
-                        selectableTasks.every((t) => selected.includes(t.id)) && (
-                          <Check size={12} />
-                        )}
-                    </button>
-                    <span>{selectionLabel}</span>
+                    <QueueSelectButton label={selectionLabel} checked={pageChecked} disabled={!selectableTasks.length}
+                      onClick={() => setSelected(pageChecked ? [] :
+                        [...new Set([...selected, ...selectableTasks.map(task => task.id)])].slice(0, taskPageSize))} />
                     <span>
                       {selected.length
                         ? `已选 ${selected.length} 条`
@@ -1304,7 +1284,7 @@ function Workspace() {
                           <FolderOpen size={13} />
                           {pickLibrary}
                         </div>
-                        <Button
+                        {filter === "failed" ? retryFailures : <Button
                           size="sm"
                           variant="outline"
                           disabled={transition || (!busy && !canResume)}
@@ -1316,7 +1296,7 @@ function Workspace() {
                         >
                           {busy ? <Pause size={14} /> : <Play size={14} />}{" "}
                           {busy ? "暂停下载" : canResume ? "继续下载" : "暂无待下载任务"}
-                        </Button>
+                        </Button>}
                       </>
                     )}
                   </div>
@@ -1336,7 +1316,7 @@ function Workspace() {
     </>
   );
   const libraryCards = (
-    <Collections
+    <Collections studio={studio}
       libraries={data.libraries}
       action={action}
       onEnter={enterLibrary}
@@ -1577,7 +1557,7 @@ function Workspace() {
                     : page === "overview" && resourceKind
                       ? "所有资源"
                       : page === "organize" && toolOpen
-                        ? "媒体转移"
+                        ? (studio ? "媒体库迁移" : "媒体转移")
                         : studio && page === "overview" ? "收藏总览"
                         : studio && (page === "downloads" || page === "telegram") ? "下载中心"
                         : titles[page]}
@@ -1633,7 +1613,7 @@ function Workspace() {
               libraries={data.libraries} target={library} changeTarget={setLibrary}
               canPause={busy && !transition} canResume={canResume && !busy && !transition}
               pause={() => void action("pause", {}, "正在暂停并保存进度")}
-              resume={() => void start("continue")}
+              resume={() => void start("continue")} failureAction={retryFailures}
               query={query} onQuery={value => { setQuery(value); setOffset(0); setSelected([]); }}
               selection={resultsToolbar}
               tools={<div className="queue-tools">
@@ -1751,6 +1731,7 @@ function Workspace() {
                         : [
                             ["all", "未忽略"],
                             ["pending", "未完成"],
+                            ["failed", "需要处理"],
                             ["completed", "已完成"],
                             ["ignored", "已忽略"],
                           ]
@@ -1981,9 +1962,20 @@ function Workspace() {
                 infiniteScroll={infiniteScroll}
                 overviewLayout={data.settings.overview_layout}
                 groupSize={data.settings.overview_group_size ?? 3}
-                onSaveLayout={(value) => save({ overview_layout: value })}
+                rememberProgress={data.settings.comic_remember_progress !== false}
+                onSaveLayout={(layout, size) => save({ overview_layout: layout, overview_group_size: size })}
                 studio={studio}
-                onOpenDownloads={(source) => navigate(source)}
+                onOpenDownloads={(source, failures) => {
+                  navigate(source);
+                  if (!failures) return;
+                  pendingScroll.current = 0;
+                  if (source === "telegram") setTelegramFailureRequest(value => value + 1);
+                  else {
+                    setFilter("failed");
+                    setQuery(""); setTagFilters([]); setUntagged(false);
+                    setOffset(0); setSelected([]); setDetail(null);
+                  }
+                }}
                 onOpenLibrary={(id) => enterLibrary(id, "archive")}
                 librarySection={libraryCards}
                 progress={progress}
@@ -1994,7 +1986,7 @@ function Workspace() {
             {page === "organize" && !toolOpen && (
               <button className="tool-entry" onClick={() => setToolOpen(true)}>
                 <Layers size={30} />
-                <strong>媒体转移</strong>
+                <strong>{studio ? "媒体库迁移" : "媒体转移"}</strong>
                 <ChevronRight size={18} />
               </button>
             )}
@@ -2003,7 +1995,7 @@ function Workspace() {
               <>
                 <div className="library-breadcrumb">
                   <button onClick={() => setToolOpen(false)}>媒体工具</button>
-                  <span>/ 媒体转移</span>
+                  <span>/ {studio ? "媒体库迁移" : "媒体转移"}</span>
                 </div>
                 <section className="settings-card">
                   {organizeProgress && (
@@ -2106,6 +2098,7 @@ function Workspace() {
             <TelegramDownloads
               studio={studio}
               active={page === "telegram"}
+              failureRequest={telegramFailureRequest}
               libraries={data.libraries}
               defaultLibrary={data.default_library}
               accountReset={telegramAccountReset}
@@ -2119,7 +2112,7 @@ function Workspace() {
                 <div className="settings-tabs tabs">
                   {[
                     ["appearance", studio ? "外观与隐私" : "外观"],
-                    ...(studio ? [["reading", "浏览与播放"], ["desktop", "桌面行为"]] : []),
+                    ...(studio ? [["reading", "浏览与阅读"], ["desktop", "桌面行为"]] : []),
                     ["libraries", "媒体库"],
                     ["account", "账号与下载"],
                     ["telegram-account", "电报账号"],
@@ -2157,14 +2150,6 @@ function Workspace() {
                         onChange={(event) => void save({ interface_style: event.currentTarget.value })}>
                         <option value="studio">收藏工作台</option><option value="classic">经典界面</option>
                       </select>
-                    </label>
-                    <label className="interface-choice">
-                      随机收藏每组数量
-                      <select value={data.settings.overview_group_size ?? 3} disabled={transition}
-                        onChange={(event) => void save({ overview_group_size: Number(event.currentTarget.value) })}>
-                        {Array.from({ length: 9 }, (_, index) =>
-                          <option key={index + 1} value={index + 1}>{index + 1} 条</option>)}
-                      </select>
                     </label></section>
                     <ThemePanel settings={data.settings} save={save} studio={studio} />
                     {studio && <PrivacyPanel enabled={!!data.settings.privacy_mode} save={save} />}
@@ -2198,14 +2183,14 @@ function Workspace() {
                     />}
                   </>
                 ) : settingsTab === "automation" ? (
-                  <AutomationSettings showDesktop={!studio} settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
+                  <AutomationSettings forms={settingsDrafts} showDesktop={!studio} settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
                 ) : settingsTab === "telegram-account" ? (
                   <TelegramAccountSettings
                     onAccountChanged={() => setTelegramAccountReset((value) => value + 1)}
                   />
                 ) : (
                   <AccountPanel
-                    settings={data.settings}
+                    forms={settingsDrafts} pending={transition}
                     save={save}
                     action={action}
                     profiles={data.x_profiles}

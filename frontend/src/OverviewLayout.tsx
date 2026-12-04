@@ -9,6 +9,7 @@ const names = {
   libraries: "媒体库",
   random: "随机媒体",
   downloads: "下载任务",
+  resume: "继续上次",
 } as const;
 
 type ModuleId = keyof typeof names;
@@ -21,6 +22,7 @@ const classicDefaults: Module[] = [
   { id: "libraries", visible: true, width: "full" },
   { id: "random", visible: true, width: "full" },
   { id: "downloads", visible: true, width: "full" },
+  { id: "resume", visible: false, width: "half" },
 ];
 
 const studioDefaults: Module[] = [
@@ -29,6 +31,7 @@ const studioDefaults: Module[] = [
   { id: "recent", visible: true, width: "half" },
   { id: "libraries", visible: true, width: "half" },
   { id: "stats", visible: true, width: "full" },
+  { id: "resume", visible: false, width: "half" },
 ];
 
 export function parseOverviewLayout(value?: string, studio = false): Module[] {
@@ -36,7 +39,7 @@ export function parseOverviewLayout(value?: string, studio = false): Module[] {
   if (!value) return defaults;
   try {
     const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed) || ![3, defaults.length].includes(parsed.length))
+    if (!Array.isArray(parsed) || ![3, 5, defaults.length].includes(parsed.length))
       return defaults;
     const ids = new Set<ModuleId>();
     const result: Module[] = [];
@@ -49,6 +52,7 @@ export function parseOverviewLayout(value?: string, studio = false): Module[] {
       result.push({ id: entry.id, visible: entry.visible, width: entry.width });
     }
     if (!["stats", "recent", "libraries"].every((id) => ids.has(id as ModuleId))) return defaults;
+    if (parsed.length === 5 && ids.has("resume")) return defaults;
     return [...result, ...defaults.filter((item) => !ids.has(item.id))];
   } catch {
     return defaults;
@@ -58,16 +62,19 @@ export function parseOverviewLayout(value?: string, studio = false): Module[] {
 export function OverviewLayout({
   layout,
   modules,
+  groupSize,
   onSave,
   studio = false,
 }: {
   layout: Module[];
   modules: Record<ModuleId, ReactNode>;
-  onSave: (value: string) => Promise<boolean>;
+  groupSize: number;
+  onSave: (value: string, groupSize: number) => Promise<boolean>;
   studio?: boolean;
 }) {
   const defaults = studio ? studioDefaults : classicDefaults;
   const [draft, setDraft] = useState<Module[] | null>(null);
+  const [draftSize, setDraftSize] = useState(groupSize);
   const [saving, setSaving] = useState(false);
   const dragged = useRef<ModuleId | null>(null);
   const visible = layout.filter((item) => item.visible);
@@ -97,7 +104,7 @@ export function OverviewLayout({
     setSaving(true);
     try {
       const value = JSON.stringify(draft);
-      if (await onSave(value === JSON.stringify(defaults) ? "" : value))
+      if (await onSave(value === JSON.stringify(defaults) ? "" : value, draftSize))
         setDraft(null);
     } finally {
       setSaving(false);
@@ -106,7 +113,7 @@ export function OverviewLayout({
 
   const editButton = !draft && (
     <div className="overview-layout-actions">
-      <Button size="sm" variant="outline" onClick={() => setDraft(layout)}>
+      <Button size="sm" variant="outline" onClick={() => { setDraft(layout); setDraftSize(groupSize); }}>
         编辑布局
       </Button>
     </div>
@@ -151,6 +158,12 @@ export function OverviewLayout({
                     onChange={(event) => update(item.id, { visible: event.target.checked })} />
                   {names[item.id]}
                 </label>
+                {item.id === "random" && <label className="overview-group-size">随机收藏每组数量
+                  <select value={draftSize} disabled={saving}
+                    onChange={event => setDraftSize(Number(event.target.value))}>
+                    {Array.from({ length: 9 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 条</option>)}
+                  </select>
+                </label>}
                 <select aria-label={`${names[item.id]}宽度`} value={item.width} disabled={saving}
                   onChange={(event) => update(item.id, { width: event.target.value as Width })}>
                   <option value="full">整行</option>
@@ -167,7 +180,7 @@ export function OverviewLayout({
           </ol>
           <div className="overview-layout-actions">
             <Button size="sm" variant="ghost" disabled={saving}
-              onClick={() => setDraft(defaults)}>恢复默认</Button>
+              onClick={() => { setDraft(defaults); setDraftSize(3); }}>恢复默认</Button>
             <Button size="sm" variant="outline" disabled={saving}
               onClick={() => setDraft(null)}>取消</Button>
             <Button size="sm" disabled={saving} onClick={() => void save()}>

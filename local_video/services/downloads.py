@@ -63,13 +63,25 @@ class DownloadService:
 
     def start(self,p,*,automatic=False,retry=False):
         if self.runtime.busy():raise ValueError('已有操作正在运行，请先暂停')
-        mode=p.get('mode','continue');settings=self.run_settings(p.get('library_id'));source=None;force=None
+        mode=p.get('mode','continue');library_id=p.get('library_id');source=None;force=None
+        if mode == 'retry_failed':
+            failed = self.store.catalog.failed_downloads(p.get('query',''), p.get('tags',[]), p.get('untagged', False))
+            if not failed:
+                raise ValueError('当前筛选下没有失败任务')
+            for output in dict.fromkeys(row['output'] for row in failed):
+                library = self.libraries.manager.layout_for_output(output)
+                if not library:
+                    raise ValueError('失败任务的目标媒体库不可用')
+                library_id = library['id']
+                if library_id in self.libraries.errors:
+                    raise ValueError(self.libraries.errors[library_id])
+        settings=self.run_settings(library_id)
         account_id, accounts, credentials, username = self.settings.x_snapshot(p.get('x_account_id'))
         settings.update(username=username, proxy=credentials.get('proxy', ''),
                         _x_account_id=account_id, _x_accounts=accounts)
         if mode == 'latest':
             mode = 'incremental'
-        if mode not in ('continue','link','incremental','all','verify','force','enrich'):raise ValueError('下载操作无效')
+        if mode not in ('continue','retry_failed','link','incremental','all','verify','force','enrich'):raise ValueError('下载操作无效')
         likes_sources = []
         if mode in ('incremental','all'):
             identifiers = list(dict.fromkeys(p.get('x_account_ids', [account_id])))
@@ -119,6 +131,8 @@ class DownloadService:
                         result['message'] if result['phase'] in {'failed', 'paused'} else '')
         self.runtime.runner=self.runner_factory(self.store,settings,credentials,emit)
         kwargs={'source':source,'recheck':mode=='verify','force_id':force}
+        if mode == 'retry_failed':
+            kwargs['failed_ids'] = [row['id'] for row in failed]
         if likes_sources:
             kwargs.update(likes_sources=likes_sources, scan_only=scan_only,
                           likes_checkpoint='incremental' if mode == 'incremental' else 'full')
@@ -131,7 +145,7 @@ class DownloadService:
             self.likes_worker = self.runtime.worker
         elif mode not in ('verify', 'enrich'):
             self.download_worker = self.runtime.worker
-            if not automatic:
+            if not automatic and mode != 'retry_failed':
                 self.set_manual_hold(False)
         self.runtime.worker.start()
         return True

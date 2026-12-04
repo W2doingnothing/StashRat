@@ -117,7 +117,7 @@ class QueryService:
 
     @staticmethod
     def empty_page():
-        return dict(tasks=[],total=0,offset=0,counts=dict(all=0,pending=0,completed=0,ignored=0))
+        return dict(tasks=[],total=0,offset=0,counts=dict(all=0,pending=0,completed=0,ignored=0,failed=0))
 
     def bootstrap(self,p):
         return self.present(self.empty_page(),self.library_rows(),[])
@@ -167,9 +167,9 @@ class QueryService:
         if p.get('summary_only'):
             page=self.empty_page()
         elif collection and p.get('view')=='sources':
-            page={**self.store.catalog.sources_page(**params),'tasks':[],'counts':dict(all=0,pending=0,completed=0,ignored=0)}
+            page={**self.store.catalog.sources_page(**params),'tasks':[],'counts':dict(all=0,pending=0,completed=0,ignored=0,failed=0)}
         elif collection and p.get('view')=='authors':
-            page={**self.store.catalog.authors_page(**params,library_id=p['library_id'],group=p.get('author_group','root')),'tasks':[],'counts':dict(all=0,pending=0,completed=0,ignored=0)}
+            page={**self.store.catalog.authors_page(**params,library_id=p['library_id'],group=p.get('author_group','root')),'tasks':[],'counts':dict(all=0,pending=0,completed=0,ignored=0,failed=0)}
         else:
             page=self.store.catalog.page(**params,filter=p.get('filter','all'),saved_only=collection,author_key=str(p.get('author_key',''))[:250] if collection else '',source_key=str(p.get('source_key',''))[:250] if collection else '')
         if collection:

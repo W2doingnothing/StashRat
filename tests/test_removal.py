@@ -126,6 +126,17 @@ class RemovalTests(unittest.TestCase):
         save_receipt(store.get_many([job])[0], path)
         return job, path
 
+    def test_clear_confirmation_uses_unfiltered_count_and_detects_a_changed_list(self):
+        with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp)/'q.db')) as store:
+            store.ignore_tweets(['123', '456'])
+            result = store.removal.page(query='123')
+            self.assertEqual((result['total'], result['all_total']), (1, 2))
+            with self.assertRaisesRegex(ValueError, '名单已变化'):
+                store.removal.clear(expected_count=1)
+            self.assertTrue(store.is_ignored('456'))
+            self.assertEqual(store.removal.clear(expected_count=2), 2)
+            self.assertEqual(store.removal.page()['all_total'], 0)
+
     def test_removed_receipt_cannot_restore_completion_and_only_new_scan_rearms(self):
         with tempfile.TemporaryDirectory() as tmp, closing(Store(Path(tmp)/'q.db')) as store:
             job, path = self.make_job(store, tmp)

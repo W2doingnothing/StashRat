@@ -88,6 +88,11 @@ try {
     false,
   );
   await page.locator(".filter-item").first().waitFor();
+  await page.locator(".filter-list-heading summary").click();
+  await page.getByRole("button", {name:"清空全部过滤记录"}).click();
+  const confirmAll = page.getByRole("dialog", {name:"清空全部过滤记录"});
+  await confirmAll.getByRole("button", {name:/确认清空 [1-9]\d* 条/}).waitFor();
+  await confirmAll.getByRole("button", {name:"取消", exact:true}).click();
   await page
     .locator(".filter-item")
     .first()

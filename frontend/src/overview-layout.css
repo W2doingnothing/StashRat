@@ -85,6 +85,27 @@
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.overview-group-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.overview-resume-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 10px;
+  text-align: left;
+}
+.overview-resume-row .resume-cover { width: 48px; height: 64px; object-fit: cover; border-radius: 5px; }
+.overview-resume-row > span { flex: 1; min-width: 0; }
+.overview-resume-row strong, .overview-resume-row small { display: block; overflow-wrap: anywhere; }
+.overview-resume-row small { margin-top: 3px; color: var(--muted); }
 @container overview (max-width: 650px) {
   .overview-layout-grid {
     grid-template-columns: minmax(0, 1fr);

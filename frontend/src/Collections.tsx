@@ -255,12 +255,13 @@ export function LibraryCover({ library }: { library: Library }) {
   );
 }
 export function Collections({
-  libraries,
+  studio = false, libraries,
   onEnter,
   onAdd,
   action,
   onScan,
 }: {
+  studio?: boolean;
   libraries: Library[];
   onEnter: (id: string) => void;
   onAdd: () => void;
@@ -314,7 +315,7 @@ export function Collections({
               <Button variant="outline" size="sm" title="编辑信息" aria-label="编辑信息" onClick={() => setLibraryEdit(l)}>
                 <Pencil size={15} aria-hidden="true" /><span>编辑信息</span>
               </Button>
-              <Button
+              {!studio && <Button
                 variant="outline"
                 size="sm"
                 aria-label={"封面 " + l.name}
@@ -325,7 +326,7 @@ export function Collections({
                 }}
               >
                 <ImagePlus size={15} aria-hidden="true" /><span>更换封面</span>
-              </Button>
+              </Button>}
               {onScan && (
                 <Button size="sm" disabled={!l.online} onClick={() => onScan(l)}
                   title={l.online ? "扫描新增" : l.capacity_pending ? "检查路径中" : "媒体库离线"}>

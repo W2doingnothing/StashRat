@@ -1,4 +1,4 @@
-import { ArrowDownToLine, CheckCheck, CheckCircle2, EyeOff, ChevronRight, FolderOpen, Layers, Pause, Play, Search, X } from "lucide-react";
+import { ArrowDownToLine, Check, CheckCheck, CheckCircle2, EyeOff, ChevronRight, FolderOpen, Layers, Pause, Play, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import type { Filter, Library } from "./types";
@@ -6,8 +6,17 @@ import { bytes } from "./Preferences";
 import "./download-queue.css";
 
 export const downloadFilters: Record<Filter, string> = {
-  all: "未忽略", pending: "未完成", completed: "已完成", ignored: "已忽略",
+  all: "未忽略", pending: "未完成", failed: "需要处理", completed: "已完成", ignored: "已忽略",
 };
+
+export function QueueSelectButton({ label, checked, disabled, onClick }: {
+  label: string; checked: boolean; disabled: boolean; onClick: () => void;
+}) {
+  return <button type="button" className="queue-select-label" aria-pressed={checked} disabled={disabled} onClick={onClick}>
+    <span className={"checkbox " + (checked ? "checked" : "")} aria-hidden="true">{checked && <Check size={12} />}</span>
+    {label}
+  </button>;
+}
 
 export function TaskStatus({ states, ignored }: { states: readonly (string | undefined)[]; ignored: boolean }) {
   const complete = states.length > 0 && states.every(state => state === "completed");
@@ -44,6 +53,7 @@ type Props = {
   resume: () => void;
   canPause: boolean;
   canResume: boolean;
+  failureAction: ReactNode;
   query: string;
   onQuery: (value: string) => void;
   capacity?: ReactNode;
@@ -52,7 +62,7 @@ type Props = {
 };
 
 export function DownloadQueue({ source, counts, ready, speed, filter, onFilter, target, libraries,
-  changeTarget, targetDisabled, pause, resume, canPause, canResume, query, onQuery, capacity, selection, tools }: Props) {
+  changeTarget, targetDisabled, pause, resume, canPause, canResume, failureAction, query, onQuery, capacity, selection, tools }: Props) {
   return <section className="download-queue" aria-label={source + " 下载队列"}>
     <div className="download-metrics">
       <div><ArrowDownToLine /><span>当前速度<strong>{ready ? (speed < 1024 ? Math.round(speed) + " B" : bytes(speed)) + "/s" : "—"}</strong></span></div>
@@ -70,8 +80,8 @@ export function DownloadQueue({ source, counts, ready, speed, filter, onFilter, 
       <div className="queue-buttons">
         <Button size="sm" variant="outline" disabled={!canPause} onClick={pause}>
           <Pause size={14} />{source === "X" ? "暂停本轮" : "暂停所有库"}</Button>
-        <Button size="sm" variant="outline" disabled={!canResume} onClick={resume}>
-          <Play size={14} />{source === "X" ? "继续所选库" : "继续所有库"}</Button>
+        {filter === "failed" ? failureAction : <Button size="sm" variant="outline" disabled={!canResume} onClick={resume}>
+          <Play size={14} />{source === "X" ? "继续所选库" : "继续所有库"}</Button>}
       </div>
     </div>
     <div className="queue-filter-row"><div className="tabs queue-filters" role="group" aria-label={source + " 任务分类"}>

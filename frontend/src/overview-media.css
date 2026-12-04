@@ -130,6 +130,10 @@ html[data-interface="studio"] .overview-media-card .media-stack.multiple .stack-
 }
 .overview-download-strip button:hover { background: var(--accent-soft); }
 .overview-download-strip button strong { color: var(--text); }
+.overview-source-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.overview-download-strip .overview-failure-link, .overview-download-card .overview-failure-link {
+  color: var(--danger-text); cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
+}
 .overview-transfer-rate { color: var(--accent-text); font-variant-numeric: tabular-nums; }
 @container showcase (max-width: 680px) {
   .overview-studio .overview-media-grid { gap: 8px; grid-template-columns: 1.18fr 1fr 1fr; }

@@ -86,7 +86,7 @@ class MediaToolsService:
     def filters(self,p):return self.store.removal.page(p.get('query',''),p.get('offset',0))
 
     def clear_filters(self,p):
-        count=self.store.removal.clear(None if p.get('all') is True else p.get('keys',[]))
+        count=self.store.removal.clear(None if p.get('all') is True else p.get('keys',[]), p.get('expected_count'))
         self.runtime.emit({'type':'changed'});return count
 
     def plan_removal(self,p):

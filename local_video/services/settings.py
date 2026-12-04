@@ -44,8 +44,9 @@ def overview_layout(value):
             raise ValueError()
         modules = json.loads(value)
         original = {'stats','recent','libraries'}
-        allowed = original | {'random','downloads'}
-        if not isinstance(modules,list) or len(modules) not in (3, 5):
+        previous = original | {'random','downloads'}
+        allowed = previous | {'resume'}
+        if not isinstance(modules,list) or len(modules) not in (3, 5, 6):
             raise ValueError()
         for item in modules:
             if (not isinstance(item,dict) or item.keys() != {'id','visible','width'}
@@ -53,7 +54,7 @@ def overview_layout(value):
                     or item['width'] not in ('half','full')):
                 raise ValueError()
         ids = {item['id'] for item in modules}
-        if len(ids) != len(modules) or not original <= ids:
+        if len(ids) != len(modules) or ids not in (original, previous, allowed):
             raise ValueError()
     except ValueError:
         raise ValueError('总览布局无效') from None

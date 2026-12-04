@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import time
 from uuid import uuid4
 
 from ..archive import original_path
@@ -679,6 +680,28 @@ class LocalLibraryService:
     def comic_get(self, p):
         return self.comic_state(self.collection.entry(p['id']))
 
+    def resume_comic(self):
+        libraries = [item['id'] for item in self.libraries.snapshot(cached_only=True)]
+        if not libraries:
+            return None
+        marks = ','.join('?' for _ in libraries)
+        # Older libraries have saved pages but no reading timestamp.
+        sql = f"""SELECT e.id, COALESCE(NULLIF(e.display_title,''),e.title) title,
+                         e.page, json_array_length(e.pages) page_count
+                  FROM local_entries e WHERE e.kind='comic' AND (e.read_at IS NOT NULL OR e.page>0)
+                    AND e.page + (e.read_spread AND e.page % 2 = 1) < json_array_length(e.pages)-1
+                    AND EXISTS (SELECT 1 FROM local_memberships m WHERE m.entry=e.id AND m.library IN ({marks}))
+                  ORDER BY e.read_at DESC,e.id DESC LIMIT 16 OFFSET ?"""
+        offset = 0
+        while True:
+            rows = self.collection.rows(sql, (*libraries, offset))
+            for row in rows:
+                if self.collection.get_location(row['id']):
+                    return row
+            if len(rows) < 16:
+                return None
+            offset += len(rows)
+
     def comic_page(self, p):
         entry = self.collection.entry(p['id'])
         state = self.comic_state(entry)
@@ -734,6 +757,8 @@ class LocalLibraryService:
             updates = {name:int(p[name]) for name in ('spread','rtl') if name in p}
             if 'page' in p:
                 updates['page'] = min(max(0, p['page']),max(0,len(keys)-1))
+                if order is None:
+                    updates.update(read_at=time.time(), read_spread=int(p.get('read_spread', False)))
             if order is not None:
                 previous = keys[min(state['page'], len(keys)-1)] if keys else None
                 new_order = order or [page['id'] for page in json.loads(entry['pages'])]

@@ -49,6 +49,47 @@ class OverviewTests(unittest.TestCase):
             page.assert_not_called()
             summary.assert_not_called()
 
+    def test_resume_comic_ranks_unfinished_available_books_and_keeps_legacy_progress(self):
+        library = self.service._libraries.get()
+        folder = Path(library['path'])
+        folder.mkdir(parents=True, exist_ok=True)
+        collection = self.service._local.collection
+        books = []
+        for title in ('older', 'newer'):
+            path = folder / (title + '.cbz')
+            path.write_bytes(title.encode())
+            pages = [dict(id=str(i), name=str(i)) for i in range(5)]
+            books.append(collection.add(dict(kind='comic', title=title, extension='cbz',
+                bytes=path.stat().st_size, pages=pages), title, path, folder, library['id'], False))
+        def resume():
+            return self.service.call('overview_resume_comic')['data']
+        def progress(book, page, spread=False):
+            self.assertTrue(self.service.call('local_comic_update',
+                {'id':book, 'page':page, 'read_spread':spread})['ok'])
+        self.assertIsNone(resume())
+        with collection.lock, collection.db:
+            collection.db.execute('UPDATE local_entries SET page=1 WHERE id=?', (books[0],))
+        self.assertEqual(resume(), dict(id=books[0], title='older', page=1, page_count=5))
+        progress(books[1], 0)
+        self.assertEqual(resume()['id'], books[1])
+        progress(books[1], 3, True)
+        self.assertEqual(resume()['id'], books[0])
+        progress(books[1], 3)
+        self.assertEqual(resume()['page'], 3)
+        (folder / 'newer.cbz').unlink()
+        self.assertEqual(resume()['id'], books[0])
+        self.assertTrue(self.service.call('settings', {'comic_remember_progress':False})['ok'])
+        with patch.object(self.service._local, 'resume_comic', side_effect=AssertionError('read hidden progress')):
+            self.assertIsNone(resume())
+        progress(books[0], 4)
+        self.assertTrue(self.service.call('settings', {'comic_remember_progress':True})['ok'])
+        self.assertEqual(resume()['page'], 1)
+        self.assertTrue(self.service._close())
+        self.service = self.reopen()
+        self.assertEqual(resume()['id'], books[0])
+        progress(books[0], 4)
+        self.assertIsNone(resume())
+
     def test_random_media_supports_comics_and_respects_excluded_cards(self):
         library = self.service._libraries.get()
         folder = Path(library['path'])
@@ -98,6 +139,34 @@ class OverviewTests(unittest.TestCase):
         self.assertTrue(self.service._close())
         self.service = self.reopen()
         self.assertEqual(self.service._settings_service.public()['overview_group_size'],9)
+
+    def test_retry_matches_failed_media_in_filtered_tweets_only(self):
+        from local_video.discovery import Video
+        library = self.service._libraries.get()
+        store = self.service._store
+        jobs = []
+        for tweet, media, state, text in [('1','1','failed','needle'), ('1','2','paused','needle'),
+                                          ('1','3','completed','needle'), ('2','1','failed','other'),
+                                          ('3','1','failed','needle'), ('4','1','pending','needle')]:
+            job = store.enqueue(Video(tweet, media, 'author', 'https://video.twimg.com/video.mp4',
+                                      f'https://x.com/author/status/{tweet}', tweet_text=text),
+                                library['path'], 'best')
+            store.set_state(job, state)
+            jobs.append(job)
+        store.ignore_tweets(['3'])
+        result = self.service.call('snapshot', {'filter':'failed','query':'needle'})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual([task['id'] for task in result['data']['tasks']], ['1'])
+        self.assertEqual(result['data']['counts']['failed'], 1)
+        self.service._downloads.set_manual_hold(True)
+        with patch('local_video.runner.Downloader.download',
+                   return_value=dict(bytes=4, sha256='fixture', verification='length+sha256')):
+            result = self.service.call('start', {'mode':'retry_failed','query':'needle','library_id':library['id']})
+            self.assertTrue(result['ok'], result)
+            self.service._runtime.worker.join(5)
+        self.assertEqual([row['state'] for row in sorted(store.get_many(jobs), key=lambda r:r['id'])],
+                         ['completed','paused','completed','failed','failed','pending'])
+        self.assertTrue(self.service._downloads.manual_hold)
 
     def test_overview_reports_pending_telegram_bytes_without_resuming_task(self):
         library = self.service._libraries.get()

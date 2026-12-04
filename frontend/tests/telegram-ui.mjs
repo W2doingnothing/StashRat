@@ -617,6 +617,19 @@ try {
   await page.getByLabel("按每日时段继续和暂停下载").check();
   await page.getByLabel("开始时间").fill("23:00");
   await page.getByLabel("暂停时间").fill("05:00");
+  const tab = (name) => page.getByRole("button", { name, exact: true });
+  await tab("账号与下载").click();
+  const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
+  await workers.selectOption("4");
+  const snapshotCount = await page.evaluate(() => {
+    window.fixtureLibraryChanged = true;
+    return window.fixtureSnapshots;
+  });
+  await page.waitForFunction((count) => window.fixtureSnapshots > count, snapshotCount);
+  assert.equal(await workers.inputValue(), "4", "刷新快照应保留下载设置草稿");
+  await tab("自动任务").click();
+  assert.equal(await page.getByLabel("开始时间").inputValue(), "23:00");
+  assert.equal(await page.evaluate(() => window.requests.filter(({ action }) => action === "settings").length), 0);
   await page.getByText("下载时段跨到次日。").waitFor();
   await page.getByRole("button", { name: "保存下载时段" }).click();
   const closeWindow = page.getByLabel("关闭窗口时");
@@ -628,6 +641,9 @@ try {
   const telegramRules = page.getByRole("region", { name: "Telegram 自动扫描" });
   await telegramRules.getByLabel("软件启动时扫描一次").check();
   await telegramRules.getByLabel("间隔（分钟）").fill("90");
+  await tab("账号与下载").click();
+  await tab("自动任务").click();
+  assert.equal(await telegramRules.getByLabel("间隔（分钟）").inputValue(), "90");
   await page.getByRole("button", { name: "保存规则" }).click();
   await page.getByText("示例频道 · 合成媒体库").waitFor();
   const savedSettings = await page.evaluate(() => window.requests.filter(({ action }) => action === "settings").map(({ p }) => p));
@@ -639,6 +655,10 @@ try {
   ]);
   const xSettings = page.getByRole("region", { name: "推特自动扫描" });
   await xSettings.getByLabel("软件启动时扫描一次").check();
+  await xSettings.getByText("下次启动软件时扫描。").waitFor();
+  await tab("账号与下载").click();
+  await tab("自动任务").click();
+  assert.equal(await xSettings.getByLabel("软件启动时扫描一次").isChecked(), true);
   await xSettings.getByLabel("在下载时段内定时扫描").check();
   await xSettings.getByLabel("推特目标媒体库").selectOption("other");
   assert.equal(await xSettings.getByLabel("每次扫描最近点赞数").count(), 0);
@@ -648,9 +668,8 @@ try {
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action, p }) => action === "settings" && p.x_scan_on_start).p),
     { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_account_ids: [] });
   await page.getByRole("button", { name: "账号与下载", exact: true }).click();
-  const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
-  assert.equal(await workers.inputValue(), "1");
-  await workers.selectOption("4");
+  assert.equal(await workers.inputValue(), "4");
+  await page.getByText("有未保存的修改", { exact: true }).waitFor();
   await page.getByRole("button", { name: "保存下载设置", exact: true }).click();
   await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.telegram_concurrency === 4));
   await page.getByRole("button", { name: /下载任务/ }).click();
@@ -712,7 +731,9 @@ try {
     const narrowSearch = await search.boundingBox();
     assert.ok(narrowSearch.x >= 0 && narrowSearch.x + narrowSearch.width <= 530, source + " search fits a narrow window");
     await page.setViewportSize({width: 1320, height: 950});
-    assert.equal(await tabs.getByRole("button").count(), 4);
+    assert.equal(await tabs.getByRole("button").count(), 5);
+    await tabs.getByRole("button", {name:/需要处理/}).click();
+    await queue.getByRole("button", {name:/重试.*失败/}).waitFor();
     await tabs.getByRole("button", { name:/已完成/ }).click();
     assert.equal(await tabs.getByRole("button", {name:/已完成/}).getAttribute("aria-pressed"), "true");
     await tabs.getByRole("button", { name:/未忽略/ }).click();

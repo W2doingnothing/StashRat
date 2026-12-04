@@ -69,9 +69,14 @@ try {
   const library = page.locator(".collections-panel:visible");
   await library.getByRole("button", { name: "列表视图" }).click();
   assert.equal(await library.locator(".collections-grid").getAttribute("data-view"), "list");
-  for (const name of ["编辑信息", "封面 混合测试库", "扫描新增"]) {
+  for (const name of ["编辑信息", "扫描新增"]) {
     assert.ok(await library.getByRole("button", { name, exact: true }).isVisible());
   }
+  assert.equal(await library.getByRole("button", {name: "封面 混合测试库"}).count(), 0);
+  await library.getByRole("button", {name:"编辑信息", exact:true}).first().click();
+  const editor = page.getByRole("dialog", {name:"编辑媒体库"});
+  await editor.getByRole("button", {name:"导入封面图片"}).waitFor();
+  await editor.getByRole("button", {name:"关闭弹窗"}).click();
   const entry = library.locator(".collection-entry").filter({ has: page.getByRole("button", { name: "进入混合测试库" }) });
   for (const width of [1350, 780, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -147,6 +152,19 @@ try {
     await openLibrary("漫画测试库");
     await assertImage("local_media_preview", 40);
   }
+  await sidebar.getByRole("button", {name:"设置", exact:true}).click();
+  for (const width of [1320, 860]) {
+    await page.setViewportSize({width, height:900});
+    const cards = page.locator("main .settings-card:visible");
+    await cards.nth(1).waitFor();
+    const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()]);
+    assert.ok(second.y - first.y - first.height >= 15, "settings sections have distinct space");
+  }
+  await sidebar.getByRole("button", {name:"下载中心", exact:true}).click();
+  const selectPage = page.locator(".download-queue .queue-select-label");
+  await selectPage.waitFor();
+  const clickArea = await selectPage.boundingBox();
+  assert.ok(clickArea.height >= 32 && clickArea.width > 45, "selection label and box share a click target");
   assert.deepEqual(errors, []);
   console.log("PASS mixed library keeps Telegram, X and local in one grid with shared pagination and search");
 } finally {

@@ -501,7 +501,7 @@ class TelegramService:
 
     def control(self, p):
         with self._account_lock:
-            if p['action'] in ('resume', 'retry') and not self._transport.status().get('authorized'):
+            if p['action'] in ('resume', 'retry', 'retry_failed') and not self._transport.status().get('authorized'):
                 raise ValueError('请先登录 Telegram')
             return self._queue.control(p['action'], p['ids'], delete_partial=False,
                                        report=p.get('report', False))

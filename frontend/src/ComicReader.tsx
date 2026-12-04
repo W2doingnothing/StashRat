@@ -22,6 +22,7 @@ type Comic = {
 };
 type Change = {
   page?: number;
+  read_spread?: boolean;
   rtl?: boolean;
   order?: string[];
   cover?: string;
@@ -154,7 +155,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const wheel = useRef(emptyWheel());
   const timer = useRef<number | undefined>(undefined);
-  const pending = useRef<number | undefined>(undefined);
+  const pending = useRef<Pick<Change, "page" | "read_spread"> | undefined>(undefined);
   const { hidden, reveal } = usePrivateReveal("comic:" + id);
   const loadImage = useComicImages(id, !hidden);
 
@@ -163,7 +164,7 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     const change = pending.current;
     pending.current = undefined;
     if (change === undefined || !rememberProgress.current) return;
-    void saveComic(id, { page: change }).catch((exception: Error) => {
+    void saveComic(id, change).catch((exception: Error) => {
       if (mounted.current) setError(exception.message);
     });
   }
@@ -189,6 +190,8 @@ function Reader({ id, close, onChanged }: ReaderProps) {
       mounted.current = false;
       window.removeEventListener("pagehide", flushProgress);
       flushProgress();
+      void Promise.resolve(writing.get(id)).catch(() => {}).then(() =>
+        window.dispatchEvent(new Event("comic-reading-ended")));
     };
   }, [id]);
 
@@ -226,12 +229,15 @@ function Reader({ id, close, onChanged }: ReaderProps) {
     setComic({ ...comic, page });
     setOpeningCover(false);
     setJump("");
-    if (rememberProgress.current) {
-      pending.current = page;
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(flushProgress, 250);
-    }
   }
+
+  const viewedPage = comic?.page;
+  useEffect(() => {
+    if (hidden || viewedPage === undefined || !rememberProgress.current) return;
+    pending.current = { page: viewedPage, read_spread: spread };
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(flushProgress, 250);
+  }, [viewedPage, hidden, spread]);
 
   const positions = comic ? comicPages(comic.page, comic.pages.length, spread && !openingCover) : [];
   const showExternalCover = openingCover && comic?.cover === externalCover.id;

@@ -118,6 +118,7 @@ class DesktopService:
                                                       min(9, max(1, p.get('limit', 3))), set(p.get('exclude', [])),
                                                       set(p.get('previous', []))),
             'overview_downloads': self._overview_downloads,
+            'overview_resume_comic': lambda p: self._local.resume_comic() if self._settings['comic_remember_progress'] else None,
             'saved_image': self._media.saved_image,
             'author_preferences': self._queries.author_preferences,
             'poll': lambda p: self._runtime.poll(),
@@ -220,7 +221,7 @@ class DesktopService:
     def _dispatch(self, action, payload):
         request = validate_request(action, payload)
         if action in _STORAGE_WRITES or action == 'settings' and 'output' in request:
-            library = None if action == 'start' and request.get('mode') in ('force', 'enrich') else request.get('library_id')
+            library = None if action == 'start' and request.get('mode') in ('force', 'enrich', 'retry_failed') else request.get('library_id')
             if action == 'x_likes_retry' and self._downloads.manual_likes:
                 library = self._downloads.manual_likes['library_id']
             if self._migration.pending(library) or self._libraries.auto_flatten_pending(library):

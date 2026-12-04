@@ -271,6 +271,7 @@ class Catalog:
 
     def page(self, query='', filter='all', output=None, tags=None, untagged=False, offset=0, limit=50, saved_only=False, author_key='', source_key=''):
         conditions = {'all': 'g.ignored=0', 'pending': 'g.ignored=0 AND g.complete=0',
+                      'failed': 'g.ignored=0 AND g.failed=1',
                       'completed': 'g.ignored=0 AND g.archived=1' if output is not None else 'g.ignored=0 AND g.complete=1',
                       'ignored': 'g.ignored=1'}
         if filter not in conditions:
@@ -278,7 +279,7 @@ class Catalog:
         if saved_only:
             if output is None:
                 raise ValueError('归档浏览需要媒体库')
-            conditions = {'all': '1', 'pending': '0', 'completed': '1', 'ignored': 'g.ignored=1'}
+            conditions = {'all': '1', 'pending': '0', 'failed': '0', 'completed': '1', 'ignored': 'g.ignored=1'}
         offset, limit = max(0, int(offset)), min(100, max(1, int(limit)))
         cte, search, args = self._page_query(query, output, tags, untagged, saved_only, author_key, source_key)
         with self.lock:
@@ -289,6 +290,13 @@ class Catalog:
             page = self.db.execute(cte + 'SELECT * FROM grouped g WHERE (' + conditions[filter] + ') AND ' + search + ' ORDER BY newest DESC LIMIT ? OFFSET ?', [*args, limit, offset]).fetchall()
             tasks = self.describe_tasks(page, output, saved_only)
             return {'tasks': tasks, 'counts': counts, 'total': counts[filter], 'offset': offset}
+
+    def failed_downloads(self, query='', tags=None, untagged=False):
+        cte, search, args = self._page_query(query, None, tags, untagged, False)
+        with self.lock:
+            return self.db.execute(cte + """SELECT j.id,j.output FROM grouped g
+                JOIN jobs j ON j.tweet_id=g.tweet_id AND j.state='failed'
+                WHERE g.ignored=0 AND (""" + search + ') ORDER BY j.id', args).fetchall()
 
     def saved_cards_query(self, output, query, tags, untagged):
         cte, search, args = self._page_query(query, output, tags, untagged, True, archive_order=True)
@@ -318,7 +326,7 @@ class Catalog:
             scoped.updated,0)) added''' if archive_order else ''
         cte = '''WITH scoped AS (SELECT id,tweet_id,media_type,media_id,extension,state,updated,author,tweet_text,local_path
             FROM jobs''' + scope + '''), grouped AS (
-            SELECT tweet_id,MAX(id) newest,MIN(state='completed') complete,MAX(state='completed') archived,
+            SELECT tweet_id,MAX(id) newest,MIN(state='completed') complete,MAX(state='completed') archived,MAX(state='failed') failed,
             EXISTS(SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=scoped.tweet_id) ignored''' + added + '''
             FROM scoped GROUP BY tweet_id) '''
         clauses = ['0'] if source_key not in ('','x') else []

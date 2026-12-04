@@ -13,6 +13,7 @@ import { art } from "./art";
 import { bytes } from "./Preferences";
 import { OverviewLayout, parseOverviewLayout } from "./OverviewLayout";
 import { OverviewMedia } from "./OverviewMedia";
+import { OverviewResume } from "./OverviewResume";
 import { OverviewDownloads } from "./OverviewDownloads";
 import type { Progress } from "./progress";
 import type { Operation } from "./types";
@@ -127,6 +128,7 @@ export function ResourceBrowser({
   infiniteScroll = false,
   overviewLayout,
   groupSize = 3,
+  rememberProgress = true,
   onSaveLayout,
   librarySection,
   progress,
@@ -145,12 +147,13 @@ export function ResourceBrowser({
   infiniteScroll?: boolean;
   overviewLayout?: string;
   groupSize?: number;
-  onSaveLayout: (value: string) => Promise<boolean>;
+  rememberProgress?: boolean;
+  onSaveLayout: (value: string, groupSize: number) => Promise<boolean>;
   librarySection: ReactNode;
   progress: Record<number, Progress>;
   operation: Operation | null;
   studio?: boolean;
-  onOpenDownloads: (source: "downloads" | "telegram") => void;
+  onOpenDownloads: (source: "downloads" | "telegram", failures?: boolean) => void;
   onOpenLibrary: (id: string) => void;
 }) {
   const play = usePlayback();
@@ -338,7 +341,8 @@ export function ResourceBrowser({
       aria-label={kind === null ? "收藏概览" : "所有资源"}
     >
       {kind === null ? (
-        active && <OverviewLayout studio={studio} layout={layout} modules={{ stats: statistics, recent,
+        active && <OverviewLayout studio={studio} layout={layout} groupSize={groupSize} modules={{ stats: statistics, recent,
+          resume: <OverviewResume revision={revision} remember={rememberProgress} onOpen={setComic} />,
           libraries: studio ? <OverviewLibraries libraries={libraries} onOpen={onOpenLibrary} onManage={onLibraries} /> : librarySection,
           random: <OverviewMedia key={groupSize} groupSize={groupSize} studio={studio} revision={revision} />,
           downloads: <OverviewDownloads studio={studio} progress={progress} operation={operation} onOpen={onOpenDownloads} /> }}

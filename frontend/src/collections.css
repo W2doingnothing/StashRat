@@ -327,7 +327,7 @@ html[data-interface="studio"] .collection-card .library-capacity progress {
   height: 4px;
 }
 html[data-interface="studio"] .collection-card-actions {
-  gap: 4px;
+  gap: 8px;
   align-items: center;
 }
 html[data-interface="studio"] .collection-card-actions button {
@@ -347,9 +347,6 @@ html[data-interface="studio"] .collection-card-actions button:disabled {
 }
 html[data-interface="studio"] .collection-card-actions button > svg {
   display: block;
-}
-html[data-interface="studio"] .collection-card-actions button:not(.primary) > span {
-  display: none;
 }
 html[data-interface="studio"] .collection-card-actions .primary {
   margin-inline-start: auto;

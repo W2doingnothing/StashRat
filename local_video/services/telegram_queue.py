@@ -32,6 +32,7 @@ _CONTROLS = {
     'resume': ('queued', ('paused',)),
     'cancel': ('canceled', ('queued', 'downloading', 'waiting', 'deferred', 'paused', 'failed')),
     'retry': ('queued', ('failed', 'canceled')),
+    'retry_failed': ('queued', ('failed',)),
     'delete': ('canceled', ('queued', 'downloading', 'waiting', 'deferred', 'paused', 'failed', 'completed')),
 }
 

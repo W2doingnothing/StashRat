@@ -209,7 +209,7 @@ type FilterItem = {
   notes?: string[];
   operations: { operation: string; status: string; error: string }[];
 };
-type FilterPage = { items: FilterItem[]; total: number; offset: number };
+type FilterPage = { items: FilterItem[]; total: number; all_total?: number; offset: number };
 export function FiltersPanel({
   confirm,
   save,
@@ -227,6 +227,7 @@ export function FiltersPanel({
     [selected, setSelected] = useState<string[]>([]),
     [error, setError] = useState(""),
     [working, setWorking] = useState(false),
+    [clearCount, setClearCount] = useState<number | null>(null),
     [revision, setRevision] = useState(0);
   const request = useRef(0),
     scroll = useRef(false);
@@ -289,9 +290,15 @@ export function FiltersPanel({
         移除前确认（单项与批量）
       </label>
       <hr />
-      <h3>
-        过滤媒体名单 <small>{page.total}</small>
-      </h3>
+      <div className="filter-list-heading">
+        <h3>过滤媒体名单 <small>{query.trim() ? `匹配 ${page.total} 条` : page.total}</small></h3>
+        <details className="queue-menu"><summary>更多操作</summary><div>
+          <Button variant="outline" disabled={working || !page.all_total} onClick={event => {
+            event.currentTarget.closest("details")?.removeAttribute("open");
+            setClearCount(page.all_total ?? 0);
+          }}>清空全部过滤记录</Button>
+        </div></details>
+      </div>
       <div className="filter-toolbar">
         <input
           aria-label="搜索过滤名单"
@@ -310,13 +317,7 @@ export function FiltersPanel({
         >
           取消所选过滤
         </Button>
-        <Button
-          variant="outline"
-          disabled={!page.total || working}
-          onClick={() => void change("filters_clear", { all: true })}
-        >
-          清空过滤名单
-        </Button>
+
       </div>
       <p className="muted-text">
         取消过滤仅允许下次扫描重新获取，不立即下载或恢复文件。
@@ -396,7 +397,17 @@ export function FiltersPanel({
           </article>
         ))}
       </div>
-      {!page.total && <p>暂无过滤内容</p>}
+      {!page.total && <p>{query.trim() ? "没有匹配的过滤记录" : "暂无过滤内容"}</p>}
+      <Modal title="清空全部过滤记录" open={clearCount !== null} onClose={() => setClearCount(null)}>
+        <p>将取消整份名单中 {clearCount} 条记录的过滤。下次扫描可以重新获取这些内容。</p>
+        <div className="modal-footer">
+          <Button variant="outline" onClick={() => setClearCount(null)}>取消</Button>
+          <Button disabled={working || !clearCount} onClick={() => {
+            setClearCount(null);
+            void change("filters_clear", { all: true, expected_count: clearCount });
+          }}>确认清空 {clearCount} 条</Button>
+        </div>
+      </Modal>
       {page.total > 50 && (
         <div className="pagination">
           <Button

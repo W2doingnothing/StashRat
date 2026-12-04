@@ -72,6 +72,23 @@ class TelegramQueueTests(unittest.TestCase):
         self.queue.control('resume')
         self.state('completed')
 
+    def test_failed_retry_rechecks_state_and_preserves_paused_canceled_and_ignored(self):
+        self.queue.set_manual_hold(True)
+        self.queue.add([{**self.item, 'message_id': n} for n in range(5)], self.library['id'])
+        rows = sorted(self.queue.list(), key=lambda r:r['message_key'])
+        states = ('failed', 'paused', 'canceled', 'failed', 'failed')
+        for index, (row, state) in enumerate(zip(rows, states)):
+            self.queue._write('UPDATE telegram_downloads SET state=?, ignored=? WHERE id=?',
+                              (state, index == 3, row['id']))
+        self.transport.chunks.return_value = iter((b'abcdef',))
+        self.assertTrue(self.queue.control('retry_failed', [row['id'] for row in rows[:4]]))
+        deadline = time.monotonic() + 4
+        while self.queue.busy() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertEqual([r['state'] for r in sorted(self.queue.list(), key=lambda r:r['message_key'])],
+                         ['completed', 'paused', 'canceled', 'failed', 'failed'])
+        self.assertTrue(self.queue.manual_hold)
+
     def test_success_deduplicates_and_registers_verified_file(self):
         self.transport.chunks.return_value = iter((b'abc', b'def'))
         self.assertEqual(self.add(), 1)

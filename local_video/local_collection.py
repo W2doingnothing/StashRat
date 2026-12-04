@@ -60,6 +60,12 @@ class LocalCollection:
                     self.db.execute(f"ALTER TABLE local_entries ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if 'text_edited' not in columns:
                 self.db.execute('ALTER TABLE local_entries ADD COLUMN text_edited INTEGER NOT NULL DEFAULT 0')
+            if 'read_at' not in columns:
+                self.db.execute('ALTER TABLE local_entries ADD COLUMN read_at REAL')
+            if 'read_spread' not in columns:
+                self.db.execute('ALTER TABLE local_entries ADD COLUMN read_spread INTEGER NOT NULL DEFAULT 0')
+            self.db.execute("""CREATE INDEX IF NOT EXISTS local_reading_order ON local_entries(read_at DESC,id DESC)
+                            WHERE kind='comic' AND (read_at IS NOT NULL OR page>0)""")
 
     def rows(self, sql, params=()):
         with self.lock:

@@ -1,3 +1,5 @@
+import { FormSave, type SettingsDrafts } from "./settingsDrafts";
+import { downloadPreview, scanPreview } from "./schedulePreview";
 import { useEffect, useState } from "react";
 import { Button } from "./components/ui/button";
 import { call, desktop } from "./api";
@@ -7,28 +9,23 @@ import { XAccountChoices, XLikesRows, type XLikesReport } from "./XLikesStatus";
 type Channel = { id: string; title: string };
 type ScanResult = { state: string; error?: string; added?: number };
 const noRules: TelegramScanRule[] = [];
-const defaultXAccounts: string[] = [];
 
 function ruleKey(rule: TelegramScanRule) {
   return `${rule.mode}:${rule.source}:${rule.library_id}`;
 }
 
-function XScanSettings({ settings, libraries, profiles, save, pending }: {
+function XScanSettings({ settings, libraries, profiles, save, pending, forms, now }: {
+  forms: SettingsDrafts;
+  now: Date;
   settings: Settings;
   libraries: Library[];
   profiles?: XProfiles;
   save: (patch: Payload) => Promise<boolean>;
   pending: boolean;
 }) {
-  const { x_scan_on_start = false, x_scan_in_window = false, x_scan_library = "",
-    x_scan_interval = 60, x_scan_account_ids = defaultXAccounts } = settings;
-  const [draft, setDraft] = useState({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, x_scan_account_ids });
+  const { x_scan_on_start, x_scan_in_window } = settings;
+  const { draft, update, dirty, saving, submit } = forms.xScan;
   const [result, setResult] = useState<XLikesReport | null>(null);
-  const accountSelection = JSON.stringify(x_scan_account_ids);
-  useEffect(() => {
-    setDraft({ x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval,
-      x_scan_account_ids: JSON.parse(accountSelection) });
-  }, [x_scan_on_start, x_scan_in_window, x_scan_library, x_scan_interval, accountSelection]);
 
   useEffect(() => {
     if (!desktop || (!x_scan_on_start && !x_scan_in_window)) return;
@@ -52,27 +49,27 @@ function XScanSettings({ settings, libraries, profiles, save, pending }: {
       <h2>推特自动补全</h2>
       <form className="account-form" onSubmit={(event) => {
         event.preventDefault();
-        void save(draft);
+        void submit(save);
       }}>
         {!!profiles?.accounts.length && <XAccountChoices profiles={profiles} selected={draft.x_scan_account_ids}
-          change={(ids) => setDraft({ ...draft, x_scan_account_ids: ids })} />}
+          change={(ids) => update({ x_scan_account_ids: ids })} />}
         <p>{draft.x_scan_account_ids.length ? `已选 ${draft.x_scan_account_ids.length} 个账号` : "未选择时使用默认账号"}</p>
         {!!draft.x_scan_account_ids.length && <Button type="button" variant="outline"
-          onClick={() => setDraft({ ...draft, x_scan_account_ids: [] })}>使用默认账号</Button>}
+          onClick={() => update({ x_scan_account_ids: [] })}>使用默认账号</Button>}
         <label className="privacy-setting">
           <input type="checkbox" checked={draft.x_scan_on_start}
-            onChange={(event) => setDraft({ ...draft, x_scan_on_start: event.currentTarget.checked })} />
+            onChange={(event) => update({ x_scan_on_start: event.currentTarget.checked })} />
           软件启动时扫描一次
         </label>
         <label className="privacy-setting">
           <input type="checkbox" checked={draft.x_scan_in_window}
-            onChange={(event) => setDraft({ ...draft, x_scan_in_window: event.currentTarget.checked })} />
+            onChange={(event) => update({ x_scan_in_window: event.currentTarget.checked })} />
           在下载时段内定时扫描
         </label>
         <div className="account-fields">
           <label>目标媒体库
             <select aria-label="推特目标媒体库" value={draft.x_scan_library}
-              onChange={(event) => setDraft({ ...draft, x_scan_library: event.currentTarget.value })}>
+              onChange={(event) => update({ x_scan_library: event.currentTarget.value })}>
               <option value="">默认媒体库</option>
               {draft.x_scan_library && !libraries.some((library) => library.id === draft.x_scan_library)
                 && <option value={draft.x_scan_library}>原媒体库已移除</option>}
@@ -81,34 +78,40 @@ function XScanSettings({ settings, libraries, profiles, save, pending }: {
           </label>
           {draft.x_scan_in_window && <label>间隔（分钟）
             <input type="number" min="5" max="720" required value={draft.x_scan_interval}
-              onChange={(event) => setDraft({ ...draft, x_scan_interval: Number(event.currentTarget.value) })} />
+              onChange={(event) => update({ x_scan_interval: Number(event.currentTarget.value) })} />
           </label>}
         </div>
-        {draft.x_scan_in_window && !settings.schedule_enabled && <p>开启定时下载后，时段内扫描才会触发。</p>}
+        <p>{scanPreview(draft.x_scan_on_start, draft.x_scan_in_window, draft.x_scan_interval, settings, now)}</p>
         {(x_scan_on_start || x_scan_in_window) && result && <><p role="status">
           {result.state === "scanning" ? "正在扫描点赞…" : result.state === "ready"
             ? `上次扫描找到 ${result.found ?? 0} 项媒体` : result.error || "部分账号扫描未完成"}
         </p><XLikesRows report={result} /></>}
-        <Button type="submit" disabled={pending}>保存推特扫描设置</Button>
+        <FormSave label="保存推特扫描设置" dirty={dirty} saving={saving} disabled={pending} />
       </form>
     </section>
   );
 }
 
-function TelegramRules({ settings, libraries, save, pending }: {
+function TelegramRules({ settings, libraries, save, pending, forms, now }: {
+  forms: SettingsDrafts;
+  now: Date;
   settings: Settings;
   libraries: Library[];
   save: (patch: Payload) => Promise<boolean>;
   pending: boolean;
 }) {
   const rules = settings.telegram_scan_rules ?? noRules;
-  const [draft, setDraft] = useState<TelegramScanRule | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = forms.telegramRule;
+  const [editing, setEditing] = forms.editingRule;
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [channelError, setChannelError] = useState("");
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Record<string, ScanResult>>({});
   const [ruleError, setRuleError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const original = rules.find((rule) => ruleKey(rule) === editing);
+  const dirty = !!draft && (!original || (Object.keys(draft) as (keyof TelegramScanRule)[])
+    .some((field) => draft[field] !== original[field]));
 
   useEffect(() => {
     if (!desktop || !rules.length) return;
@@ -141,9 +144,13 @@ function TelegramRules({ settings, libraries, save, pending }: {
     }
   }
 
+  useEffect(() => {
+    if (draft?.mode === "channel" && channels === null) void loadChannels();
+  }, [draft?.mode]);
+
   function changeSource(mode: TelegramScanRule["mode"]) {
     setDraft((rule) => rule && { ...rule, mode, source: "", title: "" });
-    if (mode === "channel" && channels === null && !loading) void loadChannels();
+
   }
 
   async function persist(rule: TelegramScanRule) {
@@ -152,7 +159,13 @@ function TelegramRules({ settings, libraries, save, pending }: {
       setRuleError("该来源在此媒体库已有自动扫描规则。");
       return;
     }
-    if (await save({ telegram_scan_rules: [...next, rule] })) setDraft(null);
+    if (!dirty || saving || pending) return;
+    setSaving(true);
+    try {
+      if (await save({ telegram_scan_rules: [...next, rule] })) setDraft(null);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -164,7 +177,7 @@ function TelegramRules({ settings, libraries, save, pending }: {
         return (
           <div className="telegram-actions" key={key}>
             <span>{rule.mode === "saved" ? "我的收藏" : rule.title || rule.source} · {libraries.find((item) => item.id === rule.library_id)?.name ?? "媒体库已移除"}</span>
-            <span>{[rule.on_start && "启动时", rule.in_window && `时段内每 ${rule.interval} 分钟`].filter(Boolean).join(" · ") || "已停用"}</span>
+            <span>{scanPreview(rule.on_start, rule.in_window, rule.interval, settings, now)}</span>
             {result && <span role="status">{result.state === "scanning" ? "正在扫描"
               : result.state === "ready" ? `上次提交 ${result.added ?? 0} 项`
               : result.error || "扫描暂未完成"}</span>}
@@ -172,7 +185,7 @@ function TelegramRules({ settings, libraries, save, pending }: {
               setEditing(key);
               setDraft(rule);
               setRuleError("");
-              if (rule.mode === "channel" && channels === null && !loading) void loadChannels();
+
             }}>编辑</Button>
             <Button type="button" variant="outline" disabled={pending} onClick={async () => {
               if (await save({ telegram_scan_rules: rules.filter((item) => ruleKey(item) !== key) }) && editing === key) setDraft(null);
@@ -231,11 +244,11 @@ function TelegramRules({ settings, libraries, save, pending }: {
             <input type="number" min="5" max="720" required value={draft.interval}
               onChange={(event) => setDraft({ ...draft, interval: Number(event.currentTarget.value) })} />
           </label>}
-          {draft.in_window && !settings.schedule_enabled && <p>开启定时下载后，时段内扫描才会触发。</p>}
+          <p>{scanPreview(draft.on_start, draft.in_window, draft.interval, settings, now)}</p>
           {ruleError && <p role="alert">{ruleError}</p>}
           <div className="telegram-actions">
-            <Button type="submit" disabled={pending}>保存规则</Button>
-            <Button type="button" variant="outline" onClick={() => setDraft(null)}>取消</Button>
+            <FormSave label="保存规则" dirty={dirty} saving={saving} disabled={pending} />
+            <Button type="button" variant="outline" disabled={pending} onClick={() => setDraft(null)}>取消</Button>
           </div>
         </form>
       ) : (
@@ -279,7 +292,8 @@ export function DesktopSettings({ settings, save, pending }: {
       </section>);
 }
 
-export function AutomationSettings({ settings, libraries, profiles, save, pending, showDesktop = true }: {
+export function AutomationSettings({ settings, libraries, profiles, save, pending, forms, showDesktop = true }: {
+  forms: SettingsDrafts;
   showDesktop?: boolean;
   settings: Settings;
   libraries: Library[];
@@ -287,14 +301,13 @@ export function AutomationSettings({ settings, libraries, profiles, save, pendin
   save: (patch: Payload) => Promise<boolean>;
   pending: boolean;
 }) {
-  const [start, setStart] = useState(settings.schedule_start ?? "00:00");
-  const [end, setEnd] = useState(settings.schedule_end ?? "05:00");
-  const [enabled, setEnabled] = useState(settings.schedule_enabled ?? false);
+  const { draft, update, dirty, saving, submit } = forms.schedule;
+  const { schedule_start: start, schedule_end: end, schedule_enabled: enabled } = draft;
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    setStart(settings.schedule_start ?? "00:00");
-    setEnd(settings.schedule_end ?? "05:00");
-    setEnabled(settings.schedule_enabled ?? false);
-  }, [settings.schedule_start, settings.schedule_end, settings.schedule_enabled]);
+    const timer = window.setInterval(() => setNow(new Date()), 1000 * 15);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
     <>
@@ -302,24 +315,24 @@ export function AutomationSettings({ settings, libraries, profiles, save, pendin
         <h2>定时下载</h2>
         <form className="account-form" onSubmit={(event) => {
           event.preventDefault();
-          void save({ schedule_enabled: enabled, schedule_start: start, schedule_end: end });
+          void submit(save);
         }}>
           <label className="privacy-setting">
-            <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.currentTarget.checked)} />
+            <input type="checkbox" checked={enabled} onChange={(event) => update({ schedule_enabled: event.currentTarget.checked })} />
             按每日时段继续和暂停下载
           </label>
           <div className="account-fields">
-            <label>开始时间<input type="time" required value={start} onChange={(event) => setStart(event.currentTarget.value)} /></label>
-            <label>暂停时间<input type="time" required value={end} onChange={(event) => setEnd(event.currentTarget.value)} /></label>
+            <label>开始时间<input type="time" required value={start} onChange={(event) => update({ schedule_start: event.currentTarget.value })} /></label>
+            <label>暂停时间<input type="time" required value={end} onChange={(event) => update({ schedule_end: event.currentTarget.value })} /></label>
           </div>
           {start === end && <p role="alert">开始和暂停时间须不同。</p>}
-          {start > end && <p>下载时段跨到次日。</p>}
-          <Button type="submit" disabled={pending || start === end}>保存下载时段</Button>
+          <p>{start && end && start > end && <span>下载时段跨到次日。</span>}{downloadPreview(draft, now)}</p>
+          <FormSave label="保存下载时段" dirty={dirty} saving={saving} disabled={pending || !start || !end || start === end} />
         </form>
       </section>
       {showDesktop && <DesktopSettings settings={settings} save={save} pending={pending} />}
-      <XScanSettings settings={settings} libraries={libraries} profiles={profiles} save={save} pending={pending} />
-      <TelegramRules settings={settings} libraries={libraries} save={save} pending={pending} />
+      <XScanSettings forms={forms} now={now} settings={settings} libraries={libraries} profiles={profiles} save={save} pending={pending} />
+      <TelegramRules forms={forms} now={now} settings={settings} libraries={libraries} save={save} pending={pending} />
     </>
   );
 }

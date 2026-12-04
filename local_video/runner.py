@@ -132,7 +132,7 @@ class Runner:
         cancel = cancel or self.cancel
         if cancel.is_set() or self.store.get_many([job_id])[0]['state'] in ('removed','removing'):
             return 'skipped'
-        if not recheck and not self.store.claim(job_id,force,self.ignore_baseline):
+        if not recheck and not self.store.claim(job_id,force,self.ignore_baseline, failed_only=row.get('retry_failed', False)):
             self.emit({'type':'changed','id':job_id})
             return 'skipped'
         # Completed history survives missing/moved files and offline checks.
@@ -316,7 +316,7 @@ class Runner:
                 scan_cancel.set()
 
     def run(self, source=None, limit=0, recheck=False, force_id=None, *, automatic=False,
-            scan_only=False, likes_sources=(), likes_checkpoint=None):
+            scan_only=False, likes_sources=(), likes_checkpoint=None, failed_ids=None):
         pending = deque()
         queued = set()
         scheduled = set()
@@ -359,10 +359,14 @@ class Runner:
                 if not rows or job_id in scheduled:
                     continue
                 row = rows[0]
+                if failed_ids is not None and row['state'] != 'failed':
+                    continue
                 if recheck and row['state'] != 'completed':
                     continue
                 if not (force_id is not None or row.get('force_download') or row['state'] in {'pending','paused','failed'} or recheck):
                     continue
+                if failed_ids is not None:
+                    row['retry_failed'] = True
                 scheduled.add(job_id)
                 future = pool.submit(self._job, row, recheck=recheck and row['state']=='completed', force=not recheck and (force_id is not None or bool(row.get('force_download'))))
                 futures.add(future)
@@ -413,7 +417,9 @@ class Runner:
                         checkpoints[account] = (scope, revision)
                         if likes_checkpoint == 'incremental':
                             previous_heads[account] = head
-            if not scan_only:
+            if failed_ids is not None:
+                pending.extend(failed_ids)
+            elif not scan_only:
                 pending.extend(self.store.runnable_ids(self.settings.get('output'), recheck, force_id, automatic=automatic))
             queued.update(pending)
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix='video-file') as pool:

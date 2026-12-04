@@ -1,6 +1,6 @@
 import type { AppIcon } from "./app-icons";
 
-export type Filter = "all" | "pending" | "completed" | "ignored";
+export type Filter = "all" | "pending" | "failed" | "completed" | "ignored";
 export type TelegramScanRule = {
   mode: "channel" | "saved";
   source: string;

@@ -1,4 +1,4 @@
-import { DownloadQueue, DownloadSourcePanel, TaskStatus, downloadFilters } from "./DownloadQueue";
+import { DownloadQueue, QueueSelectButton, DownloadSourcePanel, TaskStatus, downloadFilters } from "./DownloadQueue";
 import {
   useCallback,
   useEffect,
@@ -680,6 +680,7 @@ function TelegramWorkspace({
   defaultLibrary,
   onOpenAccount,
   accountReset,
+  failureRequest,
 }: {
   active: boolean;
   studio: boolean;
@@ -687,6 +688,7 @@ function TelegramWorkspace({
   defaultLibrary: string | null;
   onOpenAccount: () => void;
   accountReset: number;
+  failureRequest: number;
 }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [mode, setMode] = useState<ScanSource>("channel");
@@ -720,6 +722,11 @@ function TelegramWorkspace({
   const [taskSelection, setTaskSelection] = useState<Set<string>>(new Set());
   const [deleteRequest, setDeleteRequest] = useState<{ messages: number; jobs: string[] } | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (failureRequest) {
+      setQueueTab("failed"); setQuery(""); setVisibleLimit(60); setTaskSelection(new Set());
+    }
+  }, [failureRequest]);
   const [jobsError, setJobsError] = useState("");
   const [pendingMedia, setPendingMedia] = useState<{
     libraryId: string;
@@ -765,8 +772,19 @@ function TelegramWorkspace({
     () => new Map(items?.map((item, index) => [item.id, index + 1])),
     [items],
   );
+  const failedMessages = useMemo(() => {
+    const byLibrary = new Map<string, Job[]>();
+    for (const job of jobs ?? []) {
+      if (job.state !== "failed" || job.ignored) continue;
+      const group = byLibrary.get(job.library_id);
+      if (group) group.push(job);
+      else byLibrary.set(job.library_id, [job]);
+    }
+    return [...byLibrary].flatMap(([id, failures]) =>
+      groupMessages([], failures).map(([key, media]): [string, CardMedia[]] => [JSON.stringify([id, key]), media]));
+  }, [jobs]);
   const queueView = useMemo(() => {
-    const counts = {all: 0, pending: 0, completed: 0, ignored: 0};
+    const counts = {all: 0, pending: 0, completed: 0, ignored: 0, failed: failedMessages.length};
     const visible: typeof messages = [];
     let scanOnly = 0;
     for (const message of messages) {
@@ -782,8 +800,8 @@ function TelegramWorkspace({
       if (group !== "ignored") counts.all++;
       if (queueTab === group || (queueTab === "all" && group !== "ignored")) visible.push(message);
     }
-    return {counts, visible, scanOnly};
-  }, [messages, queueTab]);
+    return {counts, visible: queueTab === "failed" ? failedMessages : visible, scanOnly};
+  }, [messages, failedMessages, queueTab]);
   const matches = useMemo(() => {
     const words = studio ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
     if (!words.length) return queueView.visible;
@@ -1152,14 +1170,14 @@ function TelegramWorkspace({
     );
   }
 
-  function control(action: JobAction | IgnoreAction | "delete", ids: string[]) {
+  function control(action: JobAction | IgnoreAction | "delete" | "retry_failed", ids: string[]) {
     if (!ids.length) return;
     const removesJobs = action === "cancel" || action === "delete";
     void run("tg_control", async () => {
       try {
         for (let start = 0; start < ids.length; start += 500) {
           const result = await call<boolean | RemovedJob[]>("tg_control", {
-            action,
+            action: action === "retry" && queueTab === "failed" ? "retry_failed" : action,
             ids: ids.slice(start, start + 500),
             ...(removesJobs ? { report: true } : {}),
           });
@@ -1238,6 +1256,9 @@ function TelegramWorkspace({
   }
 
   const locked = Boolean(busy);
+  const retryFailures = <Button size="sm" variant="outline" disabled={locked || !authorized || !matches.length}
+    onClick={() => control("retry_failed", matches.flatMap(([, media]) => media.flatMap(({ job }) => job ? [job.id] : [])))}>
+    重试筛选中的失败任务</Button>;
   const scanLocked = locked || checking || backfill?.state === "scanning";
   const availableJobs = jobs?.filter(job => !job.ignored);
   const canPauseAll = availableJobs?.some(({ state, auto_paused }) =>
@@ -1613,13 +1634,11 @@ function TelegramWorkspace({
         libraries={libraries} target={targetId || ""} changeTarget={setLibrary} targetDisabled={locked}
         canPause={!locked && !!canPauseAll} canResume={!locked && authorized && !!canResumeAll}
         pause={() => void controlAll("pause")} resume={() => void controlAll("resume")}
-        capacity={capacityInfo} query={query}
+        capacity={capacityInfo} query={query} failureAction={retryFailures}
         onQuery={value => { setQuery(value); setTaskSelection(new Set()); setVisibleLimit(60); }}
         selection={<div className="selection-toolbar">
-          <button type="button" className={"checkbox " + (allChecked ? "checked" : "")}
-            aria-label="选择已显示的任务" aria-pressed={allChecked} disabled={locked || !selectableKeys.length}
-            onClick={() => setTaskSelection(new Set(allChecked ? [] : selectableKeys))}>{allChecked && <Check size={12} />}</button>
-          <span>选择已显示的任务</span>
+          <QueueSelectButton label="选择已显示的任务" checked={allChecked} disabled={locked || !selectableKeys.length}
+            onClick={() => setTaskSelection(new Set(allChecked ? [] : selectableKeys))} />
           <span>{chosenJobs.length ? `已选 ${chosenMessages.length} 条消息 · ${chosenJobs.length} 项任务` : `${matches.length} 条内容`}</span>
           {deleteSelected}
           {!!chosenJobs.length && <button className="text-btn" onClick={() => setTaskSelection(new Set())}>取消选择</button>}
@@ -1685,7 +1704,7 @@ function TelegramWorkspace({
             <Pause size={16} />
             一键暂停
           </Button>
-          <Button
+          {queueTab === "failed" ? retryFailures : <Button
             type="button"
             variant="outline"
             disabled={locked || !authorized || !canResumeAll}
@@ -1693,7 +1712,7 @@ function TelegramWorkspace({
           >
             <Play size={16} />
             一键继续
-          </Button>
+          </Button>}
           {moreActions}{deleteSelected}
         </div>}
         {jobsError && (
@@ -1709,6 +1728,7 @@ function TelegramWorkspace({
             </button>
           )}
         </div>}
+        {queueTab === "failed" && <small>显示所有媒体库中下载失败的任务</small>}
         {queueTab === "all" && (!studio || !query.trim()) && queueView.scanOnly > 0 &&
           <small>另有 {queueView.scanOnly} 条扫描结果</small>}
         {!matches.length && !jobsError && (

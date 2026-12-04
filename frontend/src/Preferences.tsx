@@ -1,3 +1,4 @@
+import { FormSave, type SettingsDrafts } from "./settingsDrafts";
 import { EmojiPicker, validEmoji } from "./EmojiPicker";
 import { useState, useEffect, type CSSProperties } from "react";
 import {
@@ -687,19 +688,20 @@ function LibraryScanExclusions({ library, close }: { library: Library; close: ()
 }
 
 export function AccountPanel({
-  settings,
+  forms,
+  pending,
   save,
   action,
   profiles,
 }: {
-  settings: Settings;
+  forms: SettingsDrafts;
+  pending: boolean;
   save: (p: Payload) => Promise<boolean>;
   action: Action;
   profiles?: XProfiles;
 }) {
-  const [draft, setDraft] = useState(settings),
-    [sizeUnit, setSizeUnit] = useState(1);
-  useEffect(() => setDraft(settings), [settings]);
+  const { draft, update, dirty, saving, submit } = forms.download;
+  const [sizeUnit, setSizeUnit] = forms.sizeUnit;
   return (
     <section className="settings-card">
       <h2>账号与下载</h2>
@@ -707,11 +709,9 @@ export function AccountPanel({
       <hr />
       <form
         className="account-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const { quality, connections, max_mb, telegram_task_limit, telegram_concurrency, media_mode, request_strategy } = draft;
-          await save({ quality, connections, max_mb, telegram_task_limit: telegram_task_limit ?? 0,
-            telegram_concurrency: telegram_concurrency ?? 1, telegram_parallel_chunks: draft.telegram_parallel_chunks !== false, media_mode, request_strategy });
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit(save);
         }}
       >
         <div className="form-columns">
@@ -720,7 +720,7 @@ export function AccountPanel({
             <select
               value={draft.media_mode}
               onChange={(e) =>
-                setDraft({ ...draft, media_mode: e.target.value })
+                update({ media_mode: e.target.value })
               }
             >
               <option value="all">视频＋图片</option>
@@ -732,7 +732,7 @@ export function AccountPanel({
             视频画质
             <select
               value={draft.quality}
-              onChange={(e) => setDraft({ ...draft, quality: e.target.value })}
+              onChange={(e) => update({ quality: e.target.value })}
             >
               <option value="best">最高画质</option>
               <option value="720p">720p</option>
@@ -744,7 +744,7 @@ export function AccountPanel({
             <select
               value={draft.connections}
               onChange={(e) =>
-                setDraft({ ...draft, connections: Number(e.target.value) })
+                update({ connections: Number(e.target.value) })
               }
             >
               {[1, 2, 4].map((n) => (
@@ -761,7 +761,7 @@ export function AccountPanel({
               step={sizeUnit === 1 ? 1 : "any"}
               value={draft.max_mb / sizeUnit}
               onChange={(e) =>
-                setDraft({ ...draft, max_mb: Math.round(Number(e.target.value) * sizeUnit) })
+                update({ max_mb: Math.round(Number(e.target.value) * sizeUnit) })
               }
             />
           </label>
@@ -775,26 +775,26 @@ export function AccountPanel({
           <label>
             Telegram 同时下载文件数
             <select aria-label="Telegram 同时下载文件数" value={draft.telegram_concurrency ?? 1}
-              onChange={(e) => setDraft({ ...draft, telegram_concurrency: Number(e.target.value) })}>
+              onChange={(e) => update({ telegram_concurrency: Number(e.target.value) })}>
               {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => <option key={count} value={count}>{count}</option>)}
             </select>
           </label>
           <label>
             <input type="checkbox" checked={draft.telegram_parallel_chunks !== false}
-              onChange={(e) => setDraft({ ...draft, telegram_parallel_chunks: e.target.checked })} />
+              onChange={(e) => update({ telegram_parallel_chunks: e.target.checked })} />
             Telegram 大文件并行下载
           </label>
           <label>
             Telegram 最大待处理任务数（0 为不限）
             <input type="number" min="0" max="100000" value={draft.telegram_task_limit ?? 0}
-              onChange={(e) => setDraft({ ...draft, telegram_task_limit: Number(e.target.value) })} />
+              onChange={(e) => update({ telegram_task_limit: Number(e.target.value) })} />
           </label>
           <label>
             请求策略
             <select
               value={draft.request_strategy}
               onChange={(e) =>
-                setDraft({ ...draft, request_strategy: e.target.value })
+                update({ request_strategy: e.target.value })
               }
             >
               <option value="conservative">保守 · 1 MiB</option>
@@ -803,7 +803,7 @@ export function AccountPanel({
             </select>
           </label>
         </div>
-        <Button type="submit">保存下载设置</Button>
+        <FormSave label="保存下载设置" dirty={dirty} saving={saving} disabled={pending} />
       </form>
       <hr />
       <Button
