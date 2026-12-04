@@ -16,7 +16,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
-    const library = { id: "main", name: "混合测试库", path: "F:\\Fixture", default: true, online: true, quota_bytes: 0 };
+    const library = { id: "main", name: "混合测试库", cover: { kind: "image", value: "test-cover" }, disk_total: 100000, disk_free: 8000, path: "F:\\Fixture", default: true, online: true, quota_bytes: 0 };
     const local = { id: 1, title: "本地合成图片", kind: "image", bytes: 100, tags: ["混合"],
       libraries: ["main"], locations: [{ id: 1, state: "available", managed: false, label: "fixture.png" }] };
     const telegram = { ...local, id: 2, title: "电报合成图片", body: "电报合成正文",
@@ -45,7 +45,7 @@ try {
       window.cardRequests.push({ action, p });
       if (action === "snapshot" || action === "bootstrap") return ok(snapshot);
       if (action === "poll") return ok({ events: [], busy: false });
-      if (action === "local_media_preview" || action === "preview") {
+      if (action === "local_media_preview" || action === "preview" || action === "cover") {
         const id = p.id ?? p.job_id;
         return ok("data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="180" height="120"><text y="20">${action}-${id}</text></svg>`));
       }
@@ -88,9 +88,30 @@ try {
   }
   await page.setViewportSize({ width: 1350, height: 900 });
   await library.getByRole("button", { name: "卡片视图" }).click();
-  assert.ok(await entry.evaluate((element) =>
-    element.querySelector("h3").getBoundingClientRect().top >=
-    element.querySelector(".collection-cover").getBoundingClientRect().bottom));
+  const poster = library.locator(".library-poster").first();
+  for (const width of [1350, 780, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await poster.evaluate(card => {
+      const frame = card.getBoundingClientRect();
+      const caption = card.querySelector(".poster-caption").getBoundingClientRect();
+      return Math.abs(frame.width * 9 / 16 - frame.height) < 1 &&
+        caption.top > frame.top && caption.bottom <= frame.bottom + 1 &&
+        document.documentElement.scrollWidth <= window.innerWidth;
+    }));
+  }
+  await page.setViewportSize({ width: 1350, height: 900 });
+  const more = poster.getByRole("button", { name: "混合测试库操作" });
+  await poster.getByText(/空间紧张 · 磁盘可用/).waitFor();
+  await library.getByRole("button", {name:"新建媒体库"}).click();
+  await page.getByRole("dialog", {name:"添加媒体库"}).getByRole("button", {name:"关闭弹窗"}).click();
+  await more.click();
+  await poster.getByRole("button", { name: "容量详情", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "混合测试库 · 容量详情" });
+  await details.getByText("磁盘空间", {exact:false}).first().waitFor();
+  await details.getByRole("button", {name:"关闭弹窗"}).click();
+  await more.click();
+  await poster.getByRole("button", {name:"扫描新增"}).click();
+  await page.getByRole("dialog", {name:"扫描 混合测试库"}).getByRole("button", {name:"关闭弹窗"}).click();
   await page.getByRole("button", { name: "进入混合测试库" }).click();
   const grid = page.locator(".collection-content-list");
   const cards = grid.locator(":scope > .library-media-card");
@@ -131,6 +152,17 @@ try {
   const sidebar = page.locator(".sidebar");
   const expand = sidebar.getByRole("button", { name: "展开我的媒体库" });
   await sidebar.locator(".studio-library-label").waitFor();
+  await sidebar.getByRole("button", { name: "媒体库", exact: true }).click();
+  const privatePoster = library.locator(".library-poster").first();
+  const reveal = privatePoster.getByRole("button", { name: "显示封面" });
+  await reveal.click();
+  const revealedCover = privatePoster.getByRole("img", {name:"混合测试库封面"});
+  await revealedCover.waitFor();
+  assert.equal(await revealedCover.evaluate(img => getComputedStyle(img).objectFit), "contain");
+  const frames = await library.locator(".library-poster").evaluateAll(cards => cards.map(c => c.getBoundingClientRect().toJSON()));
+  assert.equal(frames[0].y, frames[1].y);
+  await privatePoster.getByRole("button", { name: "进入混合测试库" }).click();
+  await grid.waitFor();
   const openLibrary = async (name) => {
     const shortcuts = sidebar.locator("#studio-library-shortcuts");
     if (!(await shortcuts.isVisible())) await expand.click();

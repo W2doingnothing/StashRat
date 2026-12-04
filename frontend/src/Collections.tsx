@@ -1,13 +1,13 @@
 import { enqueuePreview } from "./thumbnailCache";
 import { useThumbnail } from "./useThumbnail";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useId } from "react";
 import type { Library, Tweet, Operation } from "./types";
 import { call } from "./api";
 import { bytes, LibraryEditor, type Action } from "./Preferences";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { EmojiPicker, validEmoji } from "./EmojiPicker";
-import { ChevronRight, ImagePlus, LayoutGrid, List, Pencil, Plus, ScanLine } from "lucide-react";
+import { ChevronRight, ImagePlus, LayoutGrid, List, MoreHorizontal, Pencil, Play, Plus, ScanLine } from "lucide-react";
 import { ProtectedImage } from "./Privacy";
 import { TagPickerButton } from "./TagPicker";
 import "./collections.css";
@@ -254,14 +254,73 @@ export function LibraryCover({ library }: { library: Library }) {
     </div>
   );
 }
+function libraryCounts(l: Library) {
+  if (l.video_count === undefined && l.image_count === undefined && l.comic_count === undefined)
+    return "正在载入收藏统计…";
+  if (l.scan_mode === "comic") return `${l.comic_count ?? 0} 本漫画`;
+  return `${l.video_count ?? 0} 个视频 · ${l.image_count ?? 0} 张图片` +
+    (l.comic_count ? ` · ${l.comic_count} 本漫画` : "");
+}
+
+function PosterCard({ library: l, enter, edit, scan, capacity, scanning }: {
+  library: Library; enter: () => void; edit: () => void; scan?: () => void;
+  capacity: () => void; scanning: boolean;
+}) {
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const { known, used, max } = capacityMeter(l);
+  const free = Math.max(0, max - used);
+  const low = known && l.online && !l.capacity_stale && free / max <= 0.1;
+  const label = l.capacity_stale ? "上次容量统计" : !l.online && !l.capacity_pending ? "媒体库离线"
+    : known ? (l.quota_bytes ? "配额可用 " : "磁盘可用 ") + bytes(free)
+    : l.capacity_pending ? "检查容量中…" : "容量未知";
+  function choose(action: () => void) {
+    menu.current?.hidePopover();
+    action();
+  }
+  return (
+    <article className="collection-card library-poster">
+      <button className="poster-open" type="button" onClick={enter} aria-label={"进入" + l.name} />
+      <LibraryCover library={l} />
+      <div className="poster-caption">
+        <div className="poster-title">
+          <h3><button type="button" onClick={enter} title={l.name}>
+            <span aria-hidden="true">{l.emoji || "📁"}</span> {l.name}
+          </button></h3>
+          <button type="button" className="poster-more" aria-label={l.name + "操作"} title="更多操作" popoverTarget={menuId}>
+            <MoreHorizontal size={19} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="poster-meta">
+          <span>{scanning ? "扫描中…" : libraryCounts(l)}</span>
+          <button className="poster-space" type="button" onClick={capacity} data-low={low}>
+            {low && "空间紧张 · "}{label}
+          </button>
+        </div>
+        <button className="poster-meter" type="button" aria-label={l.name + "容量详情"} onClick={capacity} data-low={low}>
+          <span><i style={{width: known ? Math.min(100, 100 * used / max) + "%" : "0%"}} /></span>
+        </button>
+      </div>
+      <div id={menuId} ref={menu} popover="auto" className="poster-menu">
+        {scan && <button disabled={!l.online || scanning} onClick={() => choose(scan)}>{scanning ? "扫描中…" : "扫描新增"}</button>}
+        <button onClick={() => choose(edit)}>编辑信息</button>
+        <button onClick={() => choose(capacity)}>容量详情</button>
+      </div>
+    </article>
+  );
+}
+
 export function Collections({
-  studio = false, libraries,
+  studio = false, libraries, libraryPage = false, onRandom, scanningId,
   onEnter,
   onAdd,
   action,
   onScan,
 }: {
   studio?: boolean;
+  libraryPage?: boolean;
+  onRandom?: () => void;
+  scanningId?: string | null;
   libraries: Library[];
   onEnter: (id: string) => void;
   onAdd: () => void;
@@ -270,19 +329,23 @@ export function Collections({
 }) {
   const [editing, setEditing] = useState<Library | null>(null),
     [emoji, setEmoji] = useState("📁");
-  const [libraryEdit, setLibraryEdit] = useState<Library | null>(null);
+  const [libraryEdit, setLibraryEdit] = useState<Library | "new" | null>(null);
+  const [capacityId, setCapacityId] = useState<string | null>(null);
+  const capacityLibrary = libraries.find(l => l.id === capacityId);
+  const posterPage = studio && libraryPage;
   const [view, setView] = useState<"cards" | "list">("cards");
   return (
     <section className="collections-panel" aria-label="我的媒体库">
-      <div className="collections-heading">
-        <h2>我的媒体库</h2>
+      <div className={"collections-heading" + (posterPage ? " poster-heading" : "")}>
+        {posterPage ? <h1>媒体库</h1> : <h2>我的媒体库</h2>}
+        {posterPage && onRandom && <Button variant="outline" onClick={onRandom}><Play size={16} />随机刷视频</Button>}
         <Button
           className="collections-add"
-          aria-label="添加媒体库"
-          title="添加媒体库"
-          onClick={onAdd}
+          aria-label={posterPage ? "新建媒体库" : "添加媒体库"}
+          title={posterPage ? "新建媒体库" : "添加媒体库"}
+          onClick={posterPage ? () => setLibraryEdit("new") : onAdd}
         >
-          <Plus size={20} aria-hidden="true" />
+          <Plus size={20} aria-hidden="true" />{posterPage && "新建媒体库"}
         </Button>
         <div className="collection-view-switch" role="group" aria-label="媒体库视图">
           <button aria-label="卡片视图" title="卡片视图" aria-pressed={view === "cards"} onClick={() => setView("cards")}>
@@ -294,7 +357,10 @@ export function Collections({
         </div>
       </div>
       <div className="collections-grid" data-view={view}>
-        {libraries.map((l) => (
+        {libraries.map((l) => studio && view === "cards" ? (
+          <PosterCard key={l.id} library={l} enter={() => onEnter(l.id)} edit={() => setLibraryEdit(l)}
+            scan={onScan && (() => onScan(l))} capacity={() => setCapacityId(l.id)} scanning={scanningId === l.id} />
+        ) : (
           <article className="collection-card" key={l.id}>
             <div className="collection-entry">
               <LibraryCover library={l} />
@@ -302,14 +368,7 @@ export function Collections({
                 <span className={l.emoji ? undefined : "collection-default-emoji"}>{l.emoji || "📁"} </span>{l.name} {l.default && <small>默认库</small>} <ChevronRight size={15} aria-hidden="true" />
               </button></h3>
             </div>
-            <p>
-              {l.video_count === undefined && l.image_count === undefined && l.comic_count === undefined
-                ? "正在载入收藏统计…"
-                : l.scan_mode === "comic"
-                ? `${l.comic_count ?? 0} 本漫画`
-                : `${l.video_count ?? 0} 个视频 · ${l.image_count ?? 0} 张图片`}
-              {l.scan_mode !== "comic" && !!l.comic_count && ` · ${l.comic_count} 本漫画`}
-            </p>
+            <p>{libraryCounts(l)}</p>
             <LibraryCapacity library={l} />
             <div className="collection-card-actions" role="group" aria-label={l.name + "操作"}>
               <Button variant="outline" size="sm" title="编辑信息" aria-label="编辑信息" onClick={() => setLibraryEdit(l)}>
@@ -338,6 +397,9 @@ export function Collections({
           </article>
         ))}
       </div>
+      {capacityLibrary && <Modal open title={capacityLibrary.name + " · 容量详情"} onClose={() => setCapacityId(null)}>
+        <LibraryCapacity library={capacityLibrary} />
+      </Modal>}
       {libraryEdit && (
         <LibraryEditor target={libraryEdit} action={action} close={() => setLibraryEdit(null)} />
       )}
@@ -448,7 +510,7 @@ export function OperationStatus({
   );
 }
 
-export function LibraryCapacity({ library: l }: { library: Library }) {
+function capacityMeter(l: Library) {
   const known =
     (l.online || l.capacity_stale) &&
     (l.quota_bytes > 0
@@ -458,6 +520,11 @@ export function LibraryCapacity({ library: l }: { library: Library }) {
   const used = l.quota_bytes
     ? l.used_bytes || 0
     : Math.max(0, (l.disk_total || 0) - (l.disk_free || 0));
+  return { known, max, used };
+}
+
+export function LibraryCapacity({ library: l }: { library: Library }) {
+  const { known, max, used } = capacityMeter(l);
   return (
     <div className="library-capacity">
       <div>

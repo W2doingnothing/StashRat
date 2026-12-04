@@ -376,6 +376,7 @@ function Workspace() {
   dataRef.current = data;
   const [scope, setScope] = useState<string | null>(null);
   const [localImport, setLocalImport] = useState<Library | null>(null);
+  const [scanRunning, setScanRunning] = useState(false);
   const [localScan, setLocalScan] = useState<Library | null>(null);
   const [randomVideoPicker, setRandomVideoPicker] = useState(false);
   const [telegramAccountReset, setTelegramAccountReset] = useState(0);
@@ -1316,7 +1317,9 @@ function Workspace() {
     </>
   );
   const libraryCards = (
-    <Collections studio={studio}
+    <Collections studio={studio} libraryPage={page === "archive" && !scope}
+      onRandom={desktop ? () => setRandomVideoPicker(true) : undefined}
+      scanningId={scanRunning ? localScan?.id : null}
       libraries={data.libraries}
       action={action}
       onEnter={enterLibrary}
@@ -1544,7 +1547,7 @@ function Workspace() {
                 )}
               </>
             )}
-            <div className="page-heading">
+            {!(studio && page === "archive" && !scope) && <div className="page-heading">
               <div className={scope ? "library-heading-summary" : undefined}>
                 {scope && currentLibrary && <LibraryCover library={currentLibrary} />}
                 <div><h1>
@@ -1583,7 +1586,7 @@ function Workspace() {
                   <Button onClick={() => setLocalImport(currentLibrary)}>导入本地</Button>
                 </div>
               )}
-            </div>
+            </div>}
             {studio && (page === "downloads" || page === "telegram") && (
               <div className="studio-source-tabs" role="group" aria-label="下载来源">
                 {(["downloads", "telegram"] as const).map(source => <button key={source}
@@ -2422,7 +2425,7 @@ function Workspace() {
           <LocalImportDialog library={localImport} close={() => setLocalImport(null)} changed={localChanged} />
         )}
         {localScan && (
-          <LocalImportDialog library={localScan} scanCurrentPath close={() => setLocalScan(null)} changed={localChanged} />
+          <LocalImportDialog library={localScan} onRunningChange={setScanRunning} scanCurrentPath close={() => setLocalScan(null)} changed={localChanged} />
         )}
         {randomVideoPicker && (
           <RandomVideoPicker

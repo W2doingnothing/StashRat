@@ -152,12 +152,13 @@ export function LocalImportDialog({
   library,
   close,
   changed,
-  scanCurrentPath = false,
+  scanCurrentPath = false, onRunningChange,
 }: {
   library: Pick<Library, "id" | "name" | "online" | "path" | "scan_mode">;
   close: () => void;
   changed: () => void;
   scanCurrentPath?: boolean;
+  onRunningChange?: (running: boolean) => void;
 }) {
   const [kind, setKind] = useState<ImportKind>("media");
   const [selectionMode, setSelectionMode] = useState<"files" | "folder">(
@@ -180,6 +181,10 @@ export function LocalImportDialog({
   const stage = status?.stage;
   const running =
     !!id && (!stage || stage === "scanning" || stage === "importing");
+  useEffect(() => {
+    onRunningChange?.(running);
+    return () => onRunningChange?.(false);
+  }, [running, onRunningChange]);
   const candidateCount = status ? Math.max(0, status.total - status.failed) : 0;
   const fullPreview = !!status && status.items.length >= candidateCount;
   const canRetry =
