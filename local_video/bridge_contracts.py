@@ -81,7 +81,7 @@ ACTIONS={
     'library_add':dict(name=ID,path=ID,quota_bytes=I,emoji=S,scan_mode=S),
     'library_update':dict(id=ID,name=OPT,path=OPT,quota_bytes=Field(int,nullable=True),emoji=OPT,scan_mode=S),
     'library_default':dict(id=ID),'library_remove':dict(id=ID),'library_refresh':{},
-    'ignore':dict(ids=IDS,ignored=B),'pause':{},
+    'ignore_failed_media':dict(job_id=JOB), 'ignore':dict(ids=IDS,ignored=B),'pause':{},
     'start':dict(mode=S,library_id=OPT,query=S,tags=TAGS,untagged=B,url=S,job_id=I,x_account_id=OPT,x_account_ids=X_SCAN_ACCOUNTS),
     'x_likes_status':{}, 'x_likes_retry':dict(id=ID),
     'organize':dict(library_id=OPT,rollback=B,search=B,custom_target=B),

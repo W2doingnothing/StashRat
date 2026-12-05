@@ -136,7 +136,7 @@ class DesktopService:
             'library_add': self._library_service.add, 'library_update': self._library_service.update,
             'library_default': self._library_service.set_default,
             'library_remove': self._library_service.remove, 'library_refresh': self._library_service.refresh,
-            'ignore': self._tools.ignore,
+            'ignore': self._tools.ignore, 'ignore_failed_media': self._tools.ignore_failed_media,
             'pause': self._pause_download, 'start': self._downloads.start,
             'organize': self._tools.organize,
             'library_migration_plan': self._migration.plan,

@@ -116,6 +116,9 @@ try {
           key, "paused", "main", 256));
       }
     }
+    const failureFixture = new URL(location.href).searchParams.has("failureFixture");
+    let xFailed = true;
+    if (failureFixture) jobs.push(makeJob({ ...items[2], media_key: "forward:other" }, "other-failure", "failed", "main"));
     const ok = (data) => ({ ok: true, data });
     const settings = { theme: "light", accent: "#397863", privacy_mode: true, max_mb: 0 };
     let backfill = null;
@@ -126,6 +129,11 @@ try {
         async call(action, p = {}) {
           if (action.startsWith("tg_") || action === "settings") window.requests.push({ action, p });
           if (action === "settings") return ok(Object.assign(settings, p));
+          if (action === "ignore_failed_media" && failureFixture) {
+            window.requests.push({action, p});
+            xFailed = false;
+            return ok(true);
+          }
           if (action === "snapshot") {
             window.fixtureSnapshots += 1;
             return ok({
@@ -137,8 +145,13 @@ try {
                 ? { ...library, online: false, capacity_pending: true, capacity_stale: true }
                 : library, otherLibrary, ...(constrainedDisk ? [sameDiskLibrary] : [])],
               default_library: library.id,
-              tasks: [],
-              counts: { all: 0, pending: 0, completed: 0, ignored: 0 },
+              tasks: failureFixture && xFailed && p.filter === "failed" ? [{
+                id: "40", author: "测试作者", text: "", title: "失败媒体", updated: 0, tags: [],
+                media: ["failed", "completed"].map((state, i) => ({id: 41+i, media_id: String(i+1),
+                  state, media_type: "video", extension:"mp4", bytes:0, width:160, height:90,
+                  quality:"best", output:library.path, verification:"", error:""}))
+              }] : [],
+              counts: { all: Number(failureFixture), pending: Number(failureFixture && xFailed), failed: Number(failureFixture && xFailed), completed: 0, ignored: 0 },
               total: 0,
               offset: 0,
               busy: false,
@@ -291,7 +304,7 @@ try {
             };
             const removed = [];
             for (const job of jobs.filter((entry) => p.ids.includes(entry.id))) {
-              if (p.action === "delete") job.hidden = true;
+              if (p.action === "delete" || p.action === "ignore_failed_media") job.hidden = true;
               else job.state = states[p.action];
               if (p.report) removed.push({ library_id: job.library_id, media_key: job.media_key });
             }
@@ -770,6 +783,22 @@ try {
   await nav.getByRole("button", {name:"下载中心"}).waitFor();
   assert.deepEqual(await page.evaluate(() => window.requests.filter(({action}) =>
     ["tg_control", "tg_bulk_control", "tg_enqueue", "tg_move_pending", "tg_scan", "tg_backfill"].includes(action))), []);
+  await page.goto(`${url}/?desktop=1&interface=studio&authorizedFixture=1&failureFixture=1`);
+  await nav.getByRole("button", {name:"下载中心"}).click();
+  const failures = page.getByRole("button", {name: /需要处理/});
+  await failures.click();
+  const single = page.getByRole("button", {name:"忽略此媒体", exact:true});
+  await single.click();
+  await single.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(() => window.requests.find(r => r.action === "ignore_failed_media").p), {job_id:41});
+  await sources.getByRole("button", {name:"Telegram"}).click();
+  await failures.click();
+  const failedAlbum = page.locator(".telegram-message").filter({has: single});
+  await failedAlbum.locator('[data-media-key="forward:image"]').getByRole("button", {name:"忽略此媒体"}).click();
+  await failedAlbum.locator('[data-media-key="forward:image"]').waitFor({state:"hidden"});
+  await failedAlbum.locator('[data-media-key="forward:other"]').getByRole("button", {name:"忽略此媒体"}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.requests.find(r => r.action === "tg_control").p),
+    {action:"ignore_failed_media", ids:["failed"], report:true});
   assert.deepEqual(errors, []);
   console.log(
     "PASS Telegram credentials, sign-in, private preview, scan and queue controls, history backfill and automation settings",

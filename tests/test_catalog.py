@@ -101,6 +101,31 @@ class CatalogTests(unittest.TestCase):
         self.store.set_state(job, state)
         return job
 
+    def test_ignore_failed_attachment_survives_rescan_and_keeps_siblings(self):
+        failed = self.add(mid='3', state='failed')
+        variant = self.add(mid='3', quality='small', state='failed')
+        saved = self.add(mid='1', state='completed')
+        sibling = self.add(mid='2', state='failed')
+        self.store.ignore_failed_media(failed)
+        self.assertFalse(self.store.is_ignored('1'))
+        self.assertEqual([r['id'] for r in self.store.catalog.failed_downloads()], [sibling])
+        self.assertEqual({m['id'] for m in self.store.catalog.page(filter='failed')['tasks'][0]['media']}, {saved, sibling})
+        self.assertFalse(self.store.claim(variant, force=True))
+        self.assertEqual(self.store.runnable_ids(force_id=failed), [])
+        with self.assertRaises(ValueError):
+            self.store.ignore_failed_media(saved)
+        with self.assertRaises(ValueError):
+            self.store.ignore_failed_media(failed)
+        reopened = Store(self.root/'queue.db')
+        self.addCleanup(reopened.close)
+        video = Video('1', '3', 'alice', 'https://video.twimg.com/a.mp4', 'https://x.com/alice/status/1')
+        self.assertIsNone(reopened.enqueue(video, self.root/'a', 'other'))
+        self.assertIsNotNone(reopened.enqueue(video, self.root/'b', 'other'))
+        self.assertEqual(reopened.runnable_ids(self.root/'a'), [sibling])
+        reopened.ignore_failed_media(sibling)
+        self.assertEqual(reopened.catalog.page(output=self.root/'a')['counts']['pending'], 0)
+        self.assertEqual(reopened.catalog.page(output=self.root/'a')['counts']['completed'], 1)
+
     def test_tags_shared_across_libraries_and_scoped_partial_completion(self):
         self.add(state='completed'); self.add(mid='2'); self.add(lib='b')
         self.store.catalog.set_tags('1', ['#旅行', 'ＲｅＦ'])

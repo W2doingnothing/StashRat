@@ -72,7 +72,7 @@ type Channel = { id: string; title: string };
 type ScanSource = "channel" | "saved" | "link";
 const queueTabs = downloadFilters;
 type QueueTab = keyof typeof queueTabs;
-type IgnoreAction = "ignore" | "unignore";
+type IgnoreAction = "ignore" | "unignore" | "ignore_failed_media";
 type JobAction = "pause" | "resume" | "cancel" | "retry";
 type RemovedJob = { library_id: string; media_key: string };
 const jobStates = {
@@ -81,6 +81,7 @@ const jobStates = {
   downloading: { label: "下载中", controls: ["pause", "cancel"] },
   waiting: { label: "等待重试", controls: ["pause", "cancel"] },
   paused: { label: "已暂停", controls: ["resume", "cancel"] },
+  media_ignored: { label: "已忽略此媒体", controls: [] },
   failed: { label: "失败", controls: ["retry", "cancel"] },
   canceled: { label: "已取消", controls: ["retry"] },
   completed: { label: "已保存", controls: [] },
@@ -353,6 +354,7 @@ function TelegramMessageCard({
   selected,
   changeSelection,
   taskChecked,
+  failureView,
   changeTaskChecked,
   locked,
   statusesCurrent,
@@ -367,6 +369,7 @@ function TelegramMessageCard({
   selected: Set<string>;
   changeSelection: (id: string, checked: boolean) => void;
   taskChecked: boolean;
+  failureView: boolean;
   changeTaskChecked: (checked: boolean) => void;
   locked: boolean;
   statusesCurrent: boolean;
@@ -560,6 +563,8 @@ function TelegramMessageCard({
                         ? (state === "downloading" && job?.phase) || jobStates[state].label
                         : "正在读取状态…"}
                   </span>
+                  {failureView && job?.state === "failed" && <Button size="sm" variant="outline" disabled={locked}
+                    onClick={() => control("ignore_failed_media", [job.id])}>忽略此媒体</Button>}
                   {state && state !== "new" && (
                     <span className="telegram-status">
                       {bytes(received)} / {total > 0 ? bytes(total) : "—"}
@@ -613,7 +618,7 @@ function TelegramMessageCard({
           {cardJobs.length > 0 && (
             <Button type="button" size="sm" variant="outline" disabled={locked}
               onClick={() => control(ignored ? "unignore" : "ignore", [cardJobs[0].id])}>
-              {ignored ? "取消忽略" : "忽略"}
+              {ignored ? "取消忽略" : failureView ? "忽略整条消息" : "忽略"}
             </Button>
           )}
           {actions.length > 0 && (
@@ -752,6 +757,7 @@ function TelegramWorkspace({
       authorized
         ? scan?.items.filter(
             (item) =>
+              !(scan.libraryId === targetId && item.download_state === "media_ignored") &&
               !dismissed.has(`${targetId}|${item.media_key}`) &&
               (!incrementalScan ||
                 mediaMode === "all" ||
@@ -1172,7 +1178,7 @@ function TelegramWorkspace({
 
   function control(action: JobAction | IgnoreAction | "delete" | "retry_failed", ids: string[]) {
     if (!ids.length) return;
-    const removesJobs = action === "cancel" || action === "delete";
+    const removesJobs = action === "cancel" || action === "delete" || action === "ignore_failed_media";
     void run("tg_control", async () => {
       try {
         for (let start = 0; start < ids.length; start += 500) {
@@ -1181,7 +1187,10 @@ function TelegramWorkspace({
             ids: ids.slice(start, start + 500),
             ...(removesJobs ? { report: true } : {}),
           });
-          if (Array.isArray(result)) dismissJobs(result);
+          if (Array.isArray(result)) {
+            dismissJobs(result);
+            if (action === "ignore_failed_media") setNotice(result.length ? "已忽略此媒体" : "该媒体当前不在待处理的失败任务中");
+          }
         }
       } finally {
         if (removesJobs) setTaskSelection(new Set());
@@ -1746,6 +1755,7 @@ function TelegramWorkspace({
               indices={indices}
               selected={selected}
               changeSelection={changeSelection}
+              failureView={queueTab === "failed"}
               taskChecked={taskSelection.has(key)}
               changeTaskChecked={(checked) =>
                 setTaskSelection((previous) => {

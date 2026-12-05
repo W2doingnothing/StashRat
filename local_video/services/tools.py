@@ -111,6 +111,11 @@ class MediaToolsService:
             pending=[r[0] for r in self.store.db.execute("SELECT DISTINCT operation FROM removal_items WHERE status='pending'")]
         for operation in pending:self.launch_removal(operation)
 
+    def ignore_failed_media(self,p):
+        self.store.ignore_failed_media(p['job_id'])
+        self.runtime.emit({'type':'changed'})
+        return True
+
     def ignore(self,p):
         self.store.ignore_tweets(p['ids'],p.get('ignored',True));self.runtime.emit({'type':'changed'});return True
 

@@ -87,7 +87,7 @@ def x_download_totals(store):
         states = {row['state']: row['count'] for row in store.db.execute("""
             SELECT CASE WHEN force_download=1 AND state='completed' THEN 'pending' ELSE state END state,
                    COUNT(*) count FROM jobs j
-            WHERE NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=j.tweet_id)
+            WHERE state!='media_ignored' AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=j.tweet_id)
             GROUP BY 1
         """)}
         active = [row[0] for row in store.db.execute("""SELECT id FROM jobs j WHERE state='downloading'

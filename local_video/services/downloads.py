@@ -95,6 +95,7 @@ class DownloadService:
         if mode in ('force','enrich'):
             rows=self.store.get_many([int(p['job_id'])])
             if not rows:raise ValueError('找不到媒体记录')
+            if mode == 'force' and rows[0]['state'] == 'media_ignored':raise ValueError('此媒体已忽略')
             if mode=='force' and self.store.is_ignored(rows[0]['tweet_id']):raise ValueError('请先取消忽略')
             settings['output']=rows[0]['output'];force=rows[0]['id'] if mode=='force' else None
         label = '扫描推特点赞' if likes_sources else '补全预览' if mode=='enrich' else '校验' if mode=='verify' else '下载'

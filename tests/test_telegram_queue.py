@@ -72,6 +72,29 @@ class TelegramQueueTests(unittest.TestCase):
         self.queue.control('resume')
         self.state('completed')
 
+    def test_ignore_one_failed_attachment_never_revives_or_ignores_its_message(self):
+        self.queue.set_manual_hold(True)
+        library = self.library['id']
+        first = dict(self.item, group_id='123')
+        second = dict(first, media_id='second')
+        self.queue.add([first, second], library)
+        jobs = {r['media_key'].split(':')[-1]: r['id'] for r in self.queue.list()}
+        chosen, sibling = jobs[first['media_id']], jobs['second']
+        self.assertFalse(self.queue.control('ignore_failed_media', [chosen]))
+        self.queue._write("UPDATE telegram_downloads SET state='failed'", ())
+        report = self.queue.control('ignore_failed_media', [chosen], report=True)
+        self.assertEqual([r['media_key'] for r in report], ['-1001:12:photo-34'])
+        self.assertEqual([r['id'] for r in self.queue.list(visible_only=True)], [sibling])
+        self.assertEqual(self.queue.download_totals()['states'], {'failed': 1})
+        self.stop(self.queue)
+        self.queue = self.create_queue()
+        for action in ('retry_failed', 'retry', 'resume', 'cancel'):
+            self.assertFalse(self.queue.control(action, [chosen]))
+        self.assertEqual(self.queue.add([first], library, retry_failed=True), 0)
+        self.assertEqual(self.queue.states(library, '-1001')[('12', first['media_id'])], 'media_ignored')
+        self.assertEqual(self.queue.add([second, dict(first, media_id='new')], library, retry_failed=True), 2)
+        self.assertFalse(any(r['ignored'] for r in self.queue.list()))
+
     def test_failed_retry_rechecks_state_and_preserves_paused_canceled_and_ignored(self):
         self.queue.set_manual_hold(True)
         self.queue.add([{**self.item, 'message_id': n} for n in range(5)], self.library['id'])

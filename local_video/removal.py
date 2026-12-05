@@ -131,7 +131,7 @@ class RemovalManager:
     def plan(self, ids, output):
         ids = self.validate_ids(ids)
         output = str(Path(output).resolve())
-        rows = [r for r in self.store.rows_for_tweets(ids) if r['output'] == output and r['state'] != 'removed']
+        rows = [r for r in self.store.rows_for_tweets(ids) if r['output'] == output and r['state'] not in ('removed', 'media_ignored')]
         if not rows or set(ids) - {r['tweet_id'] for r in rows}:
             raise ValueError('选中的内容不在当前媒体库中')
         if any(r['state'] == 'removing' for r in rows):

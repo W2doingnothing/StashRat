@@ -33,6 +33,7 @@ _CONTROLS = {
     'cancel': ('canceled', ('queued', 'downloading', 'waiting', 'deferred', 'paused', 'failed')),
     'retry': ('queued', ('failed', 'canceled')),
     'retry_failed': ('queued', ('failed',)),
+    'ignore_failed_media': ('media_ignored', ('failed',)),
     'delete': ('canceled', ('queued', 'downloading', 'waiting', 'deferred', 'paused', 'failed', 'completed')),
 }
 
@@ -308,6 +309,8 @@ class TelegramQueue:
     def control(self, action, ids=None, *, delete_partial=True, report=False):
         if action in ('ignore','unignore'):
             return self._ignore_cards(ids, action == 'ignore')
+        if action == 'ignore_failed_media' and (not ids or len(ids) != 1):
+            raise ValueError('请选择一个失败的媒体')
         if action not in _CONTROLS:
             raise ValueError('Telegram 下载操作无效')
         target, previous = _CONTROLS[action]
@@ -341,6 +344,11 @@ class TelegramQueue:
                     continue
                 if row['state'] == 'canceled' and transfer:
                     continue
+                if action == 'ignore_failed_media':
+                    self._write("""UPDATE telegram_downloads SET state='media_ignored',hidden=1,
+                        auto_paused=0,resume_on_start=0,retry_at=0,error='' WHERE id=? AND state='failed'""", (identifier,))
+                    changed.append(row)
+                    continue
                 self._write("""
                     UPDATE telegram_downloads SET state=?, auto_paused=0, resume_on_start=0, network_attempts=0, error='', retry_at=0 WHERE id=?
                 """, (target, identifier))
@@ -352,7 +360,7 @@ class TelegramQueue:
                 if transfer and target in ('paused', 'canceled'):
                     transfer.cancel.set()
                 changed.append(row)
-            if changed:
+            if changed and action != 'ignore_failed_media':
                 self._wake()
         if changed:
             self.notify()

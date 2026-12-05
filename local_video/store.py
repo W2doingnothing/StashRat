@@ -134,13 +134,13 @@ class Store:
             where += ' AND output=?'
             args.append(str(Path(output).resolve()))
         if not recheck:
-            where += ' AND ' + self._not_ignored
+            where += " AND state!='media_ignored' AND " + self._not_ignored
         with self.lock:
             return [r[0] for r in self.db.execute('SELECT id FROM jobs WHERE ' + where + ' ORDER BY id', args)]
 
     def unfinished_page(self, offset=0, limit=100):
         with self.lock:
-            return [dict(r) for r in self.db.execute("SELECT * FROM jobs WHERE state!='completed' ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))]
+            return [dict(r) for r in self.db.execute("SELECT * FROM jobs WHERE state NOT IN ('completed','media_ignored') ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))]
 
     def summary(self, output):
         with self.lock:
@@ -165,7 +165,10 @@ class Store:
                 # Removed content must wait for a new scan, including newly discovered siblings.
                 if self.db.execute('SELECT 1 FROM removal_items r JOIN jobs j ON j.id=r.job_id WHERE j.tweet_id=? LIMIT 1',(video.tweet_id,)).fetchone():
                     return None
-            if self.is_ignored(video.tweet_id):
+            if self.is_ignored(video.tweet_id) or self.db.execute(
+                """SELECT 1 FROM jobs WHERE tweet_id=? AND media_id=? AND media_type=? AND output=?
+                   AND state='media_ignored' LIMIT 1""",
+                (video.tweet_id, video.media_id, video.media_type, values['output'])).fetchone():
                 return None
             self.db.execute("UPDATE jobs SET state='pending',local_path='',relocation_source='',bytes=0,sha256='',verification='',error='' WHERE tweet_id=? AND media_id=? AND output=? AND quality=? AND state='removed'", (video.tweet_id,video.media_id,values['output'],quality))
             self.db.execute('''INSERT INTO jobs(tweet_id,media_id,author,url,source,width,height,output,quality,updated,media_type,extension,tweet_text,preview_url,x_account_id)
@@ -193,7 +196,7 @@ class Store:
         if state not in {'pending', 'downloading', 'paused', 'failed', 'completed'}:
             raise ValueError('invalid queue state')
         with self.lock, self.db:
-            self.db.execute("UPDATE jobs SET state=?,error=?,bytes=?,sha256=?,verification=?,updated=? WHERE id=? AND state NOT IN ('removing','removed')", (state, error, result.get('bytes', 0), result.get('sha256', ''), result.get('verification', ''), time.time(), job_id))
+            self.db.execute("UPDATE jobs SET state=?,error=?,bytes=?,sha256=?,verification=?,updated=? WHERE id=? AND state NOT IN ('removing','removed','media_ignored')", (state, error, result.get('bytes', 0), result.get('sha256', ''), result.get('verification', ''), time.time(), job_id))
             if state == 'completed':self.resources.record(job_id)
 
     def update_url(self, job_id, url):
@@ -228,6 +231,14 @@ class Store:
     def tweet_rows(self, tweet_id):
         with self.lock:
             return [dict(r) for r in self.db.execute('SELECT * FROM jobs WHERE tweet_id=?', (tweet_id,))]
+
+    def ignore_failed_media(self, job_id):
+        with self.lock, self.db:
+            row = self.db.execute("SELECT tweet_id,media_id,media_type,output FROM jobs WHERE id=? AND state='failed'", (job_id,)).fetchone()
+            if not row or self.is_ignored(row['tweet_id']):
+                raise ValueError('该媒体当前不在待处理的失败任务中')
+            self.db.execute("""UPDATE jobs SET state='media_ignored',force_download=0,error=''
+                WHERE tweet_id=? AND media_id=? AND media_type=? AND output=? AND state='failed'""", tuple(row))
 
     def is_ignored(self, tweet_id):
         with self.lock:
@@ -275,7 +286,7 @@ class Store:
             if baseline is not None:
                 row=self.db.execute('SELECT tweet_id FROM jobs WHERE id=?',(job_id,)).fetchone()
                 if not row or self.ignore_versions.get(row[0],0)!=baseline.get(row[0],0):return False
-            cursor=self.db.execute("UPDATE jobs SET state='downloading',error='',force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=? WHERE id=? AND state NOT IN ('removed','removing') AND (?=0 OR state='failed') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)",(int(force),time.time(),job_id,failed_only))
+            cursor=self.db.execute("UPDATE jobs SET state='downloading',error='',force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=? WHERE id=? AND state NOT IN ('removed','removing','media_ignored') AND (?=0 OR state='failed') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)",(int(force),time.time(),job_id,failed_only))
             return cursor.rowcount==1
 
     def rows_for_tweets(self, ids):
@@ -289,14 +300,15 @@ class Store:
     def tweet_count(self, ignored=False):
         with self.lock:
             if ignored:return self.db.execute('SELECT COUNT(*) FROM ignored_tweets').fetchone()[0]
-            return self.db.execute("SELECT COUNT(DISTINCT tweet_id) FROM jobs WHERE state!='completed' AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)").fetchone()[0]
+            return self.db.execute("SELECT COUNT(DISTINCT tweet_id) FROM jobs WHERE state NOT IN ('completed','media_ignored') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)").fetchone()[0]
 
     def tweet_page(self, offset=0, limit=100, ignored=False):
         with self.lock:
             if ignored:
                 ids=[r[0] for r in self.db.execute('SELECT tweet_id FROM ignored_tweets ORDER BY created DESC,tweet_id DESC LIMIT ? OFFSET ?',(limit,offset))]
             else:
-                ids=[r[0] for r in self.db.execute("SELECT tweet_id FROM jobs WHERE state!='completed' AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id) GROUP BY tweet_id ORDER BY MAX(id) DESC LIMIT ? OFFSET ?",(limit,offset))]
+                ids=[r[0] for r in self.db.execute("SELECT tweet_id FROM jobs WHERE state NOT IN ('completed','media_ignored') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id) GROUP BY tweet_id ORDER BY MAX(id) DESC LIMIT ? OFFSET ?",(limit,offset))]
             grouped={i:[] for i in ids}
-            for row in self.rows_for_tweets(ids):grouped[row['tweet_id']].append(row)
+            for row in self.rows_for_tweets(ids):
+                if row['state'] != 'media_ignored': grouped[row['tweet_id']].append(row)
             return [grouped[i] for i in ids if grouped[i]]

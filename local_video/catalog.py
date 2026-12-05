@@ -313,7 +313,7 @@ class Catalog:
             else:
                 words.append(word)
         args = []
-        scope = " WHERE state NOT IN ('removed','removing')"
+        scope = " WHERE state NOT IN ('removed','removing','media_ignored')"
         if output is not None:
             scope += ' AND output=?'
             args.append(str(Path(output).resolve()))
@@ -352,7 +352,7 @@ class Catalog:
             if ids:
                 placeholders = ','.join('?' for _ in ids)
                 rowargs = list(ids)
-                rowscope = " AND state NOT IN ('removed','removing')"
+                rowscope = " AND state NOT IN ('removed','removing','media_ignored')"
                 if output is not None:
                     rowscope += ' AND output=?'
                     rowargs.append(str(Path(output).resolve()))

@@ -1137,6 +1137,7 @@ function Workspace() {
             >
               {media.slice(off, off + 3).map((versions, i) => {
                 const m = representative(versions);
+                const failedByLibrary = new Map(versions.filter(v => v.state === "failed").map(v => [v.output, v]));
                 return (
                   <div
                     className="tile-wrap"
@@ -1151,6 +1152,12 @@ function Workspace() {
                       onSwipe={shift}
                       onClick={() => openCardMedia(t, m)}
                     />
+                    {page === "downloads" && filter === "failed" && [...failedByLibrary.values()].map(v => (
+                      <Button key={v.id} size="sm" variant="outline" disabled={transition}
+                        onClick={() => void action("ignore_failed_media", {job_id: v.id}, "已忽略此媒体")}>
+                        忽略此媒体{failedByLibrary.size > 1 && ` · ${data!.libraries.find(l => l.path === v.output)?.name || v.output}`}
+                      </Button>
+                    ))}
                     {versions.length > 1 && (
                       <span className="version-count">
                         {versions.length} 个版本
@@ -1204,7 +1211,7 @@ function Workspace() {
                 onClick={() => ignore([t.id], !t.ignored)}
               >
                 {t.ignored ? <Undo2 size={13} /> : <EyeOff size={13} />}{" "}
-                {t.ignored ? "取消忽略" : "忽略"}
+                {t.ignored ? "取消忽略" : filter === "failed" ? "忽略整条内容" : "忽略"}
               </button>
             )}
             <button className="text-btn" onClick={() => openDetail(t)}>
