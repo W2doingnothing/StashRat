@@ -68,7 +68,9 @@ class DesktopService:
             self._playback = PlaybackService(self._store,self._libraries,self._local.collection)
             self._lan_share = LanShare(
                 ShareCatalog(self._store, self._libraries, self._local.collection,
-                             comic_covers=self._local.cover_directory),
+                             comic_covers=self._local.cover_directory,
+                             preview_cache=self._local.local_preview_cache,
+                             cancel=self._runtime.cancel),
                 password_path=self._data / 'lan-share-password.json',
             )
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)

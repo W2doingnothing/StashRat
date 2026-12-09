@@ -1,11 +1,51 @@
+from contextlib import closing
 import http.client
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from local_video.services.lan_share import LanShare, MediaAccess
 
 class LanShareTest(unittest.TestCase):
+    def test_running_desktop_keeps_matching_web_bundle_until_restart(self):
+        class Catalog:
+            def libraries(self):
+                return [{'id':'fixture','name':'Fixture'}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def write_bundle(marker):
+                for path in ('index.html','share.js','share.css'):
+                    (root/path).write_text(f'{marker}:{path}',encoding='utf-8')
+            def fetch(share, route):
+                parsed = share.status()['url'].split(':')[-1].rstrip('/')
+                with closing(http.client.HTTPConnection('127.0.0.1', int(parsed), timeout=4)) as client:
+                    client.request('GET',route)
+                    reply = client.getresponse()
+                    self.assertEqual(reply.status,200)
+                    return reply.read().decode()
+            config = {'address':'127.0.0.1','port':0,'library_ids':['fixture'],
+                      'password':'fixture-password'}
+            with patch('local_video.services.lan_share.WEB_ROOT', root):
+                write_bundle('old')
+                old = LanShare(Catalog(),addresses=lambda:['127.0.0.1'])
+                try:
+                    # Rebuilding while desktop is open must not give its old
+                    # Python process new HTML, whether sharing was already on or not.
+                    write_bundle('new')
+                    old.start(config)
+                    for route,path in (('/','index.html'),('/share.js','share.js'),('/share.css','share.css')):
+                        self.assertEqual(fetch(old,route),f'old:{path}')
+                    old.stop()
+                    fresh = LanShare(Catalog(),addresses=lambda:['127.0.0.1'])
+                    try:
+                        fresh.start(config)
+                        self.assertEqual(fetch(fresh,'/share.js'),'new:share.js')
+                    finally:
+                        fresh.stop()
+                finally:
+                    old.stop()
+
     def test_default_off_and_streaming(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.mp4'
@@ -18,6 +58,8 @@ class LanShareTest(unittest.TestCase):
                     return ([access], 1, 0)
                 def summary(self, selected):
                     return {'image_count':0, 'video_count':1, 'comic_count':1}
+                def video_thumbnail(self, library, access, root):
+                    return bytes.fromhex('ffd8ffd9') if access.identity == 'sample' else None
                 def comic_manifest(self, library, access, root):
                     return ['second.png', 'first.png']
                 def comic_image(self, library, access, root, page):
@@ -53,6 +95,12 @@ class LanShareTest(unittest.TestCase):
             items = json.loads(request('GET','/api/items?library=public-demo&kind=video&q=Demo',auth)[2])
             url = items['items'][0]['url']
             self.assertNotIn(str(path), str(items))
+            thumb = items['items'][0]['cover']
+            self.assertEqual(request('GET',thumb)[0],401)
+            code, headers, data = request('GET',thumb,auth)
+            self.assertEqual((code,headers['Content-Type'],data),(200,'image/jpeg',bytes.fromhex('ffd8ffd9')))
+            self.assertEqual(request('GET',thumb+'?download=1',auth)[0],404)
+
             self.assertEqual(request('GET',url)[0], 401)
             self.assertEqual(request('GET',url,{**auth,'Range':'bytes=2-5'})[2], b'2345')
             self.assertEqual(request('GET',url,{**auth,'Range':'bytes=2-5'})[0], 206)
@@ -126,6 +174,27 @@ class LanShareTest(unittest.TestCase):
                 self.assertIsNone(catalog.comic_image('shared',comic,str(root/'other'),'2.png'))
                 self.assertTrue(catalog.comic_image('shared',comic,str(root/'shared'),'2.png').startswith(bytes.fromhex('ffd8')))
                 self.assertEqual(catalog.random_page('shared',str(root/'shared')),[])
+                clip = root/'shared'/'fixture.mp4'
+                clip.write_bytes(b'synthetic video bytes')
+                with service._store.lock, db:
+                    vid = db.execute(
+                        "INSERT INTO local_entries(kind,digest,title,extension,bytes,added) "
+                        "VALUES ('video','demo-video','Test clip','mp4',21,3)").lastrowid
+                    db.execute("INSERT INTO local_locations(entry,path,path_key,root,directory,managed,owner,sig) "
+                               "VALUES (?,?,?,?,0,1,?,?)",
+                               (vid,str(clip),path_key(clip),str(clip.parent),'shared',json.dumps(file_signature(clip))))
+                    db.execute('INSERT INTO local_memberships VALUES (?,?)',('shared',vid))
+                access, = catalog.random_page('shared',str(root/'shared'))
+                with patch('local_video.services.lan_share.windows_thumbnail',
+                           return_value=Image.new('RGB',(32,24))) as capture:
+                    first = catalog.video_thumbnail('shared',access,str(root/'shared'))
+                    second = catalog.video_thumbnail('shared',access,str(root/'shared'))
+                    self.assertTrue(first.startswith(bytes.fromhex('ffd8')))
+                    self.assertTrue(second.startswith(bytes.fromhex('ffd8')))
+                    self.assertIsNone(catalog.video_thumbnail('shared',access,str(root/'other')))
+                    clip.write_bytes(b'changed')
+                    self.assertIsNone(catalog.video_thumbnail('shared',access,str(root/'shared')))
+                    capture.assert_called_once_with(clip,(480,480))
                 items, _, _ = catalog.page('shared','image','',0,str(root/'shared'))
                 self.assertEqual([i.title for i in items], ['杏花'])
                 self.assertEqual(catalog.file('shared',items[0],str(root/'shared'))[0],root/'shared'/'photo.jpg')

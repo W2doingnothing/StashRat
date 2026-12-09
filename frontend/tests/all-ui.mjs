@@ -22,3 +22,4 @@ await import("./playback-ui.mjs");
 await import("./random-feed-ui.mjs");
 await import("./lan-share-ui.mjs");
 await import("./lan-password-ui.mjs");
+await import("./lan-gestures-ui.mjs");

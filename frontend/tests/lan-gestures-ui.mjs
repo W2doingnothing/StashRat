@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const assets = fileURLToPath(new URL("../public/lan/",import.meta.url));
+const origin = "http://127.0.0.1:31277";
+const browser = await chromium.launch({ channel:"msedge",headless:true });
+try {
+  const page = await browser.newPage({viewport:{width:390,height:844}, isMobile:true, hasTouch:true});
+  page.setDefaultTimeout(4000);
+  await page.addInitScript(()=>{
+    // Seekable synthetic media avoids relying on codecs or a media server in this gesture-only test.
+    const video=HTMLMediaElement.prototype;
+    const states=new WeakMap();
+    const state=el=>{
+      if(!states.has(el))states.set(el,{time:45,paused:false});
+      return states.get(el);
+    };
+    Object.defineProperties(video,{
+      duration:{get(){return 120;},configurable:true},
+      seekable:{get(){return {length:1,start:()=>0,end:()=>120};},configurable:true},
+      paused:{get(){return state(this).paused;},configurable:true},
+      currentTime:{get(){return state(this).time;},set(t){state(this).time=t;},configurable:true},
+    });
+    video.play=function(){state(this).paused=false;return Promise.resolve();};
+    video.pause=function(){state(this).paused=true;};
+  });
+  const fixtures={
+    "/api/libraries":[{id:"one",name:"Fixture"}],
+    "/api/overview":{recent:[],stats:{video_count:2}},
+    "/api/random-videos":{items:["First","Second"].map((title,id)=>({id:String(id),title,kind:"video",url:"/fixture/"+id}))}
+  };
+  await page.route(origin+"/**", route=>{
+    const path=new URL(route.request().url()).pathname;
+    const files={"/":["index.html","text/html"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
+    if(files[path]){
+      const [file,type]=files[path];
+      return route.fulfill({body:readFileSync(assets+file),contentType:type+"; charset=utf-8"});
+    }
+    if(path in fixtures)return route.fulfill({json:fixtures[path]});
+    return route.fulfill({status:404});
+  });
+  await page.goto(origin);
+  await page.locator("#open-feed").click();
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  const cdp=await page.context().newCDPSession(page);
+  const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
+  const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);
+  await finger("touchStart",65,380);
+  await finger("touchMove",101,398); // early horizontal intent
+  await waitAxis("seek");
+  await finger("touchMove",220,550); // later mostly vertical drift must not change the locked axis
+  assert.match(await page.locator("#feed-gesture-feedback").textContent(),/\+/);
+  const hint = await page.locator("#feed-gesture-feedback").boundingBox();
+  const progress = await page.locator("#feed-seek").boundingBox();
+  assert.ok(hint.y>422&&hint.y+hint.height<progress.y,"seek feedback should be low and above the progress control");
+  await finger("touchEnd");
+  assert.equal(await page.locator("#feed-gesture-feedback").isVisible(),false);
+  assert.ok(await page.locator("#feed-video").evaluate(el=>el.currentTime>45));
+  assert.equal(await page.locator("#feed-title").textContent(),"First");
+  assert.equal(await page.locator("#feed-video").evaluate(el=>el.paused),false);
+
+  const saved=await page.locator("#feed-video").evaluate(el=>el.currentTime);
+  await finger("touchStart",220,440);
+  await finger("touchMove",155,455);
+  await waitAxis("seek");
+  await finger("touchCancel");
+  assert.equal(await page.locator("#feed-video").evaluate(el=>el.currentTime),saved);
+
+  await finger("touchStart",190,650);
+  await finger("touchMove",206,575);
+  await waitAxis("vertical");
+  const dragged=await page.locator("#feed-video").evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42);
+  assert.ok(dragged<0,"video should follow the hand before release");
+  await finger("touchMove",235,395);
+  await finger("touchEnd");
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
+  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  await page.locator("#feed-prev").click();
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  await page.locator("#feed-clean-toggle").click();
+  assert.equal(await page.locator("#feed-clean-toggle").textContent(),"恢复界面");
+  assert.equal(await page.locator("#feed-video").isVisible(),true);
+  for(const id of ["feed-prev","feed-next","feed-notice","feed-title","feed-seek","feed-mute","feed-close","feed-gesture-feedback"])
+    assert.equal(await page.locator("#"+id).isVisible(),false,id+" should be hidden in clean mode");
+  await finger("touchStart",78,490);
+  await finger("touchMove",156,513);
+  await waitAxis("seek");
+  const compactHint=await page.locator("#feed-gesture-feedback").boundingBox();
+  assert.ok(compactHint.y>hint.y&&compactHint.height<hint.height);
+  assert.match(await page.locator("#feed-gesture-feedback").textContent(),/^\d+:\d{2} \/ \d+:\d{2}$/);
+  await finger("touchEnd");
+  assert.equal(await page.locator("#feed-gesture-feedback").isVisible(),false);
+  await finger("touchStart",180,650);
+  await finger("touchMove",180,410);
+  await finger("touchEnd");
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
+  await page.locator("#feed-clean-toggle").click();
+  assert.equal(await page.locator("#feed-clean-toggle").textContent(),"清屏");
+  assert.equal(await page.locator("#feed-close").isVisible(),true);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await finger("touchStart",184,396);
+  await finger("touchMove",184,590);
+  await waitAxis("vertical");
+  const motionless = await page.locator("#feed-video").evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42);
+  assert.equal(motionless,0,"reduced motion should suppress displacement");
+  await finger("touchEnd");
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  await page.locator("#feed-clean-toggle").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#feed").isVisible(),false);
+  console.log("PASS LAN gestures: horizontal seek, axis lock, cancel, vertical drag, clean-video mode and ESC");
+} finally {await browser.close();}

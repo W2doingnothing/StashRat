@@ -69,6 +69,8 @@ class Catalog:
     def summary(self, selected):
         assert list(selected)==['shared']
         return {'image_count':1,'video_count':2,'comic_count':1}
+    def video_thumbnail(self, lib, media, scope):
+        return (root/'page.jpg').read_bytes()
     def comic_manifest(self, lib, media, scope):
         return ['one','two']
     def comic_image(self, lib, media, scope, page):
@@ -103,6 +105,10 @@ finally:
   const recent = page.locator("#recent");
   await recent.getByRole("button",{name:/Fixture book/}).waitFor();
   assert.equal(await page.locator("#stats dd").nth(1).textContent(),"2");
+  const recentVideo = recent.getByRole("button",{name:/Fixture clip/});
+  await recentVideo.locator("img").scrollIntoViewIfNeeded();
+  await recentVideo.locator("img").evaluate(img=>img.decode());
+
   const book = recent.getByRole("button",{name:/Fixture book/});
   await book.click();
   await page.waitForFunction(()=>document.querySelector("#comic-stage img")?.naturalWidth>0);

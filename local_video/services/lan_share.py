@@ -23,6 +23,8 @@ from urllib.parse import parse_qs, urlsplit
 from ..archive import original_path
 from ..images import read_image
 from ..local_import_files import read_page, selected_path
+from ..transfer import Paused
+from ..windows_thumbnail import windows_thumbnail
 from .lan_password import load_verifier, make_verifier, password_digest, save_verifier
 from .playback import parse_range, signature, VIDEO_TYPES
 
@@ -38,7 +40,7 @@ COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
 HOURS = 12 * 3600
 API_ROUTES = frozenset(('/api/libraries','/api/items','/api/overview','/api/random-videos'))
-MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})')
+MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})(/thumb)?')
 COMIC_ROUTE = re.compile(r'/comic/([a-f0-9]{48})(?:/(cover|[0-9]{1,5}))?')
 
 
@@ -57,6 +59,16 @@ def local_addresses():
         return []
 
 
+def load_web_bundle():
+    # Pin all LAN assets when DesktopService starts. The source checkout
+    # can be rebuilt while its older Python process is still running.
+    try:
+        return {route: ((WEB_ROOT/name).read_bytes(), mime+'; charset=utf-8')
+                for route,(name,mime) in ASSETS.items()}
+    except OSError:
+        return {}
+
+
 @dataclass(frozen=True)
 class MediaAccess:
     identity: object
@@ -73,9 +85,12 @@ class MediaAccess:
 
 class ShareCatalog:
     """Project only catalogued files physically inside the explicitly shared root."""
-    def __init__(self, store, libraries, collection, comic_covers=None):
+    def __init__(self, store, libraries, collection, comic_covers=None, preview_cache=None, cancel=None):
         self.store, self.manager, self.collection = store, libraries, collection
         self.comic_covers = comic_covers
+        self.preview_cache = preview_cache
+        self.cancel = cancel or threading.Event()
+        self.thumbnail_slots = threading.BoundedSemaphore(3)
         self.reader_slots = threading.BoundedSemaphore(3)
 
     def libraries(self):
@@ -181,6 +196,44 @@ class ShareCatalog:
         image.save(out,format='JPEG',quality=87)
         return out.getvalue()
 
+    def video_thumbnail(self, library, access, root):
+        if access.kind != 'video' or self.cancel.is_set():
+            return None
+        if not self.thumbnail_slots.acquire(timeout=3):
+            return None
+        try:
+            source = self.file(library,access,root)
+            if not source:
+                return None
+            path = source[0]
+            before = signature(path.stat())
+            size=(480,480)
+
+            def unchanged():
+                return (selected_path(path) == path and signature(path.stat()) == before
+                        and self.file(library,access,root) == source)
+
+            def generate():
+                if not unchanged():
+                    return None
+                return windows_thumbnail(path,size)
+
+            if self.preview_cache:
+                key = hashlib.sha256(f'lan-video-v1:{path}:{before}'.encode('utf-8')).hexdigest()
+                image = self.preview_cache().load_generated(key,generate,self.cancel,size)
+            else:
+                image = generate()
+            if image is None:
+                return None
+            with image:
+                if unchanged() and not self.cancel.is_set():
+                    return self.jpeg(image)
+            return None
+        except (OSError,ValueError,RuntimeError,Paused):
+            return None
+        finally:
+            self.thumbnail_slots.release()
+
     def file(self, library, access, expected_root):
         job, local_entry, location = access.identity
         try:
@@ -227,6 +280,7 @@ class LanShare:
     def __init__(self, catalog, addresses=local_addresses, password_path=None):
         self.catalog, self.addresses = catalog, addresses
         self.password_path = password_path
+        self.web_bundle = load_web_bundle()
         self.server = None
 
     def status(self, _=None):
@@ -239,6 +293,8 @@ class LanShare:
     def start(self, request):
         if self.server:
             raise ValueError('请先停止当前共享')
+        if not self.web_bundle:
+            raise ValueError('网页资源未就绪，请重新构建后彻底退出并重开 StashRat')
         address, password, port = (request[k] for k in ('address','password','port'))
         selection = tuple(dict.fromkeys(request['library_ids']))
         known = {item['id']:item.get('root') for item in self.catalog.libraries()}
@@ -252,7 +308,7 @@ class LanShare:
         if not verifier:
             raise ValueError('尚未保存共享密码，请输入 10 到 128 个字符')
         try:
-            server = ShareServer(self.catalog, address, port, {key:known[key] for key in selection}, verifier)
+            server = ShareServer(self.catalog, address, port, {key:known[key] for key in selection}, verifier, self.web_bundle)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
         try:
@@ -280,7 +336,8 @@ class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, catalog, address, port, selected, verifier):
+    def __init__(self, catalog, address, port, selected, verifier, web_bundle):
+        self.web_bundle = web_bundle
         self.catalog, self.selected = catalog, selected
         self.slots = threading.BoundedSemaphore(16)
         self.lock = threading.Lock()
@@ -424,12 +481,11 @@ class ShareHandler(BaseHTTPRequestHandler):
         if not self.path.startswith('/') or parts.netloc:
             return self.reply(404)
         if parts.path in ASSETS and not parts.query:
-            name, kind = ASSETS[parts.path]
-            try:
-                data = (WEB_ROOT / name).read_bytes()
-            except OSError:
+            asset = self.server.web_bundle.get(parts.path)
+            if asset is None:
                 return self.reply(404)
-            return self.reply(200, data, kind+'; charset=utf-8')
+            data, mime = asset
+            return self.reply(200,data,mime)
         media = MEDIA_ROUTE.fullmatch(parts.path)
         comic = COMIC_ROUTE.fullmatch(parts.path)
         if parts.path not in API_ROUTES and not media and not comic:
@@ -504,6 +560,13 @@ class ShareHandler(BaseHTTPRequestHandler):
         root = self.server.selected[grant[0]]
         if comic:
             return self.serve_comic(grant, root, ticket, comic.group(2))
+        if media.group(2):
+            if grant[1].kind != 'video':
+                return self.reply(404)
+            data = catalog.video_thumbnail(*grant,root)
+            if not data or self.server.session(self._token(), self.client_address[0]) is not grants:
+                return self.reply(404)
+            return self.reply(200,data,'image/jpeg')
         file = catalog.file(*grant, root)
         if not file:
             return self.reply(404)
@@ -529,8 +592,12 @@ class ShareHandler(BaseHTTPRequestHandler):
                     grants.popitem(last=False)
                 comic = access.kind == 'comic'
                 url = ('/comic/' if comic else '/media/')+ticket
-                result.append({'id':access.public_id,'title':access.title,'kind':access.kind,
-                               'url':url, **({'cover':url+'/cover'} if comic else {})})
+                item = {'id':access.public_id,'title':access.title,'kind':access.kind,'url':url}
+                if comic:
+                    item['cover'] = url+'/cover'
+                elif access.kind == 'video':
+                    item['cover'] = url+'/thumb'
+                result.append(item)
         return result
 
     def serve_comic(self, grant, root, ticket, target):

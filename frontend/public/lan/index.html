@@ -32,8 +32,9 @@
 </main>
 <dialog id="viewer"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
 <dialog id="feed" class="immersive" aria-label="随机视频播放器">
-  <button id="feed-stage" aria-label="播放或暂停"><video id="feed-video" playsinline loop preload="metadata"></video></button>
-  <div class="immersive-top"><button id="feed-close" class="glass">返回总览</button><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button></div>
+  <button id="feed-stage" aria-label="播放或暂停"><video id="feed-video" playsinline loop preload="metadata"></video><span id="feed-neighbor" aria-hidden="true" hidden><img id="feed-neighbor-image" alt="" hidden><span id="feed-neighbor-title"></span></span></button>
+  <div class="immersive-top"><button id="feed-close" class="glass">返回总览</button><span class="feed-tools"><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
+  <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
   <div class="immersive-bottom"><h2 id="feed-title"></h2><input type="range" id="feed-seek" aria-label="播放进度" min="0" max="1000" value="0" disabled>
   <div class="feed-nav"><button id="feed-prev" class="glass">上一条</button><button id="feed-next" class="glass">下一条</button></div></div>
