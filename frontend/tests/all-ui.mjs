@@ -21,3 +21,4 @@ await import("./overview-layout-ui.mjs");
 await import("./playback-ui.mjs");
 await import("./random-feed-ui.mjs");
 await import("./lan-share-ui.mjs");
+await import("./lan-password-ui.mjs");

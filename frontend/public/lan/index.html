@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN" data-type="software">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="page-type" content="software"><meta name="site-kind" content="software">
 <title>StashRat · 局域网媒体库</title><link rel="stylesheet" href="/share.css"><script defer src="/share.js"></script>
 </head>
@@ -12,12 +12,36 @@
     <h1>打开媒体库</h1><p>输入在电脑端开启共享时设置的访问密码。</p>
     <form id="login"><label for="password">访问密码</label><input id="password" type="password" maxlength="128" autocomplete="current-password" required><button>进入媒体库</button></form>
   </section>
+  <nav id="views" aria-label="局域网导航" hidden><button id="show-overview" class="quiet" aria-current="page">总览</button><button id="show-gallery" class="quiet">媒体库</button></nav>
+  <section id="overview" hidden aria-labelledby="overview-title">
+    <h1 id="overview-title">总览</h1>
+    <section class="overview-entry" aria-labelledby="random-heading">
+      <div><h2 id="random-heading">随机刷视频</h2><p>从已共享的媒体库随机播放，上下滑动切换。</p></div>
+      <button id="open-feed">开始刷视频</button>
+    </section>
+    <section class="overview-section" aria-labelledby="recent-title"><h2 id="recent-title">最近添加</h2><div id="recent" class="media-grid"></div></section>
+    <section class="overview-section" aria-labelledby="libraries-title"><h2 id="libraries-title">媒体库</h2><div id="libraries"></div></section>
+    <section class="overview-section" aria-labelledby="stats-title"><h2 id="stats-title">媒体统计</h2><dl id="stats"></dl></section>
+  </section>
   <section id="gallery" hidden aria-labelledby="title">
     <h1 id="title">已共享的媒体库</h1>
-    <form id="filters"><label>媒体库<select id="library"></select></label><label>类型<select id="kind"><option value="all">全部</option><option value="image">图片</option><option value="video">视频</option></select></label><label class="search">搜索<input id="search" type="search" maxlength="160" placeholder="搜索标题" enterkeyhint="search"></label><button>搜索</button></form>
-    <div id="grid"></div><nav id="pages" aria-label="分页" hidden><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></nav>
+    <form id="filters"><label>媒体库<select id="library"></select></label><label>类型<select id="kind"><option value="all">全部</option><option value="image">图片</option><option value="video">视频</option><option value="comic">漫画</option></select></label><label class="search">搜索<input id="search" type="search" maxlength="160" placeholder="搜索标题" enterkeyhint="search"></label><button>搜索</button></form>
+    <div id="grid" class="media-grid"></div><nav id="pages" aria-label="分页" hidden><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></nav>
   </section>
   <p id="notice" role="status" aria-live="polite"></p>
 </main>
 <dialog id="viewer"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
+<dialog id="feed" class="immersive" aria-label="随机视频播放器">
+  <button id="feed-stage" aria-label="播放或暂停"><video id="feed-video" playsinline loop preload="metadata"></video></button>
+  <div class="immersive-top"><button id="feed-close" class="glass">返回总览</button><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button></div>
+  <p id="feed-notice" class="stage-status" role="status"></p>
+  <div class="immersive-bottom"><h2 id="feed-title"></h2><input type="range" id="feed-seek" aria-label="播放进度" min="0" max="1000" value="0" disabled>
+  <div class="feed-nav"><button id="feed-prev" class="glass">上一条</button><button id="feed-next" class="glass">下一条</button></div></div>
+</dialog>
+<dialog id="comic" class="immersive" aria-label="漫画阅读器">
+  <div id="comic-stage"></div>
+  <div class="comic-zones"><button id="comic-prev" aria-label="上一页"></button><button id="comic-toggle" aria-label="显示或隐藏工具栏"></button><button id="comic-next" aria-label="下一页"></button></div>
+  <div id="comic-tools"><div class="immersive-top"><button id="comic-close" class="glass">关闭漫画</button><h2 id="comic-title"></h2></div><div class="immersive-bottom"><p id="comic-count" role="status"></p></div></div>
+  <p id="comic-notice" class="stage-status" role="status"></p>
+</dialog>
 </body></html>

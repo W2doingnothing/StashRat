@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +24,7 @@ try {
     const context = canvas.getContext("2d");
     context.fillStyle = "#598c65";
     context.fillRect(0, 0, 100, 80);
+    const jpeg = canvas.toDataURL('image/jpeg').split(',')[1];
     const png = canvas.toDataURL("image/png").split(",")[1];
     const stream = canvas.captureStream(25);
     const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
@@ -40,24 +40,39 @@ try {
     recorder.stop();
     await stopped;
     stream.getTracks().forEach((track) => track.stop());
-    return { png, video: [...new Uint8Array(await new Blob(chunks).arrayBuffer())] };
+    return { jpeg, png, video: [...new Uint8Array(await new Blob(chunks).arrayBuffer())] };
   });
   await generator.close();
   writeFileSync(join(directory,"photo.png"), Buffer.from(data.png,"base64"));
   writeFileSync(join(directory,"clip.webm"), Buffer.from(data.video));
+  writeFileSync(join(directory,"clip-two.webm"), Buffer.from(data.video));
+  writeFileSync(join(directory,"page.jpg"), Buffer.from(data.jpeg,"base64"));
   child = spawn(python, ["-u","-c",`
 from local_video.services.lan_share import LanShare, MediaAccess
 from pathlib import Path
 import sys
+from time import sleep
 
 root = Path(sys.argv[1]).resolve()
 class Catalog:
     def libraries(self):
         return [{'id':'shared','name':'Fixture collection'}, {'id':'hidden','name':'Not shared'}]
     def page(self, lib, kind, query, offset, scope):
-        entries = [MediaAccess('photo.png','image','Fixture photo'),MediaAccess('clip.webm','video','Fixture clip')]
+        entries = [MediaAccess('photo.png','image','Fixture photo'),
+                   MediaAccess('clip.webm','video','Fixture clip'),
+                   MediaAccess('clip-two.webm','video','Fixture second video'),
+                   MediaAccess('book','comic','Fixture book')]
+        if query:
+            sleep(.24)  # Proves that the test waits for the new search result, not the old list.
         entries = [i for i in entries if (kind=='all' or kind==i.kind) and query.lower() in i.title.lower()]
         return entries,len(entries),0
+    def summary(self, selected):
+        assert list(selected)==['shared']
+        return {'image_count':1,'video_count':2,'comic_count':1}
+    def comic_manifest(self, lib, media, scope):
+        return ['one','two']
+    def comic_image(self, lib, media, scope, page):
+        return (root/'page.jpg').read_bytes()
     def file(self, lib, media, scope):
         return (root/media.identity, 'image/png' if media.kind=='image' else 'video/webm')
 
@@ -78,14 +93,52 @@ finally:
   page.setDefaultTimeout(8000);
   const errors=[];
   page.on("pageerror", (e) => errors.push(e.message));
-  const rangeRequest = page.waitForResponse((r) => r.status()===206 && r.url().includes("/media/"), { timeout: 18000 });
-  void rangeRequest.catch(() => {});
   await page.goto(origin, {waitUntil:"domcontentloaded"});
   await page.locator("#password").fill("wrong-password");
   await page.locator("#login button").click();
   await page.getByText("无法登录，请核对访问密码。").waitFor();
   await page.locator("#password").fill("fixture-password");
   await page.locator("#login button").click();
+  await page.getByRole("heading",{name:"总览",exact:true}).waitFor();
+  const recent = page.locator("#recent");
+  await recent.getByRole("button",{name:/Fixture book/}).waitFor();
+  assert.equal(await page.locator("#stats dd").nth(1).textContent(),"2");
+  const book = recent.getByRole("button",{name:/Fixture book/});
+  await book.click();
+  await page.waitForFunction(()=>document.querySelector("#comic-stage img")?.naturalWidth>0);
+  assert.equal(await page.locator("#comic-count").textContent(),"1 / 2");
+  assert.equal(await page.locator("#comic-prev").isDisabled(),true);
+  await page.locator("#comic-next").tap();
+  await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="2 / 2");
+  assert.equal(await page.locator("#comic-next").isDisabled(),true);
+  await page.locator("#comic-toggle").tap();
+  assert.equal(await page.locator("#comic-tools").isVisible(),false);
+  await page.locator("#comic-toggle").tap();
+  await page.locator("#comic-close").click();
+  await book.click();
+  await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="2 / 2");
+  await page.locator("#comic-prev").tap();
+  await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="1 / 2");
+  await page.locator("#comic-close").click();
+  await page.locator("#open-feed").click();
+  await page.waitForFunction(()=>document.querySelector("#feed-video")?.videoWidth>0);
+  const first = await page.locator("#feed-title").textContent();
+  assert.equal(await page.locator("#feed-video").evaluate(e=>getComputedStyle(e).objectFit),"contain");
+  const dimensions = await page.locator("#feed").boundingBox();
+  assert.equal(dimensions.width,390);
+  assert.equal(dimensions.height,844);
+  const cdp = await page.context().newCDPSession(page);
+  const swipe = async (from,to) => {
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:190,y:from}]});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:190,y:to}]});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  };
+  await swipe(660,390);
+  await page.waitForFunction((title)=>document.querySelector("#feed-title").textContent!==title,first);
+  await page.locator("#feed-prev").click();
+  await page.waitForFunction((title)=>document.querySelector("#feed-title").textContent===title,first);
+  await page.locator("#feed-close").click();
+  await page.locator("#show-gallery").click();
   await page.getByRole("heading",{name:"已共享的媒体库"}).waitFor();
   assert.deepEqual(await page.locator("#library option").allTextContents(), ["Fixture collection"]);
   await page.getByRole("button",{name:/Fixture photo/}).click();
@@ -93,9 +146,12 @@ finally:
   await page.getByRole("button",{name:"关闭预览"}).click();
   await page.locator("#search").fill("clip");
   await page.getByRole("button",{name:"搜索",exact:true}).click();
-  await page.getByRole("button",{name:/Fixture clip/}).waitFor();
-  assert.equal(await page.getByRole("button",{name:/Fixture photo/}).count(),0);
-  await page.getByRole("button",{name:/Fixture clip/}).click();
+  const gallery = page.locator("#gallery");
+  await gallery.getByRole("button",{name:/Fixture photo/}).waitFor({state:"detached"});
+  await page.locator('#grid[aria-busy="false"]').waitFor();
+  const rangeRequest = page.waitForResponse((r) => r.status()===206 && r.url().includes("/media/"), { timeout: 18000 });
+  void rangeRequest.catch(() => {});
+  await gallery.getByRole("button",{name:/Fixture clip/}).click();
   await page.waitForFunction(() => document.querySelector("#media video")?.videoWidth > 0);
   await rangeRequest;
   const video = page.locator("#media video");
@@ -110,7 +166,7 @@ finally:
   await page.getByRole("button",{name:"退出",exact:true}).click();
   await page.getByRole("heading",{name:"打开媒体库"}).waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS LAN browser on mobile dimensions: auth, scoped library, image, title search, video Range, logout");
+  console.log("PASS LAN browser on mobile dimensions: auth, overview, fullscreen aspect and swipe, comic taps and resume, scoped search, video Range, logout");
 } finally {
   if (child && child.exitCode===null) { child.stdin.end(); await once(child,"exit"); }
   await browser?.close();

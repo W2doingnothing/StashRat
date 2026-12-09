@@ -3,7 +3,7 @@ import { call, desktop } from "./api";
 import { Button } from "./components/ui/button";
 import type { Library } from "./types";
 
-type Share = { running: boolean; addresses: string[]; url: string; library_ids: string[] };
+type Share = { running: boolean; addresses: string[]; url: string; library_ids: string[]; password_saved: boolean };
 
 export function LanShareSettings({ libraries }: { libraries: Library[] }) {
   const [share, setShare] = useState<Share>();
@@ -13,6 +13,8 @@ export function LanShareSettings({ libraries }: { libraries: Library[] }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const canUseSavedPassword = share?.password_saved === true && password.length === 0;
+  const canUseNewPassword = Array.from(password).length >= 10;
   function apply(value: Share | null) {
     if (!value || !Array.isArray(value.addresses) || !Array.isArray(value.library_ids) || typeof value.running !== "boolean" || typeof value.url !== "string") {
       throw Error("局域网共享不可用，请检查桌面程序版本。");
@@ -54,13 +56,19 @@ export function LanShareSettings({ libraries }: { libraries: Library[] }) {
           </select></label>
           {share && !share.addresses.length && <p>没有发现可用地址。连上 Wi-Fi 后重新打开此页。</p>}
           <label>端口<input type="number" value={port} min={1024} max={65535} required onChange={(event) => setPort(event.target.value)} /></label>
-          <label>访问密码<input type="password" value={password} minLength={10} maxLength={128} required autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>访问密码<input type="password" value={password} minLength={10} maxLength={128}
+            required={!share?.password_saved} autoComplete="new-password" aria-describedby="lan-password-help"
+            placeholder={share?.password_saved ? "留空沿用上次密码" : undefined}
+            onChange={(event) => setPassword(event.target.value)} /></label>
+          <p id="lan-password-help">{share?.password_saved
+            ? "已保存上次密码。填写新密码会在成功开启共享后替换旧密码。"
+            : "至少 10 个字符，成功开启后下次可沿用。"} </p>
           <fieldset>
             <legend>选要共享的媒体库（只读）</legend>
             {libraries.map((library) => <label key={library.id}><input type="checkbox" aria-label={"共享 " + library.name} checked={selected.includes(library.id)}
               onChange={(event) => setSelected(event.target.checked ? [...selected, library.id] : selected.filter((id) => id !== library.id))} /> {library.name}</label>)}
           </fieldset>
-          <Button disabled={pending || !address || !selected.length || password.length < 10}>开启共享</Button>
+          <Button disabled={pending || !address || !selected.length || (!canUseSavedPassword && !canUseNewPassword)}>开启共享</Button>
         </form>
       )}
       {notice && <p role="status">{notice}</p>}

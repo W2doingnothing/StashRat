@@ -14,7 +14,14 @@ class LanShareTest(unittest.TestCase):
                 def libraries(self):
                     return [{'id': 'public-demo', 'name': 'Demo'}]
                 def page(self, library, kind, query, offset, root):
-                    return ([MediaAccess('sample', 'video', 'Demo video')], 1, 0)
+                    access = MediaAccess('demo-book', 'comic', 'Demo book') if kind == 'comic' else MediaAccess('sample', 'video', 'Demo video')
+                    return ([access], 1, 0)
+                def summary(self, selected):
+                    return {'image_count':0, 'video_count':1, 'comic_count':1}
+                def comic_manifest(self, library, access, root):
+                    return ['second.png', 'first.png']
+                def comic_image(self, library, access, root, page):
+                    return ('page:' + page).encode()
                 def file(self, library, access, root):
                     return path, 'video/mp4'
             share = LanShare(Catalog(), addresses=lambda: ['127.0.0.1'])
@@ -51,6 +58,21 @@ class LanShareTest(unittest.TestCase):
             self.assertEqual(request('GET',url,{**auth,'Range':'bytes=2-5'})[0], 206)
             self.assertEqual(request('GET',url,{**auth,'Range':'bytes=99-'})[0], 416)
             self.assertEqual(request('GET',url+'?download=1',auth)[0], 404)
+            self.assertEqual(request('GET','/api/overview')[0],401)
+            summary = json.loads(request('GET','/api/overview',auth)[2])
+            self.assertEqual(summary['stats']['video_count'],1)
+            self.assertEqual(summary['recent'][0]['title'],'Demo video')
+            random_items = json.loads(request('GET','/api/random-videos',auth)[2])['items']
+            self.assertEqual(len(random_items),1)
+            self.assertEqual(random_items[0]['id'],items['items'][0]['id'])
+            self.assertEqual(json.loads(request('GET','/api/random-videos?exclude='+random_items[0]['id'],auth)[2])['items'],[])
+            comic = json.loads(request('GET','/api/items?library=public-demo&kind=comic',auth)[2])['items'][0]
+            book = json.loads(request('GET',comic['url'],auth)[2])
+            self.assertEqual(book['id'],comic['id'])
+            self.assertEqual(request('GET',book['pages'][0]['url'])[0],401)
+            self.assertEqual(request('GET',book['pages'][0]['url'],auth)[2],b'page:second.png')
+            self.assertNotIn('second.png',str(book))
+            self.assertEqual(request('GET',comic['url']+'/9999',auth)[0],404)
             share.stop()
             self.assertFalse(share.status()['running'])
 
@@ -83,7 +105,28 @@ class LanShareTest(unittest.TestCase):
                                    (entry,str(path),path_key(path),str(path.parent),library,json.dumps(file_signature(path))))
                         db.execute('INSERT INTO local_memberships VALUES (?,?)',(library,entry))
                 catalog = service._lan_share.catalog
-                items, _, _ = catalog.page('shared','all','',0,str(root/'shared'))
+                from PIL import Image
+                from local_video.local_import_files import comic_pages
+                book = root/'shared'/'book'
+                book.mkdir()
+                for index in (1,2):
+                    Image.new('RGB',(16,12),(20*index,60,80)).save(book/f'{index}.png')
+                pages = comic_pages(book)
+                with service._store.lock, db:
+                    entry = db.execute(
+                        "INSERT INTO local_entries(kind,digest,title,extension,bytes,added,pages,page_order,cover) "
+                        "VALUES ('comic','demo-book','示例漫画','',30,2,?,?,?)",
+                        (json.dumps(pages),json.dumps(['2.png','1.png']),'1.png')).lastrowid
+                    db.execute("INSERT INTO local_locations(entry,path,path_key,root,directory,managed,owner,sig) "
+                               "VALUES (?,?,?,?,1,1,?,?)",
+                               (entry,str(book),path_key(book),str(book.parent),'shared','[]'))
+                    db.execute('INSERT INTO local_memberships VALUES (?,?)',('shared',entry))
+                comic, = catalog.page('shared','comic','',0,str(root/'shared'))[0]
+                self.assertEqual(catalog.comic_manifest('shared',comic,str(root/'shared')), ['2.png','1.png'])
+                self.assertIsNone(catalog.comic_image('shared',comic,str(root/'other'),'2.png'))
+                self.assertTrue(catalog.comic_image('shared',comic,str(root/'shared'),'2.png').startswith(bytes.fromhex('ffd8')))
+                self.assertEqual(catalog.random_page('shared',str(root/'shared')),[])
+                items, _, _ = catalog.page('shared','image','',0,str(root/'shared'))
                 self.assertEqual([i.title for i in items], ['杏花'])
                 self.assertEqual(catalog.file('shared',items[0],str(root/'shared'))[0],root/'shared'/'photo.jpg')
                 self.assertEqual(catalog.page('shared','all','杏',0,str(root/'shared'))[1],1)

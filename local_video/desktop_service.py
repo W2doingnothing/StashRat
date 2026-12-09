@@ -66,7 +66,11 @@ class DesktopService:
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
             self._playback = PlaybackService(self._store,self._libraries,self._local.collection)
-            self._lan_share = LanShare(ShareCatalog(self._store, self._libraries, self._local.collection))
+            self._lan_share = LanShare(
+                ShareCatalog(self._store, self._libraries, self._local.collection,
+                             comic_covers=self._local.cover_directory),
+                password_path=self._data / 'lan-share-password.json',
+            )
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,

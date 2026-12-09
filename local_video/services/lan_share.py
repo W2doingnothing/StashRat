@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address, ip_network
+from io import BytesIO
 from pathlib import Path
 import hashlib
 import hmac
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -19,7 +21,9 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from ..archive import original_path
-from ..local_import_files import selected_path
+from ..images import read_image
+from ..local_import_files import read_page, selected_path
+from .lan_password import load_verifier, make_verifier, password_digest, save_verifier
 from .playback import parse_range, signature, VIDEO_TYPES
 
 NETWORKS = tuple(ip_network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
@@ -33,6 +37,9 @@ ASSETS = {'/': ('index.html', 'text/html'), '/share.css': ('share.css', 'text/cs
 COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
 HOURS = 12 * 3600
+API_ROUTES = frozenset(('/api/libraries','/api/items','/api/overview','/api/random-videos'))
+MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})')
+COMIC_ROUTE = re.compile(r'/comic/([a-f0-9]{48})(?:/(cover|[0-9]{1,5}))?')
 
 
 def private_ipv4(address):
@@ -55,34 +62,124 @@ class MediaAccess:
     identity: object
     kind: str
     title: str
+    key: str = ''
+    added_at: float = 0
+
+    @property
+    def public_id(self):
+        key = self.key or repr(self.identity)
+        return hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
 
 
 class ShareCatalog:
     """Project only catalogued files physically inside the explicitly shared root."""
-    def __init__(self, store, libraries, collection):
+    def __init__(self, store, libraries, collection, comic_covers=None):
         self.store, self.manager, self.collection = store, libraries, collection
+        self.comic_covers = comic_covers
+        self.reader_slots = threading.BoundedSemaphore(3)
 
     def libraries(self):
         with self.manager.lock:
             return [{'id':lib['id'], 'name':lib['name'], 'root':lib['path']} for lib in self.manager.items]
 
-    def page(self, library, kind, query, offset, root):
+    def summary(self, selected):
+        if not selected:
+            return {'image_count':0, 'video_count':0, 'comic_count':0}
+        self.store.catalog.ensure_ready()
+        return self.store.resources.summary(list(selected.values()), libraries=selected)
+
+    def random_page(self, library, root):
+        return self.page(library, 'video', '', 0, root, shuffle=True)[0]
+
+    def page(self, library, kind, query, offset, root, *, shuffle=False):
         if self.manager.get(library)['path'] != root:
             raise ValueError('Library was moved')
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
         page = self.store.resources.page([root], kind=kind, query=query, offset=offset,
                                          limit=PAGE_SIZE, libraries={library:root},
-                                         share_titles_only=True)
+                                         share_titles_only=True, share_random=shuffle)
         available = []
         for entry in page['resources']:
             for loc in entry['locations']:
                 access = MediaAccess((loc['id'], loc.get('local_entry'), loc.get('local_location')),
-                                     entry['media_type'], entry['title'][:220])
-                if self.file(library, access, root) is not None:
+                                     entry['media_type'], entry['title'][:220], entry['key'], entry['added_at'] or 0)
+                accessible = (self.comic_source(library, access, root) if access.kind == 'comic'
+                              else self.file(library, access, root))
+                if accessible is not None:
                     available.append(access)
                     break
         return available, page['total'], page['offset']
+
+    def comic_source(self, library, access, expected_root):
+        _, entry_id, location = access.identity
+        if entry_id is None or location is None:
+            return None
+        try:
+            root = Path(expected_root)
+            if self.manager.get(library)['path'] != expected_root or root.drive.startswith(chr(92)*2):
+                return None
+            with self.store.lock:
+                member = self.store.db.execute(
+                    'SELECT 1 FROM local_memberships WHERE library=? AND entry=?',
+                    (library,entry_id)).fetchone()
+            if not member:
+                return None
+            entry = self.collection.entry(entry_id)
+            if entry['kind'] != 'comic':
+                return None
+            row = self.collection.get_location(entry_id,location)
+            if not row:
+                return None
+            path = Path(row['path'])
+            if (not path.is_absolute() or not path.is_relative_to(root)
+                    or selected_path(root) != root or selected_path(path) != path):
+                return None
+            return path, entry
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    @staticmethod
+    def comic_order(entry):
+        available = dict.fromkeys(page['id'] for page in json.loads(entry['pages']))
+        order = json.loads(entry['page_order']) or available
+        return [page for page in order if page in available]
+
+    def comic_manifest(self, library, access, root):
+        source = self.comic_source(library,access,root)
+        return self.comic_order(source[1]) if source else []
+
+    def comic_image(self, library, access, root, page):
+        source = self.comic_source(library,access,root)
+        if not source:
+            return None
+        path, entry = source
+        pages = self.comic_order(entry)
+        if not pages:
+            return None
+        with self.reader_slots:
+            if page == 'cover':
+                cover = entry['cover']
+                if cover == '__custom__' and self.comic_covers:
+                    custom = self.comic_covers / (str(entry['id']) + '.jpg')
+                    try:
+                        if selected_path(custom) == custom:
+                            return self.jpeg(read_image(custom,size=(480,480)))
+                    except (OSError, ValueError):
+                        pass
+                # A page id can be the string "cover" only if it is an invalid page filename.
+                image = read_page(path,cover if cover in pages else pages[0],(480,480))
+            else:
+                if page not in pages:
+                    return None
+                image = read_page(path,page,(1800,1800))
+            return self.jpeg(image)
+
+    @staticmethod
+    def jpeg(image):
+        out = BytesIO()
+        image.save(out,format='JPEG',quality=87)
+        return out.getvalue()
 
     def file(self, library, access, expected_root):
         job, local_entry, location = access.identity
@@ -127,14 +224,16 @@ class ShareCatalog:
 
 
 class LanShare:
-    def __init__(self, catalog, addresses=local_addresses):
+    def __init__(self, catalog, addresses=local_addresses, password_path=None):
         self.catalog, self.addresses = catalog, addresses
+        self.password_path = password_path
         self.server = None
 
     def status(self, _=None):
         server = self.server
         return {'running': server is not None, 'addresses': self.addresses(),
                 'url': server.origin + '/' if server else '',
+                'password_saved': bool(self.password_path and load_verifier(self.password_path)),
                 'library_ids': list(server.selected) if server else []}
 
     def start(self, request):
@@ -147,12 +246,21 @@ class LanShare:
             raise ValueError('请至少选择一个有效的媒体库')
         if address not in self.addresses() or (port != 0 and not 1024 <= port <= 65535):
             raise ValueError('请选择本机局域网地址和有效端口')
-        if not 10 <= len(password) <= 128:
+        if password and not 10 <= len(password) <= 128:
             raise ValueError('访问密码须为 10 到 128 个字符')
+        verifier = make_verifier(password) if password else self.password_path and load_verifier(self.password_path)
+        if not verifier:
+            raise ValueError('尚未保存共享密码，请输入 10 到 128 个字符')
         try:
-            server = ShareServer(self.catalog, address, port, {key:known[key] for key in selection}, password)
+            server = ShareServer(self.catalog, address, port, {key:known[key] for key in selection}, verifier)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
+        try:
+            if password and self.password_path:
+                save_verifier(self.password_path, verifier)
+        except (OSError, ValueError):
+            server.server_close()
+            raise
         worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.1},
                                   name='stashrat-lan', daemon=True)
         worker.start()
@@ -172,21 +280,17 @@ class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, catalog, address, port, selected, password):
+    def __init__(self, catalog, address, port, selected, verifier):
         self.catalog, self.selected = catalog, selected
         self.slots = threading.BoundedSemaphore(16)
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.sessions, self.attempts = OrderedDict(), OrderedDict()
-        self.salt = secrets.token_bytes(16)
-        self.password_hash = self.password_digest(password)
+        self.salt, self.password_hash = verifier
         # Host and Origin are pinned to this specific bound IPv4 endpoint.
         super().__init__((address, port), ShareHandler)
         self.host = f'{address}:{self.server_port}'
         self.origin = 'http://' + self.host
-
-    def password_digest(self, password):
-        return hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), self.salt, 300_000)
 
     def verify_request(self, request, address):
         return not self.stopping.is_set() and (private_ipv4(address[0])
@@ -219,7 +323,7 @@ class ShareServer(ThreadingHTTPServer):
             self.attempts.move_to_end(peer)
             while len(self.attempts) > 256:
                 self.attempts.popitem(last=False)
-        if not hmac.compare_digest(self.password_digest(password), self.password_hash):
+        if not hmac.compare_digest(password_digest(password, self.salt), self.password_hash):
             return None, 401
         token = secrets.token_hex(32)
         with self.lock:
@@ -326,15 +430,50 @@ class ShareHandler(BaseHTTPRequestHandler):
             except OSError:
                 return self.reply(404)
             return self.reply(200, data, kind+'; charset=utf-8')
-        if parts.path not in ('/api/libraries','/api/items') and not re.fullmatch('/media/[a-f0-9]{48}',parts.path):
+        media = MEDIA_ROUTE.fullmatch(parts.path)
+        comic = COMIC_ROUTE.fullmatch(parts.path)
+        if parts.path not in API_ROUTES and not media and not comic:
             return self.reply(404)
         grants = self.server.session(self._token(), self.client_address[0])
         if grants is None:
             return self.reply(401)
-        libs = [{'id':lib['id'], 'name':lib['name']} for lib in self.server.catalog.libraries()
-                if lib['id'] in self.server.selected and lib.get('root') == self.server.selected[lib['id']]]
+        catalog = self.server.catalog
+        active = {lib['id']:lib for lib in catalog.libraries()
+                  if lib['id'] in self.server.selected and lib.get('root') == self.server.selected[lib['id']]}
+        libs = [{'id':lib['id'], 'name':lib['name']} for lib in active.values()]
         if parts.path == '/api/libraries':
             return self.json_reply(200, libs)
+        if parts.path == '/api/overview':
+            recent = []
+            for key, lib in active.items():
+                try:
+                    entries,_,_ = catalog.page(key,'all','',0,lib.get('root'))
+                    recent.extend((key, item) for item in entries[:8])
+                except (ValueError, OSError):
+                    continue
+            recent.sort(key=lambda pair: pair[1].added_at,reverse=True)
+            recent = self.dedup(recent)[:8]
+            return self.json_reply(200,{'recent':self.grant_items(grants,recent),
+                                       'stats':catalog.summary({k:v.get('root') for k,v in active.items()})})
+        if parts.path == '/api/random-videos':
+            try:
+                params = parse_qs(parts.query,max_num_fields=64)
+            except ValueError:
+                return self.reply(400)
+            excluded = set(params.get('exclude',[]))
+            batch = []
+            for key, lib in active.items():
+                try:
+                    if hasattr(catalog,'random_page'):
+                        entries = catalog.random_page(key,lib.get('root'))
+                    else:  # Minimal in-memory catalogs in tests.
+                        entries,_,_ = catalog.page(key,'video','',0,lib.get('root'))
+                    batch.extend((key, item) for item in entries
+                                 if item.kind == 'video' and item.public_id not in excluded)
+                except (ValueError, OSError):
+                    continue
+            random.shuffle(batch)
+            return self.json_reply(200,{'items':self.grant_items(grants,self.dedup(batch)[:12])})
         if parts.path == '/api/items':
             try:
                 params = parse_qs(parts.query,max_num_fields=10)
@@ -342,7 +481,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                 kind = params.get('kind',['all'])[0]
                 q = params.get('q',[''])[0][:160]
                 offset = int(params.get('offset',['0'])[0])
-                if kind not in ('all','image','video') or not 0 <= offset <= 1_000_000:
+                if kind not in ('all','image','video','comic') or not 0 <= offset <= 1_000_000:
                     raise ValueError
             except ValueError:
                 return self.reply(400)
@@ -352,25 +491,69 @@ class ShareHandler(BaseHTTPRequestHandler):
                 entries,total,offset = self.server.catalog.page(library,kind,q,offset,self.server.selected[library])
             except (ValueError,OSError):
                 return self.reply(404)
-            result = []
-            with self.server.lock:
-                for access in entries:
-                    ticket = secrets.token_hex(24)
-                    grants[ticket] = (library, access)
-                    if len(grants) > 2048:
-                        grants.popitem(last=False)
-                    result.append({'title':access.title,'kind':access.kind,'url':'/media/'+ticket})
+            result = self.grant_items(grants,((library,item) for item in entries))
             return self.json_reply(200, {'items':result,'total':total,'offset':offset,'limit':PAGE_SIZE})
         if parts.query:
             return self.reply(404)
+        match = comic or media
+        ticket = match.group(1)
         with self.server.lock:
-            grant = grants.get(parts.path.split('/')[-1])
-        if not grant or grant[0] not in {lib['id'] for lib in libs}:
+            grant = grants.get(ticket)
+        if not grant or grant[0] not in active or (grant[1].kind == 'comic') != bool(comic):
             return self.reply(404)
-        file = self.server.catalog.file(*grant, self.server.selected[grant[0]])
+        root = self.server.selected[grant[0]]
+        if comic:
+            return self.serve_comic(grant, root, ticket, comic.group(2))
+        file = catalog.file(*grant, root)
         if not file:
             return self.reply(404)
         self.stream(*file, grants)
+
+    @staticmethod
+    def dedup(entries):
+        seen = set()
+        result = []
+        for library, access in entries:
+            if access.public_id not in seen:
+                seen.add(access.public_id)
+                result.append((library, access))
+        return result
+
+    def grant_items(self, grants, entries):
+        result = []
+        with self.server.lock:
+            for library, access in entries:
+                ticket = secrets.token_hex(24)
+                grants[ticket] = (library, access)
+                if len(grants) > 2048:
+                    grants.popitem(last=False)
+                comic = access.kind == 'comic'
+                url = ('/comic/' if comic else '/media/')+ticket
+                result.append({'id':access.public_id,'title':access.title,'kind':access.kind,
+                               'url':url, **({'cover':url+'/cover'} if comic else {})})
+        return result
+
+    def serve_comic(self, grant, root, ticket, target):
+        catalog = self.server.catalog
+        try:
+            pages = catalog.comic_manifest(*grant, root)
+            if not pages:
+                return self.reply(404)
+            if target is None:
+                return self.json_reply(200,{'id':grant[1].public_id,'title':grant[1].title,
+                       'pages':[{'url':f'/comic/{ticket}/{i}'} for i in range(len(pages))]})
+            if target == 'cover':
+                page = 'cover'
+            elif int(target) >= len(pages):
+                return self.reply(404)
+            else:
+                page = pages[int(target)]
+            data = catalog.comic_image(*grant, root, page)
+        except (OSError, ValueError, RuntimeError):
+            return self.reply(404)
+        if not data or self.server.stopping.is_set():
+            return self.reply(404)
+        self.reply(200,data,'image/jpeg')
 
     def stream(self, path, mime, grants):
         try:

@@ -49,7 +49,7 @@ class Resources:
             sql += ' AND e.kind=?'
             args.append(kind)
         elif share_titles_only:
-            sql += " AND e.kind IN ('image','video')"
+            sql += " AND e.kind IN ('image','video','comic')"
         for word in str(query)[:200].split():
             if share_titles_only:
                 sql += " AND instr(lower(COALESCE(NULLIF(e.display_title,''),e.title)),lower(?))"
@@ -95,12 +95,12 @@ class Resources:
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
             return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False):
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         scope,args=self._scope(outputs)
         if kind!='all':scope+=' AND m.media_type=?';args.append(kind)
-        elif share_titles_only: scope += " AND m.media_type IN ('image','video')"
+        elif share_titles_only: scope += " AND m.media_type IN ('image','video','comic')"
         for word in str(query)[:200].split():
             if share_titles_only:
                 scope += " AND instr(lower(c.text),lower(?))"
@@ -129,7 +129,8 @@ class Resources:
                 roster_args = [*args,*params]
                 total = self.db.execute('SELECT COUNT(*) FROM ('+candidates+')',roster_args).fetchone()[0]
                 if offset >= total: offset = max(0,(total-1)//limit)*limit
-                roster = self.db.execute(candidates+' ORDER BY added DESC,local,tie DESC LIMIT ? OFFSET ?',
+                order = 'random()' if share_random else 'added DESC,local,tie DESC'
+                roster = self.db.execute(f'SELECT * FROM ({candidates}) ORDER BY {order} LIMIT ? OFFSET ?',
                                          [*roster_args,limit,offset]).fetchall()
                 local_rows = {r['id']:self._local_resource(r['id'],libraries) for r in roster if r['local']}
                 model_ids = [r['id'] for r in roster if not r['local']]
