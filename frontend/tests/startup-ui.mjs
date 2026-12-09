@@ -97,7 +97,7 @@ try {
   await nav.getByRole("button", { name: "收起媒体库", exact: true }).click();
   await page.evaluate(() => window.__finishSummary());
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByRole("button", { name: "浏览与播放", exact: true }).click();
   await page.getByLabel("瀑布流连续加载").check();
   await nav.getByRole("button", { name: "媒体库", exact: true }).click();
   await page.getByRole("button", { name: "进入测试连续库", exact: true }).click();
@@ -114,7 +114,7 @@ try {
   assert.equal(await page.locator(".tweet-card").count(), 106);
   assert.ok(await page.evaluate(() => window.scrollY > 300), "append does not apply manual page positioning");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByRole("button", { name: "浏览与播放", exact: true }).click();
   await page.getByLabel("瀑布流连续加载").uncheck();
   await nav.getByRole("button", { name: "媒体库", exact: true }).click();
   const enter = page.getByRole("button", { name: "进入测试连续库", exact: true });

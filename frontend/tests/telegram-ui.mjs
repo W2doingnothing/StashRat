@@ -327,7 +327,7 @@ try {
   await page.getByRole("button", { name: "前往电报账号设置" }).click();
   const openAccount = async () => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("button", { name: "电报账号", exact: true }).click();
+    await page.getByRole("button", { name: "账号与连接", exact: true }).click();
   };
   const account = page.getByRole("region", { name: "Telegram 账号" });
   await account.getByText("代理设置 · 沿用 X 的代理", { exact: true }).click();
@@ -626,12 +626,11 @@ try {
   await page.waitForFunction(() => window.requests.some(({ action }) => action === "tg_channels"));
   assert.equal(await page.getByRole("heading", { name: "电报下载", exact: true }).count(), 0);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "自动任务", exact: true }).click();
+  await page.getByRole("button", { name: "下载与自动任务", exact: true }).click();
   await page.getByLabel("按每日时段继续和暂停下载").check();
   await page.getByLabel("开始时间").fill("23:00");
   await page.getByLabel("暂停时间").fill("05:00");
   const tab = (name) => page.getByRole("button", { name, exact: true });
-  await tab("账号与下载").click();
   const workers = page.getByLabel("Telegram 同时下载文件数", { exact: true });
   await workers.selectOption("4");
   const snapshotCount = await page.evaluate(() => {
@@ -640,22 +639,25 @@ try {
   });
   await page.waitForFunction((count) => window.fixtureSnapshots > count, snapshotCount);
   assert.equal(await workers.inputValue(), "4", "刷新快照应保留下载设置草稿");
-  await tab("自动任务").click();
+  await tab("浏览与播放").click();
+  await tab("下载与自动任务").click();
   assert.equal(await page.getByLabel("开始时间").inputValue(), "23:00");
   assert.equal(await page.evaluate(() => window.requests.filter(({ action }) => action === "settings").length), 0);
   await page.getByText("下载时段跨到次日。").waitFor();
   await page.getByRole("button", { name: "保存下载时段" }).click();
+  await tab("通用与外观").click();
   const closeWindow = page.getByLabel("关闭窗口时");
   assert.equal(await closeWindow.inputValue(), "exit");
   await closeWindow.selectOption("tray");
+  await tab("下载与自动任务").click();
   await page.getByRole("button", { name: "添加扫描规则" }).click();
   await page.getByLabel("扫描来源", { exact: true }).selectOption("channel");
   await page.getByLabel("频道", { exact: true }).selectOption("-1000000000042");
   const telegramRules = page.getByRole("region", { name: "Telegram 自动扫描" });
   await telegramRules.getByLabel("软件启动时扫描一次").check();
   await telegramRules.getByLabel("间隔（分钟）").fill("90");
-  await tab("账号与下载").click();
-  await tab("自动任务").click();
+  await tab("浏览与播放").click();
+  await tab("下载与自动任务").click();
   assert.equal(await telegramRules.getByLabel("间隔（分钟）").inputValue(), "90");
   await page.getByRole("button", { name: "保存规则" }).click();
   await page.getByText("示例频道 · 合成媒体库").waitFor();
@@ -669,8 +671,8 @@ try {
   const xSettings = page.getByRole("region", { name: "推特自动扫描" });
   await xSettings.getByLabel("软件启动时扫描一次").check();
   await xSettings.getByText("下次启动软件时扫描。").waitFor();
-  await tab("账号与下载").click();
-  await tab("自动任务").click();
+  await tab("浏览与播放").click();
+  await tab("下载与自动任务").click();
   assert.equal(await xSettings.getByLabel("软件启动时扫描一次").isChecked(), true);
   await xSettings.getByLabel("在下载时段内定时扫描").check();
   await xSettings.getByLabel("推特目标媒体库").selectOption("other");
@@ -680,7 +682,7 @@ try {
   await page.waitForFunction(() => window.requests.some(({ action, p }) => action === "settings" && p.x_scan_on_start));
   assert.deepEqual(await page.evaluate(() => window.requests.find(({ action, p }) => action === "settings" && p.x_scan_on_start).p),
     { x_scan_on_start: true, x_scan_in_window: true, x_scan_library: "other", x_scan_interval: 30, x_scan_account_ids: [] });
-  await page.getByRole("button", { name: "账号与下载", exact: true }).click();
+  await page.getByRole("button", { name: "下载与自动任务", exact: true }).click();
   assert.equal(await workers.inputValue(), "4");
   await page.getByText("有未保存的修改", { exact: true }).waitFor();
   await page.getByRole("button", { name: "保存下载设置", exact: true }).click();

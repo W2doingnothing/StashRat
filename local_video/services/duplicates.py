@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""A read-only inventory and full-file duplicate scan over selected catalog libraries."""
+from collections import Counter, OrderedDict, defaultdict
+from copy import deepcopy
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import stat
+from threading import Condition, Thread
+
+from ..archive import comparable_path
+from ..local_collection import LocalCollection
+from ..runner import destination_for
+
+
+_ACTIVE = frozenset(('running', 'paused', 'canceling'))
+_PARTIAL_SUFFIXES = frozenset(('.part', '.partial', '.joining', '.crdownload', '.tmp'))
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _Changed(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Candidate:
+    library_id: str
+    platform: str
+    path: Path | None = None
+    external: bool = False
+    reason: str = ''
+
+
+def _fingerprint(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
+
+
+def _inspect(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('not a regular file')
+    return _fingerprint(info)
+
+
+def _read_hash(path, expected, checkpoint):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        opened = _fingerprint(os.fstat(stream.fileno()))
+        # Windows path stat and handle fstat may expose distinct creation/change
+        # times. Compare like with like, and cross-check identity, size and mtime.
+        if (opened[2:4] != expected[2:4]
+                or (opened[1] and expected[1] and opened[:2] != expected[:2])):
+            raise _Changed()
+        while True:
+            checkpoint()
+            block = stream.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+        if _fingerprint(os.fstat(stream.fileno())) != opened or _inspect(path) != expected:
+            raise _Changed()
+    return digest.hexdigest()
+
+
+def _inventory(store, libraries):
+    """Snapshot registered queue/collection rows, then yield paths without a held DB lock."""
+    with store.lock:
+        plans = []
+        for library in libraries:
+            key, root = library['id'], library['path']
+            migration = store.db.execute("""SELECT 1 FROM library_moves
+                WHERE phase NOT IN ('done','abandoned') AND (? IN (id,source_id,destination_id) OR ? IN (source,destination))""",
+                (key, root)).fetchone()
+            if migration:
+                plans.append((library, None, None, None, None))
+                continue
+            x = [dict(r) for r in store.db.execute("""SELECT author,tweet_id,media_id,media_type,extension,
+                quality,output,local_path,state FROM jobs WHERE output=? AND state NOT IN ('canceled')""", (root,))]
+            telegram = store.db.execute("""SELECT ll.*, ts.library, ml.state AS model_state
+                FROM telegram_saved ts JOIN model_locations ml ON ml.id=ts.model_location
+                LEFT JOIN local_locations ll ON ll.id=ts.local_location WHERE ts.library=?""", (key,)).fetchall()
+            incomplete_telegram = store.db.execute("""SELECT count(*) FROM telegram_downloads
+                WHERE library_id=? AND state NOT IN ('completed','canceled')""", (key,)).fetchone()[0]
+            local = store.db.execute("""SELECT m.entry AS entry_id,e.kind,l.*
+                FROM local_memberships m JOIN local_entries e ON e.id=m.entry
+                LEFT JOIN local_locations l ON l.entry=m.entry
+                WHERE m.library=? AND (l.owner=? OR l.owner IS NULL OR NOT EXISTS(
+                    SELECT 1 FROM local_locations own WHERE own.entry=m.entry AND (own.owner=? OR own.owner IS NULL)))
+                AND NOT EXISTS(SELECT 1 FROM telegram_saved t WHERE t.library=m.library AND t.local_location=l.id)""",
+                (key, key, key)).fetchall()
+            plans.append((library, x, telegram, incomplete_telegram, local))
+    for library, x, telegram, incomplete_telegram, local in plans:
+        key = library['id']
+        if x is None:
+            yield Candidate(key, '', reason='migrating')
+            continue
+        root = comparable_path(Path(library['path']).resolve())
+        for row in x:
+            if row['state'] != 'completed':
+                yield Candidate(key, 'x', reason='incomplete')
+                continue
+            try:
+                path = comparable_path(destination_for(row))
+                yield Candidate(key, 'x', path, not path.is_relative_to(root))
+            except (OSError, ValueError, RuntimeError):
+                yield Candidate(key, 'x', reason='unavailable')
+        for _ in range(incomplete_telegram):
+            yield Candidate(key, 'telegram', reason='incomplete')
+        for row in telegram:
+            yield _location(key, 'telegram', dict(row), root)
+        for row in local:
+            yield _location(key, 'local', dict(row), root)
+
+
+def _location(key, platform, row, root):
+    if row.get('model_state', 'completed') != 'completed':
+        return Candidate(key, platform, reason='incomplete')
+    if row['directory']:
+        return Candidate(key, platform, reason='folder_comic' if row.get('kind') == 'comic' else 'unavailable')
+    if not row['path'] or LocalCollection.state(row) != 'available':
+        return Candidate(key, platform, reason='unavailable')
+    path = comparable_path(Path(row['path']))
+    return Candidate(key, platform, path, not row['managed'] or not path.is_relative_to(root))
+
+
+class DuplicateScan:
+    def __init__(self, store, libraries, native):
+        self._store, self._libraries, self._native = store, libraries, native
+        self._gate = Condition()
+        self._worker = None
+        self._opened_paths = {}
+        self._hash_cache = OrderedDict()
+        self._snapshot = self._empty('idle')
+
+    @staticmethod
+    def _empty(state, library_ids=()):
+        return dict(state=state, library_ids=list(library_ids), phase=None, checked=0, total=0,
+                    hashed=0, hash_total=0, skipped={}, groups=[], reclaimable_bytes=0)
+
+    def status(self, _request=None):
+        with self._gate:
+            return deepcopy(self._snapshot)
+
+    def start(self, request):
+        ids = request['library_ids']
+        if not ids or not all(ids) or len(ids) != len(set(ids)):
+            raise ValueError('请选择要扫描的媒体库')
+        libraries = [self._libraries.get(identifier) for identifier in ids]
+        with self._gate:
+            if self._snapshot['state'] in _ACTIVE:
+                raise ValueError('已有重复文件扫描正在进行')
+            self._opened_paths.clear()
+            self._snapshot = self._empty('running', ids)
+            self._snapshot['phase'] = 'inventory'
+            self._worker = Thread(target=self._run, args=(libraries,), name='duplicate-scan', daemon=True)
+            self._worker.start()
+            return self.status()
+
+    def _control(self, expected, state):
+        with self._gate:
+            if self._snapshot['state'] in expected:
+                self._snapshot['state'] = state
+                self._gate.notify_all()
+            return self.status()
+
+    def pause(self, _request=None):
+        return self._control(('running',), 'paused')
+
+    def resume(self, _request=None):
+        return self._control(('paused',), 'running')
+
+    def cancel(self, _request=None):
+        return self._control(('running', 'paused'), 'canceling')
+
+    def close(self):
+        self.cancel()
+        worker = self._worker
+        if worker:
+            worker.join(timeout=2)
+        return not worker or not worker.is_alive()
+
+    def _checkpoint(self):
+        with self._gate:
+            while self._snapshot['state'] == 'paused':
+                self._gate.wait()
+            if self._snapshot['state'] == 'canceling':
+                raise _Cancelled()
+
+    def _update(self, **values):
+        with self._gate:
+            self._snapshot.update(values)
+
+    def _run(self, libraries):
+        try:
+            groups, paths = self._find(libraries)
+            with self._gate:
+                self._checkpoint()
+                self._opened_paths = paths
+                self._update(state='completed', groups=groups,
+                             reclaimable_bytes=sum(group['reclaimable_bytes'] for group in groups))
+        except _Cancelled:
+            self._update(state='canceled')
+        except Exception:
+            self._update(state='failed', error='重复文件扫描失败，请重试。')
+
+    def _find(self, libraries):
+        skipped = Counter()
+        found = {}
+        candidates = []
+        for candidate in _inventory(self._store, libraries):
+            self._checkpoint()
+            candidates.append(candidate)
+        self._update(total=len(candidates))
+        for count, candidate in enumerate(candidates, 1):
+            self._checkpoint()
+            if candidate.reason:
+                skipped[candidate.reason] += 1
+            else:
+                try:
+                    if candidate.path.suffix.lower() in _PARTIAL_SUFFIXES:
+                        skipped['incomplete'] += 1
+                    else:
+                        path = comparable_path(candidate.path.resolve(strict=True))
+                        signature = _inspect(path)
+                        identity = signature[:2] if signature[1] else os.path.normcase(str(path))
+                        copy = found.setdefault(identity, {'aliases': {}, 'signature': signature})
+                        copy['aliases'].setdefault(path, []).append(candidate)
+                except (FileNotFoundError, ValueError):
+                    skipped['unavailable'] += 1
+                except (OSError, RuntimeError):
+                    skipped['unreadable'] += 1
+            self._update(checked=count, skipped=dict(skipped))
+        sizes = defaultdict(list)
+        for copy in found.values():
+            sizes[copy['signature'][2]].append(copy)
+        self._update(phase='hashing', hash_total=sum(
+            len(items) for items in sizes.values() if len(items) > 1 or self._shared(items[0])))
+        digests = defaultdict(list)
+        hashed = 0
+        for size, copies in sizes.items():
+            if len(copies) < 2 and not self._shared(copies[0]):
+                continue
+            for copy in copies:
+                self._checkpoint()
+                expected = copy['signature']
+                for path in copy['aliases']:
+                    try:
+                        digest = self._digest(path, expected)
+                        digests[size, digest].append(copy)
+                        break
+                    except (_Changed, FileNotFoundError, ValueError):
+                        reason = 'changed'
+                    except OSError:
+                        reason = 'unreadable'
+                else:
+                    skipped[reason] += 1
+                hashed += 1
+                self._update(hashed=hashed, skipped=dict(skipped))
+        return self._report(digests, skipped)
+
+    @staticmethod
+    def _shared(copy):
+        return sum(map(len, copy['aliases'].values())) > 1
+
+    def _digest(self, path, signature):
+        if _inspect(path) != signature or comparable_path(path.resolve(strict=True)) != path:
+            raise _Changed()
+        identity = signature if signature[1] else (os.path.normcase(str(path)), *signature)
+        previous = self._hash_cache.get(identity)
+        if previous is not None:
+            self._hash_cache.move_to_end(identity)
+            return previous
+        result = _read_hash(path, signature, self._checkpoint)
+        self._hash_cache[identity] = result
+        if len(self._hash_cache) > 4096:
+            self._hash_cache.popitem(last=False)
+        return result
+
+    def _report(self, digests, skipped):
+        groups, paths = [], {}
+        for (size, digest), copies in sorted(digests.items()):
+            self._checkpoint()
+            if len(copies) < 2 and not self._shared(copies[0]):
+                continue
+            current, verified, protected = [], {}, 0
+            for copy in copies:
+                signature = copy['signature']
+                aliases = {}
+                for path, candidates in copy['aliases'].items():
+                    try:
+                        if _inspect(path) == signature and comparable_path(path.resolve(strict=True)) == path:
+                            aliases[path] = candidates
+                    except (OSError, ValueError, RuntimeError):
+                        pass
+                if not aliases:
+                    skipped['changed'] += 1
+                    continue
+                references = [item for candidates in aliases.values() for item in candidates]
+                external = any(item.external for item in references)
+                # An inode with additional links (including unselected libraries) isn't
+                # guaranteed to free space by removing a listed catalog file.
+                protected += external or signature[-1] > 1
+                path = str(next(iter(aliases)))
+                verified.update((str(alias), signature) for alias in aliases)
+                current.append(dict(path=path, alias_paths=[str(alias) for alias in aliases if str(alias) != path],
+                                    external=external, alias_count=len(references) - 1,
+                                    library_ids=sorted({item.library_id for item in references}),
+                                    platforms=sorted({item.platform for item in references})))
+            if len(current) >= 2 or (current and current[0]['alias_count']):
+                paths.update(verified)
+                groups.append(dict(sha256=digest, size_bytes=size, physical_copies=len(current), copies=current,
+                                   reclaimable_bytes=size * (len(current) - max(1, protected))))
+        self._update(skipped=dict(skipped))
+        groups.sort(key=lambda group: (-group['reclaimable_bytes'], -group['size_bytes'], group['sha256']))
+        return groups, paths
+
+    def open_folder(self, request):
+        path = Path(request['path'])
+        with self._gate:
+            signature = self._opened_paths.get(request['path'])
+        if signature:
+            try:
+                if comparable_path(path.resolve(strict=True)) == path and _inspect(path) == signature:
+                    return self._native.open_file(path.parent)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        raise ValueError('此扫描结果已失效，请重新扫描')

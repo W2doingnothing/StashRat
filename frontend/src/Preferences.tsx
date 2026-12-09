@@ -17,8 +17,7 @@ import {
   SlidersHorizontal,
   Unplug,
 } from "lucide-react";
-import type { Library, Settings, Payload, XProfiles } from "./types";
-import { XAccounts } from "./XAccounts";
+import type { Library, Settings, Payload } from "./types";
 import { call, desktop } from "./api";
 import { applyTheme, themeColors, studioThemeColors, contrast } from "./theme";
 import { appIcons, appIconUrl, resolveAppIcon } from "./app-icons";
@@ -687,26 +686,20 @@ function LibraryScanExclusions({ library, close }: { library: Library; close: ()
   );
 }
 
-export function AccountPanel({
+export function DownloadSettings({
   forms,
   pending,
   save,
-  action,
-  profiles,
 }: {
   forms: SettingsDrafts;
   pending: boolean;
   save: (p: Payload) => Promise<boolean>;
-  action: Action;
-  profiles?: XProfiles;
 }) {
   const { draft, update, dirty, saving, submit } = forms.download;
   const [sizeUnit, setSizeUnit] = forms.sizeUnit;
   return (
     <section className="settings-card">
-      <h2>账号与下载</h2>
-      <XAccounts profiles={profiles} action={action} />
-      <hr />
+      <h2>下载设置</h2>
       <form
         className="account-form"
         onSubmit={(event) => {
@@ -805,14 +798,6 @@ export function AccountPanel({
         </div>
         <FormSave label="保存下载设置" dirty={dirty} saving={saving} disabled={pending} />
       </form>
-      <hr />
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => action("clear_previews", {}, "预览缓存已清理")}
-      >
-        清空预览缓存
-      </Button>
     </section>
   );
 }

@@ -238,6 +238,7 @@ export function FiltersPanel({
       try {
         const p = await call<FilterPage>("filters", { query, offset });
         if (!alive || n !== request.current) return;
+        if (!p || !Array.isArray(p.items)) throw new Error("无法读取过滤媒体名单，请稍后重试。");
         setPage(p);
         setError("");
         if (p.offset !== offset) {

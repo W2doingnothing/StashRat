@@ -47,6 +47,7 @@ try {
         library.auto_flatten_pending = false;
         return ok(true);
       }
+      if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
       return ok(null);
     } } };
   });
@@ -66,7 +67,7 @@ try {
   await page.getByText(/整库迁移已完成.*5 \/ 5/).waitFor();
 
   await sidebar.getByRole("button", { name: "设置", exact: true }).click();
-  await page.locator(".settings-tabs").getByRole("button", { name: "媒体库", exact: true }).click();
+  await page.locator(".settings-tabs").getByRole("button", { name: "媒体库与文件", exact: true }).click();
   const toggle = page.getByRole("checkbox", { name: "迁移测试库", exact: true });
   await toggle.click();
   const enable = page.getByRole("dialog", { name: "确认开启自动脱壳" });

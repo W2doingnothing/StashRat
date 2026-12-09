@@ -1,0 +1,28 @@
+.duplicate-files { display: grid; gap: 16px; max-width: 1100px; }
+.duplicate-header { display: flex; align-items: center; gap: 14px; }
+.duplicate-header > svg { color: var(--accent); flex: none; }
+.duplicate-header h2, .duplicate-result-heading h3 { margin: 0; }
+.duplicate-header p, .duplicate-result-heading p { color: var(--muted); margin: 4px 0 0; }
+.duplicate-libraries, .duplicate-group, .duplicate-skips { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+.duplicate-libraries { margin: 0; }
+.duplicate-libraries legend { padding: 0 5px; font-weight: 650; }
+.duplicate-actions, .duplicate-library-list { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.duplicate-library-list { margin-top: 12px; gap: 8px 18px; }
+.duplicate-library-list label { display: inline-flex; align-items: center; gap: 7px; min-height: 26px; }
+.duplicate-progress { display: flex; flex-wrap: wrap; gap: 8px 12px; color: var(--muted); }
+.duplicate-progress progress { flex: 1 1 100%; width: 100%; accent-color: var(--accent); }
+.duplicate-results { display: grid; gap: 8px; }
+.duplicate-result-heading, .duplicate-group summary, .duplicate-group li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.duplicate-group summary, .duplicate-skips summary { cursor: pointer; }
+.duplicate-group summary::before { content: "›"; margin-right: 4px; }
+.duplicate-group[open] summary::before { transform: rotate(90deg); }
+.duplicate-group summary > :nth-child(2) { margin-left: auto; text-align: right; }
+.duplicate-group summary > span, .duplicate-group li > div { min-width: 0; overflow-wrap: anywhere; }
+.duplicate-group ul { padding: 0; margin: 12px 0 0; list-style: none; }
+.duplicate-group li { padding: 9px 0; border-top: 1px solid var(--line); }
+.duplicate-group li small { display: block; }
+.duplicate-group small { color: var(--muted); }
+.duplicate-error { color: var(--danger); }
+@media (max-width: 650px) {
+  .duplicate-result-heading, .duplicate-group li { align-items: flex-start; flex-wrap: wrap; }
+}

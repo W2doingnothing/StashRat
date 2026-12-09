@@ -13,6 +13,60 @@ from local_video.store import Store
 from test_cloud_library import FakeDrive
 
 
+class DisabledDesktopCloudTests(unittest.TestCase):
+    def test_desktop_does_not_initialize_or_modify_saved_cloud_state(self):
+        from unittest.mock import patch
+
+        from local_video.cloud_catalog import CloudCatalog
+        from local_video.desktop_service import DesktopService
+
+        with tempfile.TemporaryDirectory() as temp:
+            data = Path(temp) / 'private'
+            home = Path(temp) / 'home'
+            data.mkdir()
+            home.mkdir()
+            credentials = data / 'guangyapan' / 'state' / 'synthetic-credentials'
+            credentials.parent.mkdir(parents=True)
+            credentials.write_bytes(b'synthetic-only')
+            database = data / 'queue.sqlite3'
+            store = Store(database)
+            try:
+                catalog = CloudCatalog(store)
+                for state in ('running', 'queued', 'paused'):
+                    catalog.write("""
+                        INSERT INTO cloud_jobs(id,kind,state,name,payload,updated)
+                        VALUES(?,'upload',?,'fixture','{}',123)
+                    """, (state, state))
+                expected = catalog.rows('SELECT * FROM cloud_jobs ORDER BY id')
+            finally:
+                store.close()
+
+            with patch('local_video.services.cloud.CloudService.__init__',
+                       side_effect=AssertionError('Desktop initialized cloud uploads')):
+                service = DesktopService(data, home)
+                try:
+                    self.assertTrue(service.call('bootstrap', {})['ok'])
+                    self.assertTrue(service._storage_idle())
+                    for action, payload in (
+                        ('cloud_status', {}), ('cloud_login', {}), ('cloud_jobs', {}),
+                        ('cloud_pick_upload', {}), ('cloud_retry', {'all': True}),
+                        ('cloud_cancel', {'all': True}), ('cloud_start_upload', {'id': 'fixture'}),
+                    ):
+                        self.assertFalse(service.call(action, payload)['ok'], action)
+                finally:
+                    self.assertTrue(service._close())
+
+            store = Store(database)
+            try:
+                # Do not reopen CloudCatalog: that would itself pause saved jobs.
+                with store.lock:
+                    actual = [dict(row) for row in store.db.execute('SELECT * FROM cloud_jobs ORDER BY id')]
+                self.assertEqual(actual, expected)
+                self.assertEqual(credentials.read_bytes(), b'synthetic-only')
+            finally:
+                store.close()
+
+
 class UploadOnlyTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

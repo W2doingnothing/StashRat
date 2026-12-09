@@ -81,7 +81,7 @@ try {
     .getByRole("dialog", { name: "移除内容" })
     .waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "媒体管理", exact: true }).click();
+  await page.getByRole("button", { name: "媒体库与文件", exact: true }).click();
   await page.getByLabel("搜索过滤名单").fill(id);
   assert.equal(
     await page.getByLabel("移除前确认（单项与批量）").isChecked(),

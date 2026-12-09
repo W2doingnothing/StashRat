@@ -22,7 +22,6 @@ from .services.tools import MediaToolsService
 from .services.media import MediaService
 from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
-from .services.cloud import CloudService
 from .services.local_library import LocalLibraryService
 from .services.playback import PlaybackService
 from .services.random_feed import RandomFeed
@@ -30,6 +29,7 @@ from .services.scheduler import DesktopScheduler, XLikesAutomation
 from .services.telegram import TelegramService
 from .services.telegram_automation import TelegramAutomation
 from .services.telegram_transport import TelegramTransportError
+from .services.duplicates import DuplicateScan
 from .services.overview import random_media, x_download_totals
 
 
@@ -38,7 +38,7 @@ _STORAGE_WRITES = frozenset({
     'library_add', 'library_update', 'library_remove',
     'local_import_start', 'local_import_retry', 'local_file_manage',
     'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
-    'cloud_start_upload', 'cloud_retry', 'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending',
+    'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending',
 })
 
 
@@ -65,6 +65,7 @@ class DesktopService:
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
             self._playback = PlaybackService(self._store,self._libraries,self._local.collection)
+            self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,
                                          self._groups)
@@ -73,8 +74,6 @@ class DesktopService:
             cache = PreviewCache(self._data/'previews')
             self._media = MediaService(self._store, self._settings_service, self._library_service, self._runtime,
                                        self._native, cache, LibraryAssets(self._data/'covers', cache))
-            self._cloud = CloudService(self._data, self._store, self._libraries, self._native, self._runtime,
-                                       upload_only=True)
             self._telegram = TelegramService(
                 self._data, self._store, self._libraries, self._local.collection, self._groups,
                 self._native, self._settings_service,
@@ -112,6 +111,9 @@ class DesktopService:
             'removal_plan': self._tools.plan_removal, 'removal_start': self._tools.start_removal,
             'removal_status': lambda p: self._store.removal.status(p['id']),
             'removal_retry': self._tools.retry_removal,
+            'duplicates_start': self._duplicates.start, 'duplicates_status': self._duplicates.status,
+            'duplicates_cancel': self._duplicates.cancel, 'duplicates_pause': self._duplicates.pause,
+            'duplicates_resume': self._duplicates.resume, 'duplicates_open_folder': self._duplicates.open_folder,
             'resources': self._queries.resources,
             'resource_overview': lambda p: self._queries.resources(p, overview=True),
             'overview_random': lambda p: random_media(self._store, self._libraries, self._groups,
@@ -167,11 +169,11 @@ class DesktopService:
             'local_media_link': self._local.link, 'local_media_relocate': self._local.relocate,
             'local_media_remove': self._local.remove, 'local_comic_get': self._comic_get,
             'local_comic_page': self._local.comic_page, 'local_comic_update': self._comic_update,
-            'cloud_status': self._cloud.status, 'cloud_login': self._cloud.login,
-            'cloud_pick_upload': self._cloud.pick_upload, 'cloud_start_upload': self._cloud.start_upload,
-            'cloud_jobs': self._cloud.jobs,
-            'cloud_retry': self._cloud.retry,
-            'cloud_cancel': self._cloud.cancel_jobs,
+            # Keep the bridge schemas for future use, but never instantiate the disabled service.
+            'cloud_status': self._cloud_disabled, 'cloud_login': self._cloud_disabled,
+            'cloud_pick_upload': self._cloud_disabled, 'cloud_start_upload': self._cloud_disabled,
+            'cloud_jobs': self._cloud_disabled, 'cloud_retry': self._cloud_disabled,
+            'cloud_cancel': self._cloud_disabled,
             'tg_status': self._telegram.status, 'tg_import': self._telegram.import_credentials,
             'tg_credentials': self._telegram.manual_credentials,
             'tg_send_code': self._telegram.send_code, 'tg_sign_in': self._telegram.sign_in,
@@ -206,7 +208,7 @@ class DesktopService:
                     raise ValueError('仅本地应用界面可调用桌面接口')
             if self._closed: raise ValueError('窗口正在关闭')
             if action in ('bootstrap', 'snapshot', 'library_cards', 'resources', 'resource_overview', 'library_refresh',
-                          'preview', 'avatar', 'cover', 'cloud_status', 'cloud_login',
+                          'preview', 'avatar', 'cover',
                           'overview_random', 'overview_downloads', 'saved_image',
                           'local_media_preview', 'local_comic_page', 'library_migration_plan',
                           'library_migration_status') or (
@@ -228,11 +230,13 @@ class DesktopService:
                 raise ValueError('请先完成该媒体库的整库迁移或脱壳整理')
         return self._handlers[action](request)
 
+    @staticmethod
+    def _cloud_disabled(_):
+        raise ValueError('光鸭上传暂已停用')
+
     def _storage_idle(self):
         with self._local.lock:
-            importing = any(job['stage'] in ('scanning', 'importing') for job in self._local.jobs.values())
-        cloud_worker = self._cloud.worker
-        return not importing and not (cloud_worker and cloud_worker.is_alive())
+            return not any(job['stage'] in ('scanning', 'importing') for job in self._local.jobs.values())
 
     def _remove_x_account(self, p):
         if self._downloads.downloading() or self._downloads.scanning_likes():
@@ -450,8 +454,8 @@ class DesktopService:
         if not self._scheduler.close(): return False
         if not self._local.close(): return False
         if not self._runtime.close(): return False
-        if not self._cloud.close(): return False
         if not self._telegram.close(): return False
+        if not self._duplicates.close(): return False
         self._closed = True
         if self._random_player and not self._random_player.closed:
             self._random_player.close()

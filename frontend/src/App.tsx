@@ -7,11 +7,13 @@ import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
 import { TelegramDownloads } from "./TelegramDownloads";
 import { TelegramAccountSettings } from "./TelegramAccountSettings";
 import { AutomationSettings, DesktopSettings } from "./AutomationSettings";
+import { XAccounts } from "./XAccounts";
 import { XLikesStatus } from "./XLikesStatus";
 import { MediaStack, useStackPreviewReady } from "./MediaStack";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { LibraryCard } from "./LibraryCard";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
+import { DuplicateFiles } from "./DuplicateFiles";
 import { RandomVideoPicker } from "./RandomVideoPicker";
 import {
   ContentMenu,
@@ -47,6 +49,7 @@ import {
   Film,
   RefreshCw,
   HardDrive,
+  ScanSearch,
   ShieldCheck,
   Clock,
   Download,
@@ -82,7 +85,7 @@ import { art } from "./art";
 import {
   ThemePanel,
   LibraryPanel,
-  AccountPanel,
+  DownloadSettings,
   bytes,
   type Action,
 } from "./Preferences";
@@ -92,7 +95,6 @@ import { ScrollNavigation } from "./ScrollNavigation";
 import { Authors } from "./Authors";
 import { ResourceBrowser, type ResourceKind } from "./ResourceBrowser";
 import { PlaybackProvider, usePlayback } from "./Playback";
-import { CloudUpload } from "./CloudUpload";
 import { useBackNavigation } from "./BackNavigation";
 import { ContinuousFooter, useAppendScroll } from "./ContinuousPages";
 import {
@@ -103,6 +105,15 @@ import {
   OperationStatus,
   LibraryCover,
 } from "./Collections";
+
+const settingsGroups = [
+  ["general", "通用与外观"],
+  ["playback", "浏览与播放"],
+  ["connections", "账号与连接"],
+  ["downloads", "下载与自动任务"],
+  ["files", "媒体库与文件"],
+] as const;
+type SettingsGroup = (typeof settingsGroups)[number][0];
 type Page =
   "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings";
 const taskPageSize = 50;
@@ -363,7 +374,7 @@ function Workspace() {
     [detailIndex, setDetailIndex] = useState(0),
     [adding, setAdding] = useState<DownloadMode>(null),
     [library, setLibrary] = useState(""),
-    [settingsTab, setSettingsTab] = useState("appearance"),
+    [settingsTab, setSettingsTab] = useState<SettingsGroup>("general"),
     [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(
       null,
     ),
@@ -414,7 +425,7 @@ function Workspace() {
       requestAnimationFrame(() => window.scrollTo(0, y)),
     );
   }
-  const [toolOpen, setToolOpen] = useState(false);
+  const [toolOpen, setToolOpen] = useState<"migration" | "duplicates" | null>(null);
   const [authorBusy, setAuthorBusy] = useState(false);
   const isCollection = (page === "overview" || page === "archive") && !!scope;
   const authorView =
@@ -966,7 +977,7 @@ function Workspace() {
         restoreView(page, null);
       }
     } else if (page === "overview" && resourceKind) chooseResourceKind(null);
-    else if (page === "organize" && toolOpen) setToolOpen(false);
+    else if (page === "organize" && toolOpen) setToolOpen(null);
     else if (page !== "overview") navigate("overview", true);
   });
   if (!data)
@@ -1333,7 +1344,7 @@ function Workspace() {
       onScan={desktop ? setLocalScan : undefined}
       onAdd={() => {
         navigate("settings");
-        setSettingsTab("libraries");
+        setSettingsTab("files");
       }}
     />
   );
@@ -1567,7 +1578,7 @@ function Workspace() {
                     : page === "overview" && resourceKind
                       ? "所有资源"
                       : page === "organize" && toolOpen
-                        ? (studio ? "媒体库迁移" : "媒体转移")
+                        ? (toolOpen === "duplicates" ? "重复文件" : studio ? "媒体库迁移" : "媒体转移")
                         : studio && page === "overview" ? "收藏总览"
                         : studio && (page === "downloads" || page === "telegram") ? "下载中心"
                         : titles[page]}
@@ -1994,17 +2005,36 @@ function Workspace() {
             </div>
             {page === "archive" && !scope && libraryCards}
             {page === "organize" && !toolOpen && (
-              <button className="tool-entry" onClick={() => setToolOpen(true)}>
+              <button className="tool-entry" onClick={() => setToolOpen("migration")}>
                 <Layers size={30} />
                 <strong>{studio ? "媒体库迁移" : "媒体转移"}</strong>
                 <ChevronRight size={18} />
               </button>
             )}
-            {desktop && page === "organize" && !toolOpen && <CloudUpload />}
-            {page === "organize" && toolOpen && (
+            {desktop && page === "organize" && !toolOpen && (
+              <button className="tool-entry" onClick={() => setToolOpen("duplicates")}>
+                <ScanSearch size={30} />
+                <strong>重复文件</strong>
+                <ChevronRight size={18} />
+              </button>
+            )}
+            {page === "organize" && toolOpen === "duplicates" && (
+              <DuplicateFiles libraries={data.libraries} currentLibrary={currentLibrary?.id || library || data.default_library}
+                privateMode={!!data.settings.privacy_mode} onBack={() => setToolOpen(null)} />
+            )}
+            {page === "organize" && !toolOpen && (
+              <section className="settings-card">
+                <h2>预览缓存</h2>
+                <Button variant="outline" size="sm" disabled={transition}
+                  onClick={() => void action("clear_previews", {}, "预览缓存已清理")}>
+                  清空预览缓存
+                </Button>
+              </section>
+            )}
+            {page === "organize" && toolOpen === "migration" && (
               <>
                 <div className="library-breadcrumb">
-                  <button onClick={() => setToolOpen(false)}>媒体工具</button>
+                  <button onClick={() => setToolOpen(null)}>媒体工具</button>
                   <span>/ {studio ? "媒体库迁移" : "媒体转移"}</span>
                 </div>
                 <section className="settings-card">
@@ -2113,59 +2143,44 @@ function Workspace() {
               defaultLibrary={data.default_library}
               accountReset={telegramAccountReset}
               onOpenAccount={() => {
-                setSettingsTab("telegram-account");
+                setSettingsTab("connections");
                 navigate("settings");
               }}
             />
             {page === "settings" && (
               <>
-                <div className="settings-tabs tabs">
-                  {[
-                    ["appearance", studio ? "外观与隐私" : "外观"],
-                    ...(studio ? [["reading", "浏览与阅读"], ["desktop", "桌面行为"]] : []),
-                    ["libraries", "媒体库"],
-                    ["account", "账号与下载"],
-                    ["telegram-account", "电报账号"],
-                    ["automation", "自动任务"],
-                    ...(!studio ? [["privacy", "隐私"]] : []),
-                    ["management", "媒体管理"],
-                  ].map(([id, label]) => (
+                <div className="settings-tabs tabs" role="group" aria-label="设置分类">
+                  {settingsGroups.map(([id, label]) => (
                     <button
                       key={id}
+                      type="button"
                       className={settingsTab === id ? "active" : ""}
+                      aria-pressed={settingsTab === id}
                       onClick={() => setSettingsTab(id)}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
-                {settingsTab === "management" ? (
-                  <FiltersPanel
-                    confirm={data.settings.confirm_removal !== false}
-                    save={save}
-                  />
-                ) : settingsTab === "privacy" ? (
-                  <PrivacyPanel
-                    enabled={!!data.settings.privacy_mode}
-                    save={save}
-                  />
-                ) : settingsTab === "desktop" && studio ? (
-                  <DesktopSettings settings={data.settings} save={save} pending={transition} />
-                ) : settingsTab === "appearance" || settingsTab === "reading" ? (
+                {settingsTab === "general" && (
                   <>
-                    {settingsTab === "appearance" && <>
-                    <section className="settings-card"><label className="interface-choice">
-                      界面样式
-                      <select value={studio ? "studio" : "classic"} disabled={transition}
-                        onChange={(event) => void save({ interface_style: event.currentTarget.value })}>
-                        <option value="studio">收藏工作台</option><option value="classic">经典界面</option>
-                      </select>
-                    </label></section>
+                    <section className="settings-card">
+                      <label className="interface-choice">
+                        界面样式
+                        <select value={studio ? "studio" : "classic"} disabled={transition}
+                          onChange={(event) => void save({ interface_style: event.currentTarget.value })}>
+                          <option value="studio">收藏工作台</option><option value="classic">经典界面</option>
+                        </select>
+                      </label>
+                    </section>
                     <ThemePanel settings={data.settings} save={save} studio={studio} />
-                    {studio && <PrivacyPanel enabled={!!data.settings.privacy_mode} save={save} />}
-                    </>}
-                    {(!studio || settingsTab === "reading") &&
-                    <section className="settings-card"><h2>浏览与阅读</h2>
+                    <PrivacyPanel enabled={!!data.settings.privacy_mode} save={save} />
+                    <DesktopSettings settings={data.settings} save={save} pending={transition} />
+                  </>
+                )}
+                {settingsTab === "playback" && (
+                  <section className="settings-card">
+                    <h2>浏览与播放</h2>
                     <label className="privacy-setting">
                       <input type="checkbox" checked={infiniteScroll} disabled={transition}
                         onChange={(event) => void save({ infinite_scroll: event.currentTarget.checked })} />
@@ -2176,9 +2191,32 @@ function Workspace() {
                         onChange={(event) => void save({ comic_remember_progress: event.currentTarget.checked })} />
                       记住漫画阅读进度
                     </label>
-                    </section>}
+                    {desktop && <>
+                      <hr />
+                      <h3>随机看视频</h3>
+                      <p>从选定的媒体库中抽取视频，打开后会记住这次选的库。</p>
+                      <Button variant="outline" onClick={() => setRandomVideoPicker(true)}>选择媒体库</Button>
+                    </>}
+                  </section>
+                )}
+                {settingsTab === "connections" && (
+                  <>
+                    <section className="settings-card">
+                      <h2>X 账号</h2>
+                      <XAccounts profiles={data.x_profiles} action={action} />
+                    </section>
+                    <TelegramAccountSettings
+                      onAccountChanged={() => setTelegramAccountReset((value) => value + 1)}
+                    />
                   </>
-                ) : settingsTab === "libraries" ? (
+                )}
+                {settingsTab === "downloads" && (
+                  <>
+                    <DownloadSettings forms={settingsDrafts} pending={transition} save={save} />
+                    <AutomationSettings forms={settingsDrafts} settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
+                  </>
+                )}
+                {settingsTab === "files" && (
                   <>
                     <LibraryPanel libraries={data.libraries} action={action} />
                     {data.library_storage && <AutoFlattenSettings
@@ -2191,20 +2229,8 @@ function Workspace() {
                         return action("library_auto_flatten", { library_id: id, enabled });
                       }}
                     />}
+                    <FiltersPanel confirm={data.settings.confirm_removal !== false} save={save} />
                   </>
-                ) : settingsTab === "automation" ? (
-                  <AutomationSettings forms={settingsDrafts} showDesktop={!studio} settings={data.settings} libraries={data.libraries} profiles={data.x_profiles} save={save} pending={transition} />
-                ) : settingsTab === "telegram-account" ? (
-                  <TelegramAccountSettings
-                    onAccountChanged={() => setTelegramAccountReset((value) => value + 1)}
-                  />
-                ) : (
-                  <AccountPanel
-                    forms={settingsDrafts} pending={transition}
-                    save={save}
-                    action={action}
-                    profiles={data.x_profiles}
-                  />
                 )}
               </>
             )}
@@ -2248,7 +2274,7 @@ function Workspace() {
           configure={() => {
             setAdding(null);
             navigate("settings");
-            setSettingsTab("account");
+            setSettingsTab("connections");
           }}
           downloaded={() => navigate("downloads")}
         />

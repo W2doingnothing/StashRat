@@ -164,7 +164,7 @@ try {
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "隐私", exact: true }).click();
+  await page.getByRole("button", { name: "通用与外观", exact: true }).click();
   await page.getByLabel("开启隐私模式").check();
   await page
     .locator("nav")

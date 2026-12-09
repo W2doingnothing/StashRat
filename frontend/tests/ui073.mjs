@@ -63,7 +63,7 @@ try {
       .evaluate((el) => getComputedStyle(el).backgroundColor),
     "rgba(0, 0, 0, 0)",
   );
-  await page.getByRole("button", { name: "隐私", exact: true }).click();
+  await page.getByRole("button", { name: "通用与外观", exact: true }).click();
   await page.getByLabel("开启隐私模式").check();
   await page.getByRole("button", { name: "推特下载", exact: true }).click();
   const tile = page.locator(".media-tile.unfinished").first();

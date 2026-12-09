@@ -193,7 +193,7 @@ try {
     "link",
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "自动任务", exact: true }).click();
+  await page.getByRole("button", { name: "下载与自动任务", exact: true }).click();
   const autoScan = page.getByRole("region", { name: "推特自动扫描" });
   await autoScan.getByRole("checkbox", { name: "@fixture（默认）" }).check();
   await autoScan.getByRole("checkbox", { name: "@alternate" }).check();
@@ -202,7 +202,7 @@ try {
     await page.evaluate(() => window.__requests.find((r) => r.action === "settings" && r.p.x_scan_account_ids).p.x_scan_account_ids),
     ["first", "second"],
   );
-  await page.getByRole("button", { name: "账号与下载", exact: true }).click();
+  await page.getByRole("button", { name: "账号与连接", exact: true }).click();
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   const accountEditor = page.getByRole("dialog", { name: "添加推特账号" });
   await accountEditor.getByLabel("推特用户名").fill("third");

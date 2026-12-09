@@ -292,9 +292,8 @@ export function DesktopSettings({ settings, save, pending }: {
       </section>);
 }
 
-export function AutomationSettings({ settings, libraries, profiles, save, pending, forms, showDesktop = true }: {
+export function AutomationSettings({ settings, libraries, profiles, save, pending, forms }: {
   forms: SettingsDrafts;
-  showDesktop?: boolean;
   settings: Settings;
   libraries: Library[];
   profiles?: XProfiles;
@@ -330,7 +329,6 @@ export function AutomationSettings({ settings, libraries, profiles, save, pendin
           <FormSave label="保存下载时段" dirty={dirty} saving={saving} disabled={pending || !start || !end || start === end} />
         </form>
       </section>
-      {showDesktop && <DesktopSettings settings={settings} save={save} pending={pending} />}
       <XScanSettings forms={forms} now={now} settings={settings} libraries={libraries} profiles={profiles} save={save} pending={pending} />
       <TelegramRules forms={forms} now={now} settings={settings} libraries={libraries} save={save} pending={pending} />
     </>

@@ -512,7 +512,7 @@ try {
   assert.equal(await spread.isChecked(), true);
   await reader.getByRole("button", { name: "关闭弹窗" }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByRole("button", { name: "浏览与播放", exact: true }).click();
   await page.getByRole("checkbox", { name: "记住漫画阅读进度" }).uncheck();
   await page.reload();
   await page.getByRole("button", { name: "进入测试媒体库" }).click();

@@ -126,7 +126,7 @@ try {
   assert.equal(await page.getByText("归档推文", { exact: true }).count(), 0);
   assert.equal(await page.getByText("博主", { exact: true }).count(), 0);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "隐私", exact: true }).click();
+  await page.getByRole("button", { name: "通用与外观", exact: true }).click();
   await page.getByLabel("开启隐私模式").check();
   await page
     .locator("nav")

@@ -52,7 +52,7 @@ try {
     () => document.querySelectorAll(".tweet-card").length === 1,
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "隐私", exact: true }).click();
+  await page.getByRole("button", { name: "通用与外观", exact: true }).click();
   await page.getByLabel("开启隐私模式").check();
   await page.getByRole("button", { name: "推特下载", exact: true }).click();
   assert.equal(
@@ -140,7 +140,7 @@ try {
   const savedY = await page.evaluate(() => window.scrollY);
   assert.ok(savedY > 100);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "隐私", exact: true }).click();
+  await page.getByRole("button", { name: "通用与外观", exact: true }).click();
   assert.equal(await page.getByLabel("开启隐私模式").isChecked(), true);
   await page.getByRole("button", { name: "推特下载", exact: true }).click();
   await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 3, savedY);
@@ -262,7 +262,7 @@ try {
   await openDownloads(race);
   await race.locator(".tweet-card").first().waitFor();
   await race.getByRole("button", { name: "设置", exact: true }).click();
-  await race.getByRole("button", { name: "隐私", exact: true }).click();
+  await race.getByRole("button", { name: "通用与外观", exact: true }).click();
   await race.getByLabel("开启隐私模式").click();
   await race.getByRole("button", { name: "推特下载", exact: true }).click();
   await race.getByPlaceholder("搜索内容、作者、文件名…").fill("new-route");
