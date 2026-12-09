@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="page-type" content="software"><meta name="site-kind" content="software">
+<title>StashRat · 局域网媒体库</title><link rel="stylesheet" href="/share.css"><script defer src="/share.js"></script>
+</head>
+<body>
+<header><div><span class="brand">StashRat</span><span class="label">局域网媒体库</span></div><button id="logout" class="quiet" hidden>退出</button></header>
+<main>
+  <section id="gate">
+    <h1>打开媒体库</h1><p>输入在电脑端开启共享时设置的访问密码。</p>
+    <form id="login"><label for="password">访问密码</label><input id="password" type="password" maxlength="128" autocomplete="current-password" required><button>进入媒体库</button></form>
+  </section>
+  <section id="gallery" hidden aria-labelledby="title">
+    <h1 id="title">已共享的媒体库</h1>
+    <form id="filters"><label>媒体库<select id="library"></select></label><label>类型<select id="kind"><option value="all">全部</option><option value="image">图片</option><option value="video">视频</option></select></label><label class="search">搜索<input id="search" type="search" maxlength="160" placeholder="搜索标题" enterkeyhint="search"></label><button>搜索</button></form>
+    <div id="grid"></div><nav id="pages" aria-label="分页" hidden><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></nav>
+  </section>
+  <p id="notice" role="status" aria-live="polite"></p>
+</main>
+<dialog id="viewer"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
+</body></html>

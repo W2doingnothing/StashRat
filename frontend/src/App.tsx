@@ -14,6 +14,7 @@ import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { LibraryCard } from "./LibraryCard";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
+import { LanShareSettings } from "./LanShareSettings";
 import { RandomVideoPicker } from "./RandomVideoPicker";
 import {
   ContentMenu,
@@ -2219,6 +2220,7 @@ function Workspace() {
                 {settingsTab === "files" && (
                   <>
                     <LibraryPanel libraries={data.libraries} action={action} />
+                    <LanShareSettings libraries={data.libraries} />
                     {data.library_storage && <AutoFlattenSettings
                       libraries={data.libraries}
                       busy={busy}

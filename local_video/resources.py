@@ -38,7 +38,7 @@ class Resources:
             JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id """
 
     @staticmethod
-    def _local_candidates(libraries, kind='all', query='', tags=()):
+    def _local_candidates(libraries, kind='all', query='', tags=(), share_titles_only=False):
         marks = ','.join('?' for _ in libraries)
         sql = f"""SELECT DISTINCT e.id,e.kind,e.added FROM local_entries e
             JOIN local_memberships lm ON lm.entry=e.id WHERE lm.library IN ({marks})
@@ -48,7 +48,13 @@ class Resources:
         if kind != 'all':
             sql += ' AND e.kind=?'
             args.append(kind)
+        elif share_titles_only:
+            sql += " AND e.kind IN ('image','video')"
         for word in str(query)[:200].split():
+            if share_titles_only:
+                sql += " AND instr(lower(COALESCE(NULLIF(e.display_title,''),e.title)),lower(?))"
+                args.append(word)
+                continue
             sql += """ AND (instr(lower(e.title||' '||e.display_title||' '||e.body),lower(?))
                 OR EXISTS(SELECT 1 FROM local_locations ll WHERE ll.entry=e.id AND instr(lower(ll.path),lower(?))))"""
             args.extend([word, word])
@@ -89,12 +95,17 @@ class Resources:
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
             return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None):
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         scope,args=self._scope(outputs)
         if kind!='all':scope+=' AND m.media_type=?';args.append(kind)
+        elif share_titles_only: scope += " AND m.media_type IN ('image','video')"
         for word in str(query)[:200].split():
+            if share_titles_only:
+                scope += " AND instr(lower(c.text),lower(?))"
+                args.append(word)
+                continue
             scope+=" AND (c.text LIKE ? ESCAPE '\\' OR l.local_path LIKE ? ESCAPE '\\' OR (c.native_id || '_' || m.native_id || '.' || v.extension) LIKE ? ESCAPE '\\' OR m.native_id LIKE ? ESCAPE '\\')"
             escaped=word.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
             args.extend(['%'+escaped+'%']*4)
@@ -112,7 +123,7 @@ class Resources:
             roster = None
             local_rows = {}
             if libraries:
-                local_sql,params = self._local_candidates(libraries,kind,query,tags)
+                local_sql,params = self._local_candidates(libraries,kind,query,tags,share_titles_only)
                 candidates = ('SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie' + self._base() +
                               ' WHERE ' + scope + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
                 roster_args = [*args,*params]

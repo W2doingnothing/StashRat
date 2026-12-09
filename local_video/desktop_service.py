@@ -24,6 +24,7 @@ from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
 from .services.local_library import LocalLibraryService
 from .services.playback import PlaybackService
+from .services.lan_share import LanShare, ShareCatalog
 from .services.random_feed import RandomFeed
 from .services.scheduler import DesktopScheduler, XLikesAutomation
 from .services.telegram import TelegramService
@@ -65,6 +66,7 @@ class DesktopService:
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
             self._playback = PlaybackService(self._store,self._libraries,self._local.collection)
+            self._lan_share = LanShare(ShareCatalog(self._store, self._libraries, self._local.collection))
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,
@@ -129,6 +131,9 @@ class DesktopService:
             'tag_delete': self._queries.delete_tag,
             'library_cover': self._media.set_cover,
             'settings': self._save_settings,
+            'lan_share_status': self._lan_share.status,
+            'lan_share_start': self._lan_share.start,
+            'lan_share_stop': self._lan_share.stop,
             'credentials': self._settings_service.update_credentials,
             'x_account_save': self._settings_service.save_x_account,
             'x_account_select': lambda p: self._settings_service.select_x_account(p['id']),
@@ -459,6 +464,7 @@ class DesktopService:
         self._closed = True
         if self._random_player and not self._random_player.closed:
             self._random_player.close()
+        self._lan_share.stop()
         self._playback.close()
         self._libraries.close()
         self._store.close()
