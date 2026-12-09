@@ -14,7 +14,7 @@ import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { LibraryCard } from "./LibraryCard";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
-import { LanShareSettings } from "./LanShareSettings";
+import { LanShareSettings, validatedLanStatus, type LanShareStatus } from "./LanShareSettings";
 import { RandomVideoPicker } from "./RandomVideoPicker";
 import {
   ContentMenu,
@@ -516,6 +516,43 @@ function Workspace() {
     (text: string, undo?: () => void) => setToast({ text, undo }),
     [],
   );
+  const [lanShare, setLanShare] = useState<LanShareStatus>();
+  const [lanQuickPending, setLanQuickPending] = useState(false);
+  const [lanSettingsFocus, setLanSettingsFocus] = useState(0);
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    void call<LanShareStatus>("lan_share_status").then(validatedLanStatus).then((value) => {
+      if (!disposed) setLanShare(value);
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, []);
+  function openLanSettings() {
+    navigate("settings");
+    setSettingsTab("files");
+    setLanSettingsFocus((value) => value + 1);
+  }
+  async function handleLanBrand() {
+    if (lanQuickPending) return;
+    if (lanShare?.running || !lanShare?.quick_start_ready) {
+      openLanSettings();
+      return;
+    }
+    setLanQuickPending(true);
+    try {
+      const status = validatedLanStatus(await call<LanShareStatus>("lan_share_quick_start"));
+      setLanShare(status);
+      notify("局域网共享已开启");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "无法快捷开启局域网共享。");
+      try { setLanShare(validatedLanStatus(await call<LanShareStatus>("lan_share_status"))); } catch {}
+      openLanSettings();
+    } finally {
+      setLanQuickPending(false);
+    }
+  }
+  const lanBrandLabel = lanShare?.running ? "局域网共享已开启，查看设置"
+    : lanShare?.quick_start_ready ? "快捷开启局域网共享" : "配置局域网共享";
   const fetchSnapshot = useCallback((nextOffset: number) =>
     call<Snapshot>("snapshot", {
       filter: page === "archive" ? "completed" : filter,
@@ -1362,18 +1399,17 @@ function Workspace() {
     >
       <div className="app">
         <aside className="sidebar">
-          <a
-            className="brand"
-            aria-label="StashRat · 总览"
-            href="#"
-            onClick={(e) => {
+          <div className="brand">
+            {desktop ? <button type="button" className="lan-share-brand" aria-label={lanBrandLabel}
+              title={lanBrandLabel} aria-pressed={!!lanShare?.running} disabled={lanQuickPending}
+              onClick={() => void handleLanBrand()}>
+              <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />
+            </button> : <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />}
+            <a aria-label="StashRat · 总览" href="#" onClick={(e) => {
               e.preventDefault();
               navigate("overview", true);
-            }}
-          >
-            <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />
-            <strong>StashRat</strong>
-          </a>
+            }}><strong>StashRat</strong></a>
+          </div>
           {!studio && <div className="workspace-label">工作空间</div>}
           <nav>
             <button className={page === "overview" ? "active" : ""} onClick={() => navigate("overview")}>
@@ -2220,7 +2256,7 @@ function Workspace() {
                 {settingsTab === "files" && (
                   <>
                     <LibraryPanel libraries={data.libraries} action={action} />
-                    <LanShareSettings libraries={data.libraries} />
+                    <LanShareSettings libraries={data.libraries} share={lanShare} onChange={setLanShare} focusRequest={lanSettingsFocus} />
                     {data.library_storage && <AutoFlattenSettings
                       libraries={data.libraries}
                       busy={busy}

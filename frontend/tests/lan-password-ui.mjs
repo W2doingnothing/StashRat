@@ -17,10 +17,13 @@ try {
     const library = { id: "fixture", name: "密码测试库", online: true, default: true, quota_bytes: 0 };
     const ok = (data) => ({ ok: true, data });
     let running = false;
+    let saved = { address:"192.168.1.20", port:8765, library_ids:["fixture"] };
+    let canStart = true;
     window.lanCalls = [];
+    window.invalidateLanConfig = () => { canStart = false; };
     const status = () => ({
-      running, addresses: ["192.168.1.20"], url: running ? "http://192.168.1.20:8080/" : "",
-      library_ids: running ? ["fixture"] : [], password_saved: true,
+      running, addresses: ["192.168.1.20"], url: running ? "http://192.168.1.20:"+saved.port+"/" : "",
+      library_ids: running ? ["fixture"] : [], password_saved: true, saved_config:saved, quick_start_ready:canStart,
     });
     window.pywebview = { api: { async call(action, p = {}) {
       if (action === "bootstrap" || action === "snapshot") return ok({
@@ -30,19 +33,36 @@ try {
       });
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
-      if (action === "lan_share_start") { window.lanCalls.push(p.password); running = true; }
+      if (action === "lan_share_start") {
+        window.lanCalls.push(p.password); running = true;
+        saved = {address:p.address, port:p.port, library_ids:p.library_ids};
+      }
+      if (action === "lan_share_quick_start") {
+        if (!canStart) return {ok:false,error:"上次的共享设置不可用，请重新选择。"};
+        window.lanCalls.push("quick"); running = true;
+      }
       if (action === "lan_share_stop") running = false;
       return ok(action.startsWith("lan_share_") ? status() : null);
     } } };
   });
   const address = server.httpServer.address().port;
   await page.goto("http://127.0.0.1:" + address + "/?desktop=1", { waitUntil: "domcontentloaded" });
-  await page.locator(".sidebar").getByRole("button", { name: "设置", exact: true }).click();
+  const icon = page.locator(".lan-share-brand");
+  await icon.waitFor();
+  await page.getByRole("button", { name: "快捷开启局域网共享" }).click();
+  await page.getByRole("button", { name: "局域网共享已开启，查看设置" }).waitFor();
+  assert.equal(await icon.getAttribute("aria-pressed"),"true");
+  assert.equal(await icon.evaluate(el=>getComputedStyle(el).boxShadow !== "none"),true);
+  await icon.click();
+  await page.getByRole("button", { name: "停止共享", exact: true }).click();
+  await page.getByRole("button", { name: "快捷开启局域网共享" }).waitFor();
+  assert.equal(await icon.getAttribute("aria-pressed"),"false");
   await page.locator(".settings-tabs").getByRole("button", { name: "媒体库与文件", exact: true }).click();
   const password = page.getByLabel("访问密码", { exact: true });
   await page.getByPlaceholder("留空沿用上次密码").waitFor();
   assert.equal(await password.inputValue(), "");
-  await page.getByRole("checkbox", { name: "共享 密码测试库" }).check();
+  assert.equal(await page.getByRole("checkbox", { name: "共享 密码测试库" }).isChecked(),true);
+  assert.equal(await page.getByLabel("端口").inputValue(),"8765");
   const start = page.getByRole("button", { name: "开启共享", exact: true });
   await password.fill("too-short");
   assert.ok(await start.isDisabled());
@@ -52,8 +72,16 @@ try {
   await password.fill("new-fixture-password");
   await start.click();
   await page.getByRole("button", { name: "停止共享", exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.lanCalls), ["", "new-fixture-password"]);
-  console.log("PASS LAN settings reuse saved password without exposing it and allow replacement");
+  assert.deepEqual(await page.evaluate(() => window.lanCalls), ["quick", "", "new-fixture-password"]);
+  await page.getByRole("button", { name: "停止共享", exact: true }).click();
+  await page.locator(".sidebar nav").getByRole("button", { name: "总览", exact: true }).click();
+  await page.evaluate(() => window.invalidateLanConfig());
+  await page.getByRole("button", { name: "快捷开启局域网共享" }).click();
+  await page.getByRole("button", { name: "配置局域网共享" }).waitFor();
+  assert.equal(await icon.getAttribute("aria-pressed"),"false");
+  await page.getByRole("region", { name: "局域网共享" }).waitFor();
+  await page.getByText("上次的共享设置不可用，请重新选择。", {exact:true}).waitFor();
+  console.log("PASS LAN quick start, saved setup, active ring and stale setup fallback");
 } finally {
   await browser?.close();
   await server.close();

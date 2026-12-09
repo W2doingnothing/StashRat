@@ -139,6 +139,7 @@ class DesktopService:
             'settings': self._save_settings,
             'lan_share_status': self._lan_share.status,
             'lan_share_start': self._lan_share.start,
+            'lan_share_quick_start': self._lan_share.quick_start,
             'lan_share_stop': self._lan_share.stop,
             'credentials': self._settings_service.update_credentials,
             'x_account_save': self._settings_service.save_x_account,

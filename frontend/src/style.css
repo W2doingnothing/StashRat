@@ -207,6 +207,27 @@ small {
   flex-shrink: 0;
   object-fit: contain;
 }
+/* The app mark is a dedicated LAN shortcut. An inset ring doesn't move the sidebar. */
+.lan-share-brand {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 11px;
+  padding: 0;
+  flex-shrink: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.lan-share-brand[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--success-text);
+}
+.lan-share-brand:focus-visible {
+  outline: 2px solid var(--success-text);
+  outline-offset: 4px;
+}
+.lan-share-brand:disabled {
+  cursor: wait;
+}
 .brand strong {
   font-size: 23px;
   letter-spacing: -1px;
@@ -2015,6 +2036,7 @@ hr {
 }
 
 @media (max-width: 800px) {
+  .brand > a,
   .brand strong,
   .workspace-label,
   .storage,

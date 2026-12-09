@@ -77,7 +77,7 @@ ACTIONS={
     'tag_rename':dict(old=ID,new=ID),'tag_delete':dict(name=ID),
     'library_cover':dict(id=ID,kind=ID,value=S,emoji=S),
     'settings':SETTING_FIELDS,
-    'lan_share_status':{}, 'lan_share_stop':{},
+    'lan_share_status':{}, 'lan_share_stop':{}, 'lan_share_quick_start':{},
     'lan_share_start':dict(address=ID, port=JOB, library_ids=IDS,
                            password=Field(str,required=True,max_length=128)),
     'credentials':dict(auth_token=S,ct0=S,proxy=S),'import_legacy':{},'choose_folder':{},

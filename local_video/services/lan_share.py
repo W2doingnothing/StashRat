@@ -25,7 +25,7 @@ from ..images import read_image
 from ..local_import_files import read_page, selected_path
 from ..transfer import Paused
 from ..windows_thumbnail import windows_thumbnail
-from .lan_password import load_verifier, make_verifier, password_digest, save_verifier
+from .lan_password import SavedShare, load_share_profile, make_verifier, password_digest, save_share_profile
 from .playback import parse_range, signature, VIDEO_TYPES
 
 NETWORKS = tuple(ip_network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
@@ -283,52 +283,94 @@ class LanShare:
         self.web_bundle = load_web_bundle()
         self.server = None
 
+    def _profile(self):
+        return load_share_profile(self.password_path) if self.password_path else (None,None)
+
+    def _roots(self):
+        return {item['id']:item.get('root') for item in self.catalog.libraries()}
+
     def status(self, _=None):
         server = self.server
-        return {'running': server is not None, 'addresses': self.addresses(),
+        addresses = self.addresses()
+        verifier,saved = self._profile()
+        roots = self._roots() if saved else {}
+        ready = bool(verifier and saved and saved.address in addresses and self.web_bundle
+                     and all(roots.get(key) == root for key,root in saved.libraries.items()))
+        return {'running': server is not None, 'addresses': addresses,
                 'url': server.origin + '/' if server else '',
-                'password_saved': bool(self.password_path and load_verifier(self.password_path)),
+                'password_saved': verifier is not None,
+                'saved_config': saved.public() if saved else None, 'quick_start_ready': ready,
                 'library_ids': list(server.selected) if server else []}
 
     def start(self, request):
-        if self.server:
-            raise ValueError('请先停止当前共享')
-        if not self.web_bundle:
-            raise ValueError('网页资源未就绪，请重新构建后彻底退出并重开 StashRat')
+        self._check_start()
         address, password, port = (request[k] for k in ('address','password','port'))
         selection = tuple(dict.fromkeys(request['library_ids']))
-        known = {item['id']:item.get('root') for item in self.catalog.libraries()}
+        known = self._roots()
         if not selection or any(item not in known for item in selection):
             raise ValueError('请至少选择一个有效的媒体库')
         if address not in self.addresses() or (port != 0 and not 1024 <= port <= 65535):
             raise ValueError('请选择本机局域网地址和有效端口')
         if password and not 10 <= len(password) <= 128:
             raise ValueError('访问密码须为 10 到 128 个字符')
-        verifier = make_verifier(password) if password else self.password_path and load_verifier(self.password_path)
+        verifier = make_verifier(password) if password else self._profile()[0]
         if not verifier:
             raise ValueError('尚未保存共享密码，请输入 10 到 128 个字符')
+        return self._start_saved(address, port, {key:known[key] for key in selection}, verifier,
+                                 remember=bool(self.password_path))
+
+    def quick_start(self, _=None):
+        if self.server:
+            return self.status()
+        self._check_start()
+        verifier,saved = self._profile()
+        if not verifier or not saved:
+            raise ValueError('请先在设置中完成一次局域网共享')
+        if saved.address not in self.addresses():
+            raise ValueError('上次共享的网络地址已不可用，请在设置中重新选择')
+        roots = self._roots()
+        if any(roots.get(key) != root for key,root in saved.libraries.items()):
+            raise ValueError('上次共享的媒体库已移除或位置已变化，请在设置中重新选择')
+        return self._start_saved(saved.address, saved.port, saved.libraries, verifier, remember=False)
+
+    def _check_start(self):
+        if self.server:
+            raise ValueError('请先停止当前共享')
+        if not self.web_bundle:
+            raise ValueError('网页资源未就绪，请重新构建后彻底退出并重开 StashRat')
+
+    def _start_saved(self, address, port, selected, verifier, *, remember):
         try:
-            server = ShareServer(self.catalog, address, port, {key:known[key] for key in selection}, verifier, self.web_bundle)
+            server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
-        try:
-            if password and self.password_path:
-                save_verifier(self.password_path, verifier)
-        except (OSError, ValueError):
-            server.server_close()
-            raise
         worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.1},
                                   name='stashrat-lan', daemon=True)
-        worker.start()
+        try:
+            worker.start()
+        except RuntimeError:
+            server.server_close()
+            raise ValueError('无法启动局域网共享服务') from None
+        try:
+            if remember:
+                save_share_profile(self.password_path, verifier,
+                                   SavedShare(address, server.server_port, selected))
+        except (OSError, ValueError):
+            self._close_server(server)
+            raise
         self.server = server
         return self.status()
+
+    @staticmethod
+    def _close_server(server):
+        server.stopping.set()
+        server.shutdown()
+        server.server_close()
 
     def stop(self, _=None):
         server, self.server = self.server, None
         if server:
-            server.stopping.set()
-            server.shutdown()
-            server.server_close()
+            self._close_server(server)
         return self.status()
 
 
