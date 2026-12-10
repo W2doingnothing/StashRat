@@ -133,6 +133,41 @@ class VideoRatingsTests(unittest.TestCase):
         self.assertEqual(self.service._groups.page('one','',[],False,0,50)['total'],0)
         self.assertEqual(self.service._groups.page('two','',[],False,0,50)['total'],1)
 
+    def test_trash_cover_reuses_native_asset_and_survives_reload_without_registering_a_library(self):
+        from PIL import Image
+        from local_video.video_ratings import VideoRatings
+        cover_path = self.root/'synthetic-cover.png'
+        Image.new('RGB', (32,24), 'blue').save(cover_path)
+        with patch.object(self.service._native, 'choose_image', return_value=cover_path):
+            updated = self.service.call('video_trash_cover', {'kind':'image', 'emoji':'📚'})
+        self.assertTrue(updated['ok'], updated)
+        self.assertEqual(updated['data']['emoji'], '📚')
+        self.assertIsNotNone(updated['data']['cover'])
+        self.assertEqual(VideoRatings(self.store, self.service._libraries).appearance()['cover'], updated['data']['cover'])
+        asset = self.service.call('cover', {'id':'__video_trash__'})
+        self.assertTrue(asset['data'].startswith('data:image/jpeg;base64,'))
+        self.assertEqual([item['id'] for item in self.service._libraries.items], ['one'])
+        self.assertEqual(self.service.call('video_trash_cover', {'kind':'reset'})['data']['emoji'], '📚')
+        self.assertIsNone(self.service.call('cover', {'id':'__video_trash__'})['data'])
+
+    def test_desktop_overview_random_omits_zero_ratings_but_keeps_siblings(self):
+        rate = self.store.video_ratings
+        rate.configure(self.garbage)
+        x_hidden,_,_ = self.video(item='hidden')
+        x_keep,_,_ = self.video(item='keep')
+        local_hidden,local_location,_ = self.local_video('hidden-local',None)
+        local_keep,_,_ = self.local_video('keep-local',None)
+        content = self.store.model.content('telegram','fixture-channel','100','Fixture','message text')
+        tg_hidden,tg_location,_ = self.local_video('hidden-tg',content)
+        tg_keep,_,_ = self.local_video('keep-tg',content)
+        rate.set_score('one',x_hidden,None,None,0)
+        rate.set_score('one',None,local_hidden,local_location,0)
+        rate.set_score('one',None,tg_hidden,tg_location,0,content_id=content)
+        result = self.service.call('overview_random', {'limit':9})
+        self.assertTrue(result['ok'], result)
+        media = {(member['source'],member['id']) for card in result['data'] for member in card['media']}
+        self.assertEqual(media, {('x',x_keep),('local',local_keep),('local',tg_keep)})
+
     def test_restart_recovers_file_restored_before_metadata_commit(self):
         rating = self.store.video_ratings
         rating.configure(self.garbage)

@@ -172,6 +172,7 @@ class LanShareTest(unittest.TestCase):
                 with patch.object(links,'resolve',wraps=links.resolve) as resolver:
                     catalog = service._lan_share.catalog
                     share = LanShare(catalog,addresses=lambda:['127.0.0.1'])
+                    share.save_rating_account({'username':'reader','permission':'view','password':'fixture-reader-password'})
                     try:
                         state = share.start({'address':'127.0.0.1','port':0,'library_ids':['one','two'],
                                              'password':'fixture-password'})
@@ -182,7 +183,7 @@ class LanShareTest(unittest.TestCase):
                                 reply = conn.getresponse()
                                 return reply.status,dict(reply.getheaders()),reply.read()
                         code,headers,_ = request('/api/login',{'Content-Type':'application/json','Origin':state['url'].rstrip('/')},
-                                                 'POST',json.dumps({'password':'fixture-password'}))
+                                                 'POST',json.dumps({'username':'reader','password':'fixture-reader-password'}))
                         self.assertEqual(code,204)
                         auth = {'Cookie':headers['Set-Cookie'].split(';')[0]}
                         def get(route):
@@ -247,7 +248,7 @@ class LanShareTest(unittest.TestCase):
                                              'password':'fixture-password'})
                         port = urlsplit(state['url']).port
                         code,headers,_ = request('/api/login',{'Content-Type':'application/json','Origin':state['url'].rstrip('/')},
-                                                 'POST',json.dumps({'password':'fixture-password'}))
+                                                 'POST',json.dumps({'username':'reader','password':'fixture-reader-password'}))
                         self.assertEqual(code,204)
                         auth = {'Cookie':headers['Set-Cookie'].split(';')[0]}
                         self.assertEqual(request('/api/items?library=two&view=cards',auth)[0],404)
@@ -271,16 +272,21 @@ class LanShareTest(unittest.TestCase):
             clip = root/'video.mp4'
             clip.write_bytes(b'fixture')
             access = MediaAccess((1,None,None),'video','Sample')
+            from threading import Event
+            warmed = Event()
             class Catalog:
                 score = None
                 def libraries(self):
                     return [{'id':'demo','name':'Demo','root':str(root)}]
                 def page(self, *_):
+                    warmed.set()
                     return [access],1,0
                 def file(self, *_):
                     return clip,'video/mp4'
+                def feed_scores(self):
+                    return {'fixture': self.score}
                 def describe_rating(self, *_):
-                    return {'rating':self.score}
+                    return {'key':'fixture','rating':self.score}
                 def set_rating(self, _library, _access, score):
                     self.score = score
                     return {'rating':score}
@@ -289,13 +295,14 @@ class LanShareTest(unittest.TestCase):
             try:
                 started = share.start({'address':'127.0.0.1','port':0,'library_ids':['demo'],
                                        'password':'fixture-password'})
+                self.assertTrue(warmed.wait(2), 'prepare the pool before any browser request')
                 origin = started['url'].rstrip('/')
                 port = urlsplit(origin).port
-                def request(route, auth=None, payload=None, posted_origin=origin):
+                def request(route, auth=None, payload=None, posted_origin=None):
                     with closing(http.client.HTTPConnection('127.0.0.1',port,timeout=4)) as conn:
                         headers = {'Cookie':auth} if auth else {}
                         if payload is not None:
-                            headers.update({'Content-Type':'application/json','Origin':posted_origin})
+                            headers.update({'Content-Type':'application/json','Origin':posted_origin or origin})
                         conn.request('GET' if payload is None else 'POST',route,
                                      None if payload is None else json.dumps(payload),headers)
                         reply = conn.getresponse()
@@ -309,9 +316,9 @@ class LanShareTest(unittest.TestCase):
                     code,_,body = request(path,session)
                     self.assertEqual(code,200)
                     return json.loads(body)['items']
-                for name,permission in (('owner','trash'),('rater','rate'),('viewer','view'),('limited','guest')):
+                for name,permission in (('owner','trash'),('rater','rate'),('viewer','view'),('limited','guest'),('reader','view')):
                     share.save_rating_account({'username':name,'permission':permission,'password':f'{name}-password'})
-                owner,guest,rater,viewer,limited = (login('owner','owner-password'),login(),login('rater','rater-password'),
+                owner,guest,rater,viewer,limited = (login('owner','owner-password'),login('reader','reader-password'),login('rater','rater-password'),
                                                    login('viewer','viewer-password'),login('limited','limited-password'))
                 video, = items(owner)
                 regular, = items(owner,'/api/items?library=demo')
@@ -325,6 +332,8 @@ class LanShareTest(unittest.TestCase):
                 self.assertEqual(rate(owner,4,posted_origin='http://other'),403)
                 self.assertEqual(rate(owner,4),200)
                 self.assertEqual(items(owner)[0]['rating'],4)
+                self.assertEqual(items(owner, '/api/random-videos?exclude='+video['id']), [],
+                                 'the new score must not change this share session’s policy')
                 self.assertNotIn('rating',items(guest)[0])
                 limited_item, = items(limited)
                 self.assertNotIn('rating',limited_item)
@@ -351,6 +360,18 @@ class LanShareTest(unittest.TestCase):
                 self.assertEqual(items(owner,'/api/items?library=demo'),[])
                 share.delete_rating_account({'username':'owner'})
                 self.assertEqual(rate(owner,3),401)
+                self.assertEqual(request('/api/random-videos?limit=13',guest)[0],400)
+                share.stop()
+                catalog.score = 5
+                warmed.clear()
+                started = share.start({'address':'127.0.0.1','port':0,'library_ids':['demo'],
+                                       'password':'fixture-password'})
+                self.assertTrue(warmed.wait(2))
+                origin = started['url'].rstrip('/')
+                port = urlsplit(origin).port
+                new_guest = login('reader','reader-password')
+                self.assertEqual(items(new_guest, '/api/random-videos?limit=5&exclude='+video['id'])[0]['id'],
+                                 video['id'], 'a new share uses the newly saved weight')
             finally:
                 share.stop()
 
@@ -398,7 +419,7 @@ class LanShareTest(unittest.TestCase):
                 self.assertNotIn('separate-owner-password',''.join(path.read_text(encoding='utf8') for path in root.iterdir()))
                 self.assertEqual(http_request('/api/login',payload={'username':'FixtureOwner','password':'fixture-password'})[0],401)
                 self.assertEqual(http_request('/api/login',payload={'username':'unknown','password':'fixture-password'})[0],401)
-                self.assertFalse(is_owner(login(None,'fixture-password')))
+                self.assertEqual(http_request('/api/login',payload={'password':'fixture-password'})[0],401)
                 owner = login('FixtureOwner','separate-owner-password')
                 self.assertTrue(is_owner(owner))
                 share.save_rating_account({'username':'FixtureOwner','password':'owner-password-changed','permission':'trash'})
@@ -567,7 +588,8 @@ class LanShareTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '端口受浏览器限制'):
                 share.start({'address':'127.0.0.1','port':6000,'library_ids':['public-demo'],
                              'password':'fixture-password'})
-            status = share.start({'address':'127.0.0.1','port':0,'library_ids':['public-demo'],'password':'fixture-password'})
+            share.save_rating_account({'username':'reader','permission':'view','password':'fixture-reader-password'})
+            status = share.start({'address':'127.0.0.1','port':0,'library_ids':['public-demo']})
             self.assertTrue(status['running'])
             port = int(status['url'].split(':')[-1].rstrip('/'))
             def request(method, route, headers=None, body=None):
@@ -583,7 +605,7 @@ class LanShareTest(unittest.TestCase):
             self.assertEqual(request('GET','/api/desktop')[0], 404)
             self.assertEqual(request('GET','/api/libraries',{'Host':'different.invalid'})[0], 403)
             self.assertEqual(request('POST','/api/login',{'Content-Type':'application/json','Origin':status['url'].rstrip('/')},json.dumps({'password':'bad'}))[0], 401)
-            code, headers, _ = request('POST','/api/login',{'Content-Type':'application/json','Origin':status['url'].rstrip('/')},json.dumps({'password':'fixture-password'}))
+            code, headers, _ = request('POST','/api/login',{'Content-Type':'application/json','Origin':status['url'].rstrip('/')},json.dumps({'username':'reader','password':'fixture-reader-password'}))
             self.assertEqual(code, 204)
             auth = {'Cookie':headers['Set-Cookie'].split(';')[0]}
             self.assertEqual(json.loads(request('GET','/api/libraries',auth)[2]),[{'id':'public-demo','name':'Demo'}])

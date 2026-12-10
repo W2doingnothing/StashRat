@@ -95,7 +95,8 @@ class Catalog:
 
 share=LanShare(Catalog(), addresses=lambda:['127.0.0.1'])
 try:
-    print(share.start({'address':'127.0.0.1','port':0,'library_ids':['archive','shared'],'password':'fixture-password'})['url'])
+    share.save_rating_account({'username':'reader','password':'r34d','permission':'view'})
+    print(share.start({'address':'127.0.0.1','port':0,'library_ids':['archive','shared']})['url'])
     sys.stdin.read()
 finally:
     share.stop()
@@ -113,10 +114,12 @@ finally:
   const overviewRequests = [];
   page.on("request", request => { if(new URL(request.url()).pathname==="/api/overview")overviewRequests.push(request.url()); });
   await page.goto(origin, {waitUntil:"domcontentloaded"});
+  assert.equal(await page.locator("#username").evaluate(node=>node.required),true);
+  await page.locator("#username").fill("reader");
   await page.locator("#password").fill("wrong-password");
   await page.locator("#login button").click();
-  await page.getByText("无法登录，请核对访问密码。").waitFor();
-  await page.locator("#password").fill("fixture-password");
+  await page.getByText("无法登录，请核对账号和密码。").waitFor();
+  await page.locator("#password").fill("r34d");
   await page.locator("#login button").click();
   await page.getByRole("heading",{name:"媒体库",exact:true}).waitFor();
   const home = page.locator("#overview");

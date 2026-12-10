@@ -4,12 +4,14 @@ import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import type { Library } from "./types";
 
+const ACCOUNT_PASSWORD_MIN = 4;
+const ACCOUNT_PASSWORD_MAX = 128;
+
 export type LanShareStatus = {
   running: boolean;
   addresses: string[];
   url: string;
   library_ids: string[];
-  password_saved: boolean;
   saved_config?: { address: string; port: number; library_ids: string[] } | null;
   quick_start_ready?: boolean;
   changed_library_ids?: string[];
@@ -43,7 +45,7 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
   const [retry, setRetry] = useState(0);
   const requestBusy = useRef(false);
   const normalized = username.trim().toLowerCase();
-  const validPassword = Array.from(password).length >= 10 && Array.from(password).length <= 128;
+  const validPassword = Array.from(password).length >= ACCOUNT_PASSWORD_MIN && Array.from(password).length <= ACCOUNT_PASSWORD_MAX;
   const duplicate = !editing && (accounts ?? []).some(account => account.username === normalized);
   const canSave = !!accounts && !working && !deleting && !!normalized && normalized.length <= 32 && !duplicate
     && (validPassword || (!!editing && !password));
@@ -92,7 +94,7 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
 
   return <Modal open onClose={() => { if (!requestBusy.current) onClose(); }} title="局域网访问账号">
     <div className="grid gap-4">
-      <p>共享访问密码只能浏览。独立账号可以分配随机视频、浏览或评分权限。</p>
+      <p>为每个可以访问共享的设备或用户创建账号，按需分配随机视频、浏览或评分权限。</p>
       {loading && <p role="status">正在读取账号…</p>}
       {error && <p role="alert" className="duplicate-error">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -129,10 +131,10 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
           <label className="grid gap-2">用户名<input value={username} maxLength={32} readOnly={!!editing}
             autoComplete="off" onChange={event => setUsername(event.target.value)} /></label>
           {duplicate && <p>这个用户名已存在，请通过列表编辑。</p>}
-          <label className="grid gap-2">账号密码<input type="password" value={password} minLength={10} maxLength={128}
+          <label className="grid gap-2">账号密码<input type="password" value={password} minLength={ACCOUNT_PASSWORD_MIN} maxLength={ACCOUNT_PASSWORD_MAX}
             autoComplete="new-password" aria-describedby="lan-account-password-help"
             onChange={event => setPassword(event.target.value)} /></label>
-          <p id="lan-account-password-help">{editing ? "留空保留原密码，或填写至少 10 个字符来重置。" : "使用至少 10 个字符，并与访客的访问密码区分。"}</p>
+          <p id="lan-account-password-help">{editing ? "留空保留原密码，或填写至少 " + ACCOUNT_PASSWORD_MIN + " 个字符来重置。" : "使用至少 " + ACCOUNT_PASSWORD_MIN + " 个字符。"}</p>
           <label className="grid gap-2">权限<select value={permission} onChange={event => setPermission(event.target.value as RatingPermission)}>
             {Object.entries(permissionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
@@ -162,7 +164,6 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   settingsPending: boolean;
 }) {
   const [address, setAddress] = useState("");
-  const [password, setPassword] = useState("");
   const [port, setPort] = useState("8080");
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -171,8 +172,6 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   const section = useRef<HTMLElement>(null);
   const initialized = useRef(false);
   const reportedChangedLibraries = useRef(new Set<string>());
-  const canUseSavedPassword = share?.password_saved === true && password.length === 0;
-  const canUseNewPassword = Array.from(password).length >= 10;
   const validLibraryIds = selected.filter((id) => libraries.some((library) => library.id === id));
   const savedAddressMissing = !!share?.saved_config && !share.addresses.includes(share.saved_config.address);
   const savedLibraryMissing = !!share?.changed_library_ids?.length || !!share?.saved_config?.library_ids.some(
@@ -215,10 +214,9 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
     setPending(true); setNotice("");
     try {
       const updated = validatedLanStatus(await call<LanShareStatus>(enable ? "lan_share_start" : "lan_share_stop", enable
-        ? { address, port: Number(port), password, library_ids: validLibraryIds } : {}));
+        ? { address, port: Number(port), library_ids: validLibraryIds } : {}));
       initialized.current = false;
       onChange(updated);
-      setPassword("");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "无法更新共享。");
     } finally { setPending(false); }
@@ -234,7 +232,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
           onChange={(event) => onLaunchOnStartChange(event.currentTarget.checked)} />
         <label htmlFor="lan-launch-on-start">启动时自动开启局域网共享</label>
       </div>
-      <p id="lan-launch-on-start-help">仅尝试沿用上次成功开启的地址、端口、密码和媒体库。配置缺失或已变化时不会自动开启。</p>
+      <p id="lan-launch-on-start-help">仅尝试沿用上次成功开启的地址、端口和媒体库。配置缺失或已变化时不会自动开启。</p>
       {share?.running ? (
         <>
           <p role="status">共享中 · {share.library_ids.length} 个媒体库</p>
@@ -255,25 +253,18 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
           </div>
           {share && !share.addresses.length && <p>未发现局域网地址。连接 Wi-Fi 后可刷新。</p>}
           {savedAddressMissing && <p>上次保存的地址当前不可用，请重新选择。</p>}
-          <label>访问密码<input type="password" value={password} minLength={10} maxLength={128}
-            required={!share?.password_saved} autoComplete="new-password" aria-describedby="lan-password-help"
-            placeholder={share?.password_saved ? "留空沿用上次密码" : undefined}
-            onChange={(event) => setPassword(event.target.value)} /></label>
-          <p id="lan-password-help">{share?.password_saved
-            ? "已保存上次密码。填写新密码会在成功开启共享后替换旧密码。"
-            : "至少 10 个字符，成功开启后下次可沿用。"} </p>
           <fieldset>
-            <legend>选要共享的媒体库（只读）</legend>
+            <legend>选要共享的媒体库</legend>
             {savedLibraryMissing && <p>部分媒体库已移动或移除，需重新勾选要共享的库。</p>}
             {libraries.map((library) => <label key={library.id}><input type="checkbox" aria-label={"共享 " + library.name} checked={selected.includes(library.id)}
               onChange={(event) => setSelected(event.target.checked ? [...selected, library.id] : selected.filter((id) => id !== library.id))} /> {library.name}</label>)}
           </fieldset>
-          <Button disabled={pending || !address || !validLibraryIds.length || (!canUseSavedPassword && !canUseNewPassword)}>开启共享</Button>
+          <Button disabled={pending || !address || !validLibraryIds.length}>开启共享</Button>
         </form>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" onClick={() => setManageAccounts(true)}>管理访问账号</Button>
-        <small>共享访问密码只提供浏览权限，评分需要独立账号。</small>
+        <small>网页端必须用单独创建的账号登录。</small>
       </div>
       {manageAccounts && <RatingAccounts onClose={() => setManageAccounts(false)} />}
       {notice && <p role="status">{notice}</p>}

@@ -16,6 +16,7 @@ class RandomFeedBridge:
         self._audio = audio
         self._lock = Lock()
         self._token = None
+        self._warm = {}
         self._closed = False
 
     @property
@@ -28,12 +29,63 @@ class RandomFeedBridge:
             self._playback.revoke({'token': self._token})
             self._token = None
 
+    @staticmethod
+    def _key(candidate):
+        return candidate['source'], candidate['id'], candidate.get('location_id')
+
+    def _clear_warm(self):
+        for ticket in self._warm.values():
+            self._playback.revoke({'token':ticket['token']})
+        self._warm.clear()
+
+    def _play_ticket(self,candidate):
+        fresh = self._playback.issue(candidate,self._url)
+        cached = self._warm.pop(self._key(candidate),None)
+        if cached:
+            active = self._playback.session(fresh['token'])
+            previous = self._playback.session(cached['token'])
+            if active and previous and (active.path,active.identity)==(previous.path,previous.identity):
+                self._playback.revoke({'token':fresh['token']})
+                return cached
+            self._playback.revoke({'token':cached['token']})
+        return fresh
+
+    def _preload(self,revision):
+        if self._privacy or self._audio and self._audio.playback_audio()['private']:
+            self._clear_warm()
+            return []
+        if not self._token:
+            return []
+        groups = self._feed.preload_candidates(revision)
+        if groups is None:
+            return []
+        keep = {}
+        for group in groups:
+            for candidate in group:
+                key = self._key(candidate)
+                if key in keep:
+                    break
+                ticket = self._warm.pop(key,None)
+                if ticket and not self._playback.session(ticket['token']):
+                    ticket = None
+                if not ticket:
+                    try:
+                        ticket = self._playback.issue(candidate,self._url)
+                    except (ValueError,OSError):
+                        continue
+                keep[key] = ticket
+                break
+        self._clear_warm()
+        self._warm = keep
+        return list(keep.values())
+
     def release(self):
         with self._lock:
             if self._closed:
                 return False
             self._closed = True
             self._revoke()
+            self._clear_warm()
             return True
 
     def close(self):
@@ -66,16 +118,22 @@ class RandomFeedBridge:
             item = self._feed.step(request['direction'])
             if request['direction'] != 'current':
                 self._revoke()
+            private = self._privacy or bool(self._audio and self._audio.playback_audio()['private'])
+            if item is None or private:
+                self._clear_warm()
             if item is None:
                 return None
-            return {**item, 'privacy': self._privacy or bool(self._audio and self._audio.playback_audio()['private'])}
+            return {**item, 'privacy': private}
         if action == 'random_feed_play':
-            ticket = self._feed.play(request['revision'], lambda candidate: self._playback.issue(candidate, self._url))
+            ticket = self._feed.play(request['revision'], self._play_ticket)
             self._revoke()
             self._token = ticket['token']
             audio = self._audio.playback_audio() if self._audio else {}
             return {**ticket, **audio, 'private': self._privacy or bool(audio.get('private'))}
+        if action == 'random_feed_preload':
+            return self._preload(request['revision'])
         if action == 'random_feed_rate':
+            self._clear_warm()
             if request['score']==0:
                 self._revoke()
             return self._feed.rate(request['revision'],request['score'])
@@ -85,4 +143,10 @@ class RandomFeedBridge:
             return bool(self._audio and not self._privacy and self._audio.save_playback_volume(request['volume']))
         if request['token'] == self._token:
             self._revoke()
+        else:
+            for key,ticket in list(self._warm.items()):
+                if request['token'] == ticket['token']:
+                    self._warm.pop(key)
+                    self._playback.revoke({'token':ticket['token']})
+                    break
         return True

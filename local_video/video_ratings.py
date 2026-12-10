@@ -109,6 +109,8 @@ class VideoRatings:
                 CREATE TABLE IF NOT EXISTS video_trash_root(
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL,
                     device TEXT NOT NULL, inode TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS video_trash_appearance(
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), emoji TEXT, cover TEXT);
                 CREATE TABLE IF NOT EXISTS video_trash(
                     id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, library TEXT NOT NULL, source TEXT NOT NULL,
                     entry_id INTEGER, media_id INTEGER, location_id INTEGER,
@@ -237,13 +239,28 @@ class VideoRatings:
                                 (str(root),str(info.st_dev),str(info.st_ino)))
             return self.status()
 
+    def set_appearance(self, *, emoji=None, cover=None, change_cover=False):
+        with self.lock, self.db:
+            self.db.execute("INSERT OR IGNORE INTO video_trash_appearance(singleton) VALUES (1)")
+            if emoji is not None:
+                self.db.execute("UPDATE video_trash_appearance SET emoji=? WHERE singleton=1", (emoji,))
+            if change_cover:
+                self.db.execute("UPDATE video_trash_appearance SET cover=? WHERE singleton=1", (json.dumps(cover) if cover else None,))
+        return self.status()
+
+    def appearance(self):
+        with self.lock:
+            row = self.db.execute("SELECT emoji,cover FROM video_trash_appearance WHERE singleton=1").fetchone()
+            return (dict(emoji=row['emoji'], cover=json.loads(row['cover']) if row['cover'] else None)
+                    if row else dict(emoji=None,cover=None))
+
     def status(self):
         with self.lock:
             root = self.db.execute('SELECT path FROM video_trash_root').fetchone()
             rows = self.db.execute("""SELECT id,title,library AS library_id,trashed_at,expires_at,dest=''
                 AS shared FROM video_trash WHERE phase='active' ORDER BY trashed_at DESC,id DESC""").fetchall()
         return dict(configured=root is not None,path=root['path'] if root else '',
-                    items=[{**dict(row),'shared':bool(row['shared'])} for row in rows])
+                    items=[{**dict(row),'shared':bool(row['shared'])} for row in rows], **self.appearance())
 
     def _write_score(self,key,score):
         self.db.execute('INSERT OR REPLACE INTO video_ratings VALUES (?,?)',(key,score))

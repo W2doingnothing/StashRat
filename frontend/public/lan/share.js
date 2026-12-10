@@ -18,10 +18,10 @@ function locked(){
 }
 async function request(url, options){
   const r=await fetch(url,{cache:'no-store',...options});
-  if(r.status===401 && url!=='/api/login'){
+  if(r.status===401 && url!=='/api/login' && !options?.signal?.aborted){
     const expired=signedIn;locked();
-    if(expired)message('共享会话已结束，请重新输入访问密码。');
-    throw Error('请重新输入访问密码。');
+    if(expired)message('共享会话已结束，请重新登录。');
+    throw Error('请重新登录。');
   }
   return r;
 }
@@ -176,8 +176,9 @@ $('login').onsubmit=async e=>{
   const b=e.currentTarget.querySelector('button');b.disabled=true;
   try{
     const username=$('username').value.trim();
-    const r=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(username?{username}:{}),password:$('password').value})});
-    if(!r.ok)throw Error(r.status===429?'尝试次数过多，稍等半分钟再试。':'无法登录，请核对访问密码。');
+    if(!username)throw Error('请输入账号。');
+    const r=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:$('password').value})});
+    if(!r.ok)throw Error(r.status===429?'尝试次数过多，稍等半分钟再试。':'无法登录，请核对账号和密码。');
     $('password').value='';await begin();
   }catch(e){message(e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message);}
   finally{b.disabled=false;}
@@ -193,7 +194,8 @@ $('retry-list').onclick=()=>retryLoad?.();
 $('close').onclick=()=>{clearPreview();viewer.close();};
 viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
-const overview=$('overview'), feed=$('feed'), video=$('feed-video'), comic=$('comic');
+const overview=$('overview'), feed=$('feed'), comic=$('comic');
+let video=$('feed-video');
 const feedStage=$('feed-stage'), seek=$('feed-seek'), comicStage=$('comic-stage');
 let signedIn=false, guestMode=false;
 const countFormat=new Intl.NumberFormat('zh-CN');
@@ -259,7 +261,10 @@ function renderLibraries(libs){
 }
 $('back-to-libraries').onclick=()=>showHome(true);
 
+const FEED_LOOKAHEAD=4, FEED_BATCH_SIZE=FEED_LOOKAHEAD+1, FEED_RECENT_LIMIT=48;
 let playlist=[], current=-1, busyFeed=false, feedGeneration=0, muted=true;
+let batchPending, batchAbort;
+const warmVideos=new Map();
 let ratingPermission='view', ratingBusy=false, ratingChecks=false, ratingRevision=0;
 const ratingButtons=[...$('feed-ratings').querySelectorAll('button')];
 const ratingTicket=item=>item.url.split('/').at(-1);
@@ -280,10 +285,11 @@ function updateRatingButtons(){
   }
 }
 function discardRatedVideo(item){
-  const originalIndex=current;
+  const nextIndex=playlist.slice(0,current).filter(entry=>entry.id!==item.id).length;
   playlist=playlist.filter(entry=>entry.id!==item.id);
+  clearWarmVideos(entry=>entry.id===item.id);
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
-  if(playlist[originalIndex]){current=originalIndex;playCurrent();return;}
+  if(playlist[nextIndex]){current=nextIndex;void playCurrent();return;}
   playlist=[];current=-1;
   $('feed-title').textContent='';syncVideo();
   if(!busyFeed&&!moving)void stepFeed(1);
@@ -312,7 +318,7 @@ $('feed-ratings').onclick=async event=>{
   clearFeedTaps();
   const score=Number(button.dataset.score), generation=feedGeneration;
   const resumeAt=video.currentTime, wasPlaying=!video.paused;
-  if(score===0)releasePreview(video);
+  if(score===0){clearWarmVideos(entry=>entry.id===item.id);releasePreview(video);}
   ratingRevision++;ratingBusy=true;syncVideo();
   let discarded=false;
   try{
@@ -352,78 +358,169 @@ function syncVideo(){
   seek.disabled=!Number.isFinite(video.duration)||video.duration<=0||!video.seekable.length;
   if(finger?.axis!=='seek')seek.value=seek.disabled?'0':String(Math.round(video.currentTime/video.duration*1000));
 }
-async function playCurrent(){
+function clearWarmVideos(remove=()=>true){
+  for(const [item,media] of warmVideos){
+    if(!remove(item))continue;
+    releasePreview(media);
+    warmVideos.delete(item);
+  }
+}
+function warmNext() {
+  if(!feed.open||document.hidden||current<0)return;
+  const targets=playlist.slice(current+1,current+1+FEED_LOOKAHEAD);
+  clearWarmVideos(item=>!targets.includes(item));
+  let priority=true;
+  for(const item of targets){
+    let media=warmVideos.get(item);
+    if(!media){
+      media=document.createElement('video');
+      media.muted=true;
+      media.playsInline=true;
+      media.preload=priority?'auto':'metadata';
+      warmVideos.set(item,media);
+      const advance=()=>{if(warmVideos.get(item)===media)warmNext();};
+      media.addEventListener('canplay',advance,{once:true});
+      media.addEventListener('error',advance,{once:true});
+      media.src=item.url;
+    }else if(priority){
+      media.preload='auto';
+    }
+    // Promote the following clip only once the nearer ones can start.
+    priority=priority&&(Boolean(media.error)||media.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA);
+  }
+}
+function activateVideo(item) {
+  const cached=warmVideos.get(item);
+  warmVideos.delete(item);
+  if(cached&&!cached.error){
+    const previous=video;
+    video=cached;
+    video.id='feed-video';
+    video.loop=true;
+    video.preload='auto';
+    bindFeedVideo(video);
+    previous.replaceWith(video);
+    releasePreview(previous);
+  }else{
+    if(cached)releasePreview(cached);
+    video.src=item.url;
+  }
+}
+async function playCurrent(fresh=false){
   const item=playlist[current];
   if(!item)return;
   const generation=feedGeneration;
   $('feed-title').textContent=item.title;
   feedStatus('');
-  if(ratingChecks){
+  const valid=()=>feed.open&&generation===feedGeneration&&playlist[current]===item;
+  if(ratingChecks&&!fresh){
     video.pause();
-    if(await refreshRating(item))return;
-    if(!feed.open||generation!==feedGeneration||playlist[current]!==item)return;
+    if(!guestMode){
+      if(await refreshRating(item))return;
+    }else if(warmVideos.has(item)){
+      // Still use a fresh server check before exposing a locally buffered frame.
+      try{
+        const response=await request(item.url,{method:'HEAD'});
+        if(!valid())return;
+        if(response.status===404){discardRatedVideo(item);return;}
+        if(!response.ok)clearWarmVideos(entry=>entry===item);
+      }catch{clearWarmVideos(entry=>entry===item);}
+    }
+    if(!valid())return;
   }
+  activateVideo(item);
   video.muted=muted;
   video.poster=item.cover||'';
-  video.src=item.url;
   seen.delete(item.id);seen.add(item.id);
-  video.play().catch(e=>{
-    if(feed.open&&e.name==='NotAllowedError'&&video.currentSrc.endsWith(item.url))feedStatus('点一下播放');
+  if(seen.size>FEED_RECENT_LIMIT)seen.delete(seen.values().next().value);
+  const active=video;
+  video.play().then(()=>{
+    if(valid()&&video===active)warmNext();
+  }).catch(e=>{
+    if(!valid()||video!==active)return;
+    if(e.name==='NotAllowedError'){feedStatus('点一下播放');warmNext();}
   });
   syncVideo();
+  if(playlist.length-current-1 < FEED_LOOKAHEAD)void fillFeed();
 }
-async function fetchBatch(exclude){
-  const params=new URLSearchParams();
+async function fetchBatch(exclude, signal){
+  const params=new URLSearchParams({limit:String(FEED_BATCH_SIZE)});
   for(const id of exclude)params.append('exclude',id);
-  const r=await request('/api/random-videos'+(params.size?'?'+params:''));
+  const r=await request('/api/random-videos?'+params,{signal});
   if(!r.ok)throw Error('无法获取随机视频。');
-  const data=await r.json();
-  ratingChecks=data.rating_checks===true;
-  if(typeof data.permission==='string')setRatingPermission(data.permission);
-  return data.items;
+  return r.json();
+}
+function fillFeed(){
+  if(batchPending)return batchPending;
+  const generation=feedGeneration;
+  const abort=new AbortController();
+  batchAbort=abort;
+  const valid=()=>feed.open&&generation===feedGeneration;
+  batchPending=(async()=>{
+    try{
+      const queued=playlist.slice(current+1).map(item=>item.id);
+      const exclude=[...seen,...queued].slice(-FEED_RECENT_LIMIT);
+      let data=await fetchBatch(exclude,abort.signal);
+      if(!valid())return false;
+      if(!data.items.length&&exclude.length&&!queued.length){
+        data=await fetchBatch([],abort.signal);
+        if(!valid())return false;
+        const last=playlist[current]?.id;
+        data.items=data.items.filter(item=>item.id!==last);
+        seen.clear();
+        if(last)seen.add(last);
+      }
+      ratingChecks=data.rating_checks===true;
+      if(typeof data.permission==='string')setRatingPermission(data.permission);
+      const urls=new Set(playlist.map(item=>item.url));
+      const incoming=data.items.filter(item=>item.kind==='video'&&item.url&&!urls.has(item.url)&&urls.add(item.url));
+      playlist.push(...incoming);
+      if(!video.paused&&video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA)warmNext();
+      return incoming.length>0;
+    }catch(e){
+      if(valid()&&busyFeed)feedStatus(formatError(e));
+      return false;
+    }finally{
+      if(generation===feedGeneration){batchPending=undefined;batchAbort=undefined;}
+    }
+  })();
+  return batchPending;
 }
 async function stepFeed(direction){
   if(!feed.open||busyFeed||moving||ratingBusy||current+direction<0)return;
   clearFeedTaps();
   const target=current+direction;
-  if(target<playlist.length){await slideFeed(direction,()=>{current=target;playCurrent();});return;}
+  const advance=()=>{
+    const fresh=current<0;
+    current=target;
+    if(current>FEED_RECENT_LIMIT){playlist.splice(0,current-FEED_RECENT_LIMIT);current=FEED_RECENT_LIMIT;}
+    void playCurrent(fresh);
+  };
+  if(target<playlist.length){await slideFeed(direction,advance);return;}
   const generation=feedGeneration;
   busyFeed=true;syncVideo();
-  if(current<0)feedStatus('正在选片…');
+  if(current<0)feedStatus('正在打开视频…');
   else if(dragOffset)void slideFeed(0);
   try{
-    const exclude=[...seen].slice(-48);
-    let items=await fetchBatch(exclude);
+    await fillFeed();
     if(!feed.open||generation!==feedGeneration)return;
-    if(!items.length&&exclude.length){
-      items=await fetchBatch([]);
-      if(!feed.open||generation!==feedGeneration)return;
-      const last=playlist[current]?.id;
-      items=items.filter(i=>i.id!==last);
-      seen.clear();
+    if(target>=playlist.length){
+      if(!$('feed-notice').textContent||current<0&&$('feed-notice').textContent==='正在打开视频…')
+        feedStatus(current<0?'选中的媒体库没有可播放的视频。':'这一轮已看完，没有其他视频。');
+      return;
     }
-    const ids=new Set();
-    const incoming=items.filter(i=>i.kind==='video'&&i.url&&!ids.has(i.id)&&ids.add(i.id));
-    if(!incoming.length){feedStatus(current<0?'选中的媒体库没有可播放的视频。':'这一轮已看完，没有其他视频。');return;}
-    playlist.push(...incoming);
-    const advance=()=>{
-      current=target;
-      if(current>48){playlist.splice(0,current-48);current=48;}
-      playCurrent();
-    };
     if(current<0)advance();
     else {
       await Promise.allSettled([...activeAnimations].map(track=>track.finished));
       if(feed.open&&generation===feedGeneration)await slideFeed(direction,advance);
     }
-  }catch(e){
-    if(feed.open&&generation===feedGeneration)feedStatus(formatError(e));
   }finally{
     if(generation===feedGeneration){busyFeed=false;syncVideo();}
   }
 }
 function openFeed(){
-  feedGeneration++;playlist=[];current=-1;busyFeed=false;ratingBusy=false;seen.clear();
+  feedGeneration++;batchAbort?.abort();batchPending=undefined;clearWarmVideos();
+  playlist=[];current=-1;busyFeed=false;ratingBusy=false;ratingChecks=false;seen.clear();
   feed.classList.toggle('guest-feed',guestMode);
   $('feed-clean-toggle').hidden=guestMode;
   $('feed-title').textContent='';setCleanFeed(guestMode);syncVideo();feed.showModal();
@@ -440,8 +537,10 @@ function setCleanFeed(clean){
 }
 $('feed-clean-toggle').onclick=()=>setCleanFeed(!feed.classList.contains('clean'));
 feed.addEventListener('close',()=>{
+  if(feed.open)return;
   clearFeedTaps();
-  feedGeneration++;busyFeed=false;ratingBusy=false;moving=false;finger=null;delete feedStage.dataset.gesture;
+  feedGeneration++;batchAbort?.abort();batchPending=undefined;clearWarmVideos();
+  busyFeed=false;ratingBusy=false;moving=false;finger=null;delete feedStage.dataset.gesture;
   fingerFeedback.hidden=true;activeAnimations.forEach(track=>track.cancel());activeAnimations.clear();clearDrag();
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
 });
@@ -476,16 +575,25 @@ feedStage.onclick=event=>{
   if(++feedTapCount===3)finishFeedTaps();
   else feedTapTimer=setTimeout(finishFeedTaps,FEED_TAP_WINDOW_MS);
 };
-for(const event of ['timeupdate','durationchange','loadedmetadata','progress','play','pause'])video.addEventListener(event,syncVideo);
-video.addEventListener('playing',()=>feedStatus(''));
-video.addEventListener('error',()=>{
-  if(feed.open&&video.getAttribute('src'))feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+function bindFeedVideo(media){
+  const active=()=>media===video&&feed.open;
+  for(const event of ['timeupdate','durationchange','loadedmetadata','progress','play','pause'])
+    media.addEventListener(event,()=>{if(active())syncVideo();});
+  media.addEventListener('playing',()=>{if(active()){feedStatus('');warmNext();}});
+  media.addEventListener('error',()=>{
+    if(active()&&media.getAttribute('src'))feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+  });
+}
+bindFeedVideo(video);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)clearWarmVideos();
+  else warmNext();
 });
 seek.oninput=()=>{
   if(Number.isFinite(video.duration)&&video.seekable.length)video.currentTime=Number(seek.value)*video.duration/1000;
 };
 
-const videoMotion=$('feed-video'), neighborStage=$('feed-neighbor'), neighborImage=$('feed-neighbor-image');
+const neighborStage=$('feed-neighbor'), neighborImage=$('feed-neighbor-image');
 const fingerFeedback=$('feed-gesture-feedback');
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 let finger=null, ignoreClickUntil=0,lastWheel=-Infinity, dragOffset=0, dragDirection=0, moving=false;
@@ -508,7 +616,7 @@ function clockTime(seconds){
 }
 function clearDrag(){
   dragOffset=0;dragDirection=0;
-  videoMotion.style.removeProperty('transform');
+  video.style.removeProperty('transform');
   neighborStage.style.removeProperty('transform');
   neighborStage.hidden=true;
 }
@@ -534,7 +642,7 @@ function dragVideo(delta){
   dragOffset=Math.max(-height,Math.min(height,delta));
   if(current===0&&dragDirection===-1)dragOffset*=.24;
   showNeighbor(dragDirection);
-  videoMotion.style.transform=transformY(dragOffset);
+  video.style.transform=transformY(dragOffset);
   neighborStage.style.transform=transformY(dragOffset+dragDirection*height);
 }
 async function slideFeed(direction, show){
@@ -547,7 +655,7 @@ async function slideFeed(direction, show){
   showNeighbor(sign);
   const settings={duration:direction?210:160,easing:'cubic-bezier(.22,.75,.25,1)',fill:'both'};
   const tracks=[
-    videoMotion.animate([{transform:transformY(start)},{transform:transformY(end)}],settings),
+    video.animate([{transform:transformY(start)},{transform:transformY(end)}],settings),
     neighborStage.animate([{transform:transformY(start+sign*height)},{transform:transformY(end+sign*height)}],settings),
   ];
   tracks.forEach(track=>activeAnimations.add(track));
@@ -703,4 +811,4 @@ comic.addEventListener('keydown',e=>{
   const step=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
   if(step){e.preventDefault();turnComic(step);}
 });
-begin().catch(e=>{if(e.message!=='请重新输入访问密码。')message('连接不上电脑，请检查共享是否仍开启。');});
+begin().catch(e=>{if(e.message!=='请重新登录。')message('连接不上电脑，请检查共享是否仍开启。');});

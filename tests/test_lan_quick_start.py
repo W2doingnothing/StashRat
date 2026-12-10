@@ -40,8 +40,10 @@ class LanQuickStartTests(unittest.TestCase):
                 self.assertFalse(status(s)['quick_start_ready'])
                 self.assertFalse(s.call('lan_share_quick_start', {})['ok'])
                 started = s.call('lan_share_start', dict(
-                    address='127.0.0.1',port=0,library_ids=['demo'],password=''))
+                    address='127.0.0.1',port=0,library_ids=['demo']))
                 self.assertTrue(started['ok'], started)
+                self.assertTrue(s.call('lan_rating_account_save', {'username':'reader','password':'reader-fixture-password',
+                                                                  'permission':'view'})['ok'])
                 port = urlsplit(started['data']['url']).port
                 expected = dict(address='127.0.0.1',port=port,library_ids=['demo'])
                 self.assertEqual(started['data']['saved_config'], expected)
@@ -69,6 +71,11 @@ class LanQuickStartTests(unittest.TestCase):
                 conn = http.client.HTTPConnection('127.0.0.1',port,timeout=5)
                 try:
                     conn.request('POST','/api/login',json.dumps({'password':password}),
+                                 {'Origin':quick['data']['url'].rstrip('/'),'Content-Type':'application/json'})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 401)
+                    response.read()
+                    conn.request('POST','/api/login',json.dumps({'username':'reader','password':'reader-fixture-password'}),
                                  {'Origin':quick['data']['url'].rstrip('/'),'Content-Type':'application/json'})
                     self.assertEqual(conn.getresponse().status, 204)
                 finally:

@@ -22,8 +22,8 @@
   <section id="gate">
     <h1>打开媒体库</h1>
     <form id="login">
-      <label for="username">账号（可选）</label><input id="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="留空使用只读共享密码">
-      <label for="password">密码</label><input id="password" type="password" maxlength="128" autocomplete="current-password" required>
+      <label for="username">账号</label><input id="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="password">密码</label><input id="password" type="password" minlength="4" maxlength="128" autocomplete="current-password" required>
       <button>进入媒体库</button>
     </form>
   </section>
@@ -47,7 +47,6 @@
   <div class="immersive-top"><button id="feed-close" class="glass">返回首页</button><span class="feed-tools"><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
   <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
-  <div class="immersive-bottom"><h2 id="feed-title"></h2><input type="range" id="feed-seek" aria-label="播放进度" min="0" max="1000" value="0" disabled>
   <div id="feed-ratings" role="group" aria-label="视频评分" hidden>
     <button type="button" class="glass" data-score="0" aria-label="0 分，不再推荐" aria-pressed="false">0</button>
     <button type="button" class="glass" data-score="1" aria-label="1 分" aria-pressed="false">1</button>
@@ -56,6 +55,7 @@
     <button type="button" class="glass" data-score="4" aria-label="4 分" aria-pressed="false">4</button>
     <button type="button" class="glass" data-score="5" aria-label="5 分" aria-pressed="false">5</button>
   </div>
+  <div class="immersive-bottom"><h2 id="feed-title"></h2><input type="range" id="feed-seek" aria-label="播放进度" min="0" max="1000" value="0" disabled>
   <div class="feed-nav"><button id="feed-prev" class="glass">上一条</button><button id="feed-next" class="glass">下一条</button></div></div>
 </dialog>
 <dialog id="comic" class="immersive" aria-label="漫画阅读器">

@@ -73,6 +73,64 @@ class RandomFeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '已切换'):
             feed.play(initial['revision'], Mock())
 
+    def test_lookahead_keeps_the_current_selection_and_matches_the_next_four_steps(self):
+        for index in range(7):
+            self.add_local('Synthetic clip '+str(index), self.first)
+        feed = RandomFeed(self.store, self.libraries, [self.first['id']])
+        initial = feed.step('current')
+        warm = feed.upcoming()
+        self.assertEqual(len(warm), 4)
+        self.assertEqual(feed.step('current'), initial)
+        self.assertEqual([group[0].title for group in warm],
+                         [feed.step('next')['title'] for _ in range(4)])
+
+    def test_weighted_lookahead_stays_stable_without_moving_history(self):
+        videos = [self.add_local('Weighted clip '+str(index),self.first)[0] for index in range(6)]
+        self.store.video_ratings.set_score(self.first['id'],None,videos[0],None,5)
+        self.store.video_ratings.set_score(self.first['id'],None,videos[1],None,1)
+        feed = RandomFeed(self.store,self.libraries,[self.first['id']])
+        initial = feed.step('current')
+        warm = feed.upcoming()
+        self.assertEqual(len(warm),4)
+        self.assertEqual(feed.upcoming(),warm)
+        self.assertEqual(feed.step('current'),initial)
+        self.assertEqual([entry[0].title for entry in warm],
+                         [feed.step('next')['title'] for _ in range(4)])
+
+    def test_window_warms_only_approved_videos_reuses_and_revokes(self):
+        from local_video.services.random_window import RandomFeedBridge
+        for index in range(7):
+            self.add_local('Window clip '+str(index),self.first)
+        feed = RandomFeed(self.store,self.libraries,[self.first['id']])
+        playback = self.service._playback
+        shell = 'http://127.0.0.1:31587/index.html'
+        window = SimpleNamespace(get_current_url=lambda:shell)
+        bridge = RandomFeedBridge(feed,playback,window,shell,False,lambda a,b:a==b)
+        self.addCleanup(bridge.release)
+        def call(action,**payload):
+            response = bridge.call('random_feed_'+action,payload)
+            self.assertTrue(response['ok'],response)
+            return response['data']
+        current = call('step',direction='current')
+        self.assertEqual(call('preload',revision=current['revision']),[])
+        active = call('play',revision=current['revision'])
+        warmed = call('preload',revision=current['revision'])
+        self.assertEqual(len(warmed),4)
+        self.assertEqual(call('preload',revision='obsolete'),[])
+        new = call('step',direction='next')
+        self.assertIsNone(playback.session(active['token']))
+        next_ticket = call('play',revision=new['revision'])
+        self.assertEqual(next_ticket['token'],warmed[0]['token'])
+        rolling = call('preload',revision=new['revision'])
+        self.assertEqual([ticket['token'] for ticket in rolling[:3]],[ticket['token'] for ticket in warmed[1:]])
+        bridge.release()
+        self.assertTrue(all(playback.session(item['token']) is None for item in [next_ticket,*rolling]))
+        private = RandomFeedBridge(feed,playback,window,shell,True,lambda a,b:a==b)
+        self.addCleanup(private.release)
+        private.call('random_feed_play',{'revision':new['revision']})
+        self.assertEqual(private.call('random_feed_preload',{'revision':new['revision']}),
+                         {'ok':True,'data':[]})
+
     def test_fallback_copy_and_saved_selection(self):
         local, digest = self.add_local('备用副本', self.second)
         self.add_download('文件已移动', '123', self.first, digest)

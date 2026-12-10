@@ -25,9 +25,12 @@ try {
     window.ownerSaves = 0;
     const trashFixture = new URLSearchParams(location.search).has("trash");
     let trashConfigured = false;
+    let trashEmoji;
+    let trashCover;
+    window.trashFolderRequests = 0;
     let trashed = true;
     const trashStatus = () => trashFixture ? {
-      configured: trashConfigured, path: "C:/synthetic-trash", items: trashed ? [{
+      configured: trashConfigured, path: "C:/synthetic-trash", emoji:trashEmoji, cover:trashCover, items: trashed ? [{
         id:"synthetic", title:"合成弃用片段", library_id:"1", trashed_at:100, expires_at:9999999999, shared:false
       }] : [],
     } : null;
@@ -49,7 +52,13 @@ try {
         total:0, offset:0, busy:false,
       });
       if (action === "video_trash_status") return ok(trashStatus());
-      if (action === "video_trash_choose") { trashConfigured = true; return ok(trashStatus()); }
+      if (action === "video_trash_choose") { window.trashFolderRequests++; trashConfigured = true; return ok(trashStatus()); }
+      if (action === "video_trash_cover") {
+        trashEmoji = params.value || params.emoji || trashEmoji;
+        trashCover = params.kind === "image" ? {kind:"image",value:"fixture"} : null;
+        return ok(trashStatus());
+      }
+      if (action === "cover" && params.id === "__video_trash__") return ok("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==");
       if (action === "video_trash_restore") {
         if (params.id !== "synthetic") throw Error("incorrect item for restore");
         trashed = false;
@@ -176,14 +185,28 @@ try {
   assert.deepEqual(await page.evaluate(() => window.lanActions),
     ["lan_share_quick_start", "lan_share_stop", "lan_share_quick_start"]);
   await page.goto("http://127.0.0.1:" + port + "/?desktop=1&trash=1");
-  await page.getByRole("dialog", {name:"设置视频垃圾库"}).waitFor();
-  await page.getByRole("button", {name:"稍后设置"}).click();
   await page.getByRole("navigation").getByRole("button", {name:"媒体库", exact:true}).click();
-  await page.getByRole("button", {name:"垃圾库", exact:true}).click();
-  await page.getByRole("button", {name:"选择垃圾库文件夹"}).click();
+  const trashCard = page.locator("article.collection-card").filter({has:page.getByRole("button",{name:"进入垃圾库",exact:true})});
+  await trashCard.waitFor();
+  await trashCard.getByRole("button",{name:"垃圾库操作"}).click();
+  await trashCard.getByRole("button",{name:"更换封面"}).click();
+  await page.getByRole("dialog",{name:"媒体库封面"}).getByRole("button",{name:"导入本地图片"}).click();
+  await page.getByRole("dialog",{name:"媒体库封面"}).waitFor({state:"detached"});
+  await trashCard.getByRole("img",{name:"垃圾库封面"}).waitFor();
+  await trashCard.getByRole("button",{name:"进入垃圾库",exact:true}).click();
+  assert.equal(await page.getByRole("button",{name:"选择垃圾库文件夹"}).count(),0);
+  assert.equal(await page.getByRole("dialog",{name:"设置视频垃圾库"}).count(),0);
+  await page.getByRole("button",{name:"前往垃圾库设置"}).click();
+  const trashSettings = page.getByRole("region",{name:"垃圾库设置"});
+  await trashSettings.getByRole("button",{name:"选择垃圾库文件夹"}).click();
+  await trashSettings.getByText("C:/synthetic-trash",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:"共享 垃圾库"}).count(),0);
+  assert.equal(await page.evaluate(() => window.trashFolderRequests),1);
+  await page.getByRole("navigation").getByRole("button", {name:"媒体库", exact:true}).click();
+  await trashCard.getByRole("button",{name:"进入垃圾库",exact:true}).click();
   await page.getByRole("button", {name:"恢复 合成弃用片段"}).click();
   await page.getByText("垃圾库为空。", {exact:true}).waitFor();
-  console.log("PASS desktop settings spacing, shortcut and owner account; garbage-library prompt, configuration and restore");
+  console.log("PASS desktop settings spacing, shortcut and owner account; garbage-library card, custom cover, settings-only configuration and restore");
 } finally {
   await browser?.close();
   await server.close();

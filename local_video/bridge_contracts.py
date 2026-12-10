@@ -52,6 +52,7 @@ SETTING_FIELDS['x_scan_account_ids']=X_SCAN_ACCOUNTS
 RANDOM_FEED_ACTIONS={
     'random_feed_step':dict(direction=Field(str,required=True,max_length=8)),
     'random_feed_play':dict(revision=Field(str,required=True,max_length=64)),
+    'random_feed_preload':dict(revision=Field(str,required=True,max_length=64)),
     'random_feed_rate':dict(revision=Field(str,required=True,max_length=64),score=JOB),
     'random_feed_restore':dict(id=ID),
     'video_close':dict(token=Field(str,required=True,max_length=64)),
@@ -89,8 +90,9 @@ ACTIONS={
         password=Field(str,max_length=128), permission=Field(str,required=True,max_length=8)),
     'lan_rating_account_delete':dict(username=Field(str,required=True,max_length=32)),
     'video_trash_status':{}, 'video_trash_choose':{}, 'video_trash_restore':dict(id=ID),
+    'video_trash_cover':dict(kind=ID,value=S,emoji=S),
     'lan_share_start':dict(address=ID, port=JOB, library_ids=IDS,
-                           password=Field(str,required=True,max_length=128)),
+                           password=Field(str,max_length=128)),
     'credentials':dict(auth_token=S,ct0=S,proxy=S),'import_legacy':{},'choose_folder':{},
     'x_account_save':dict(id=OPT,username=ID,auth_token=S,ct0=S),
     'x_account_select':dict(id=ID),'x_account_remove':dict(id=ID),

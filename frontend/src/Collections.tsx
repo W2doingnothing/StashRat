@@ -262,9 +262,9 @@ function libraryCounts(l: Library) {
     (l.comic_count ? ` · ${l.comic_count} 本漫画` : "");
 }
 
-function PosterCard({ library: l, enter, edit, scan, capacity, scanning }: {
+function PosterCard({ library: l, enter, edit, scan, capacity, scanning, special }: {
   library: Library; enter: () => void; edit: () => void; scan?: () => void;
-  capacity: () => void; scanning: boolean;
+  capacity?: () => void; scanning: boolean; special?: boolean;
 }) {
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -292,19 +292,19 @@ function PosterCard({ library: l, enter, edit, scan, capacity, scanning }: {
           </button>
         </div>
         <div className="poster-meta">
-          <span>{scanning ? "扫描中…" : libraryCounts(l)}</span>
-          <button className="poster-space" type="button" onClick={capacity} data-low={low}>
+          <span>{special ? `待恢复 ${l.video_count ?? 0} 个视频` : scanning ? "扫描中…" : libraryCounts(l)}</span>
+          {capacity && <button className="poster-space" type="button" onClick={capacity} data-low={low}>
             {low && "空间紧张 · "}{label}
-          </button>
+          </button>}
         </div>
-        <button className="poster-meter" type="button" aria-label={l.name + "容量详情"} onClick={capacity} data-low={low}>
+        {capacity && <button className="poster-meter" type="button" aria-label={l.name + "容量详情"} onClick={capacity} data-low={low}>
           <span><i style={{width: known ? Math.min(100, 100 * used / max) + "%" : "0%"}} /></span>
-        </button>
+        </button>}
       </div>
       <div id={menuId} ref={menu} popover="auto" className="poster-menu">
         {scan && <button disabled={!l.online || scanning} onClick={() => choose(scan)}>{scanning ? "扫描中…" : "扫描新增"}</button>}
-        <button onClick={() => choose(edit)}>编辑信息</button>
-        <button onClick={() => choose(capacity)}>容量详情</button>
+        <button onClick={() => choose(edit)}>{special ? "更换封面" : "编辑信息"}</button>
+        {capacity && <button onClick={() => choose(capacity)}>容量详情</button>}
       </div>
     </article>
   );
@@ -315,7 +315,7 @@ export function Collections({
   onEnter,
   onAdd,
   action,
-  onScan,
+  onScan, special,
 }: {
   studio?: boolean;
   libraryPage?: boolean;
@@ -326,6 +326,8 @@ export function Collections({
   onAdd: () => void;
   action: Action;
   onScan?: (library: Library) => void;
+  special?: {library: Library; enter: () => void;
+    cover: (kind: string, values: {value?:string; emoji?:string}) => Promise<boolean>; error: string};
 }) {
   const [editing, setEditing] = useState<Library | null>(null),
     [emoji, setEmoji] = useState("📁");
@@ -334,6 +336,13 @@ export function Collections({
   const capacityLibrary = libraries.find(l => l.id === capacityId);
   const posterPage = studio && libraryPage;
   const [view, setView] = useState<"cards" | "list">("cards");
+  const openCover = (target: Library) => {
+    setEditing(target);
+    setEmoji(target.emoji || (target.cover?.kind === "emoji" ? target.cover.value : "📁"));
+  };
+  const applyCover = (target: Library, kind: string, values: {value?:string; emoji?:string} = {}) =>
+    special?.library.id === target.id ? special.cover(kind, values)
+      : action("library_cover", {id:target.id,kind,...values});
   return (
     <section className="collections-panel" aria-label="我的媒体库">
       <div className={"collections-heading" + (posterPage ? " poster-heading" : "")}>
@@ -396,6 +405,23 @@ export function Collections({
             </div>
           </article>
         ))}
+        {special && (studio && view === "cards" ?
+          <PosterCard library={special.library} enter={special.enter}
+            edit={() => openCover(special.library)} scanning={false} special /> :
+          <article className="collection-card">
+            <div className="collection-entry">
+              <LibraryCover library={special.library} />
+              <h3><button type="button" className="library-enter" aria-label={"进入" + special.library.name} onClick={special.enter}>
+                <span aria-hidden="true">{special.library.emoji}</span> {special.library.name} <ChevronRight size={15} aria-hidden="true" />
+              </button></h3>
+            </div>
+            <p>待恢复 {special.library.video_count ?? 0} 个视频</p>
+            <div className="collection-card-actions">
+              <Button variant="outline" size="sm" aria-label={"封面 " + special.library.name} onClick={() => openCover(special.library)}>
+                <ImagePlus size={15} aria-hidden="true" /><span>更换封面</span>
+              </Button>
+            </div>
+          </article>)}
       </div>
       {capacityLibrary && <Modal open title={capacityLibrary.name + " · 容量详情"} onClose={() => setCapacityId(null)}>
         <LibraryCapacity library={capacityLibrary} />
@@ -408,17 +434,12 @@ export function Collections({
           <div className="cover-editor">
             <LibraryCover library={{ ...editing, emoji }} />
             <EmojiPicker value={emoji} onChange={setEmoji} />
+            {special?.library.id === editing.id && special.error && <p role="alert">{special.error}</p>}
             <div className="cover-actions">
               <Button
                 disabled={!validEmoji(emoji)}
                 onClick={async () => {
-                  if (
-                    await action("library_cover", {
-                      id: editing.id,
-                      kind: "identity",
-                      value: emoji.trim(),
-                    })
-                  )
+                  if (await applyCover(editing, "identity", {value: emoji.trim()}))
                     setEditing(null);
                 }}
               >
@@ -428,13 +449,7 @@ export function Collections({
                 variant="outline"
                 disabled={!validEmoji(emoji)}
                 onClick={async () => {
-                  if (
-                    await action("library_cover", {
-                      id: editing.id,
-                      kind: "image",
-                      emoji: emoji.trim(),
-                    })
-                  )
+                  if (await applyCover(editing, "image", {emoji: emoji.trim()}))
                     setEditing(null);
                 }}
               >
@@ -443,12 +458,7 @@ export function Collections({
               <Button
                 variant="outline"
                 onClick={async () => {
-                  if (
-                    await action("library_cover", {
-                      id: editing.id,
-                      kind: "reset",
-                    })
-                  )
+                  if (await applyCover(editing, "reset"))
                     setEditing(null);
                 }}
               >

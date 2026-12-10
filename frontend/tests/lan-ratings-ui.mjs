@@ -46,6 +46,7 @@ try {
     return route.fulfill({status:404});
   });
   await page.goto(origin);
+  await page.locator("#username").fill("reader");
   await page.locator("#password").fill("fixture-pass");
   await page.locator("#login button").tap();
   await page.locator("#open-feed").tap();
@@ -58,6 +59,12 @@ try {
   await page.locator("#login button").tap();
   await page.locator("#open-feed").tap();
   await page.locator('#feed-ratings [data-score="3"][aria-pressed="true"]').waitFor();
+  const scoreOne=await page.locator('#feed-ratings [data-score="1"]').boundingBox();
+  const scoreFive=await page.locator('#feed-ratings [data-score="5"]').boundingBox();
+  assert.ok(scoreOne.x>300&&Math.abs(scoreOne.x-scoreFive.x)<1&&scoreOne.y<scoreFive.y);
+  await page.locator("#feed-clean-toggle").tap();
+  assert.equal(await page.locator("#feed-ratings").isVisible(),false);
+  await page.locator("#feed-clean-toggle").tap();
   await page.locator('#feed-ratings [data-score="5"]').tap();
   await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
   await page.locator("#feed-next").tap();

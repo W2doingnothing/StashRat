@@ -199,9 +199,15 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
 .message-source { color: var(--muted); font-size: var(--message-source-size); }
 
 /* Rating controls are separate from the gesture stage. */
-#feed-ratings { display:flex; flex-wrap:wrap; justify-content:center; gap:var(--lan-shell-gap); }
+#feed-ratings {
+  position:absolute; inset-inline-end:max(var(--lan-shell-gap),env(safe-area-inset-right));
+  inset-block-start:50%; transform:translateY(-50%); z-index:var(--lan-feed-controls-layer);
+  display:flex; flex-direction:column; gap:var(--lan-shell-gap);
+  max-block-size:var(--lan-feed-rating-max-height); overflow:auto;
+}
+#feed.clean #feed-ratings,#feed.guest-feed #feed-ratings { display:none; }
 #feed-ratings button { min-width:var(--lan-feed-rating-touch-size); padding-inline:var(--lan-shell-gap); }
 #feed-ratings button[aria-pressed="true"] { color:var(--ground); background:var(--accent); border-color:var(--accent); }
-:root { --lan-feed-rating-touch-size:44px; }
+:root { --lan-feed-rating-touch-size:44px; --lan-feed-rating-max-height:60dvh; --lan-feed-controls-layer:2; }
 
 #feed.guest-feed.clean #feed-close { display:inline-block; }
