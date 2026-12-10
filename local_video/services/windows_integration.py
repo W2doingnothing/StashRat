@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Windows per-user startup and native notification-area controls."""
+import ctypes
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,13 +11,61 @@ from threading import Thread
 STARTUP_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
 
 
-def startup_command():
+def startup_arguments():
     executable = Path(sys.executable).resolve()
     if getattr(sys, 'frozen', False):
-        return subprocess.list2cmdline([str(executable)])
+        return [str(executable)]
     script = Path(__file__).resolve().parents[2] / 'launch_local_video.py'
     quiet = executable.with_name('pythonw.exe')
-    return subprocess.list2cmdline([str(quiet if quiet.is_file() else executable), str(script)])
+    return [str(quiet if quiet.is_file() else executable), str(script)]
+
+
+def startup_command():
+    return subprocess.list2cmdline(startup_arguments())
+
+
+def launch_replacement(home):
+    env = os.environ.copy()
+    if getattr(sys, 'frozen', False):
+        # Tell the PyInstaller bootloader this process will outlive its parent.
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    subprocess.Popen([*startup_arguments(), '--show-main-window'], cwd=home, env=env,
+                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+def set_taskbar_identity():
+    from ctypes import wintypes
+    setter = ctypes.WinDLL('shell32').SetCurrentProcessExplicitAppUserModelID
+    setter.argtypes = (wintypes.LPCWSTR,)
+    setter.restype = ctypes.c_long
+    identity = 'StashRat.Desktop' if getattr(sys, 'frozen', False) else 'StashRat.Development'
+    return setter(identity) == 0
+
+
+def configure_taskbar_restart(window, home, icon_path):
+    from System import Action
+    installed = False
+
+    def apply():
+        nonlocal installed
+        import clr
+        clr.AddReference('PresentationFramework, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+        from System.Windows.Shell import JumpList, JumpTask
+
+        command = startup_arguments()
+        task = JumpTask()
+        task.Title = '重启 StashRat'
+        task.ApplicationPath = command[0]
+        task.Arguments = subprocess.list2cmdline([*command[1:], '--restart'])
+        task.WorkingDirectory = str(home)
+        task.IconResourcePath = str(icon_path)
+        menu = JumpList()
+        menu.JumpItems.Add(task)
+        menu.Apply()
+        installed = menu.JumpItems.Count == 1
+
+    window.native.Invoke(Action(apply))
+    return installed
 
 
 def set_startup(enabled):
@@ -36,6 +86,8 @@ class DesktopTray:
         self.icon = None
         self.exiting = False
         self.exit_timer = None
+        self.restart_requested = False
+        self.restart_after_close = False
 
     def setup(self):
         from System import Action
@@ -53,6 +105,7 @@ class DesktopTray:
             for title, callback in (('打开 StashRat', self.show),
                                     ('暂停全部下载', lambda: self._background(self.service.pause_all_downloads)),
                                     ('继续下载', lambda: self._background(self.service.continue_downloads)),
+                                    ('重启 StashRat', self.restart),
                                     ('退出', self.exit)):
                 menu.Items.Add(title).Click += lambda sender, event, run=callback: run()
             icon.DoubleClick += lambda sender, event: self.show()
@@ -112,14 +165,19 @@ class DesktopTray:
             self.icon.Icon.Dispose()
             self.icon.Dispose()
             self.icon = None
+        self.restart_after_close = self.restart_requested
         return True
 
-    def exit(self):
+    def restart(self):
+        self.exit(restart=True)
+
+    def exit(self, *, restart=False):
         if self.exiting:
             return
         from System.Windows.Forms import Timer
 
         self.exiting = True
+        self.restart_requested = restart
         self.exit_timer = Timer()
         self.exit_timer.Interval = 500
         self.exit_timer.Tick += lambda sender, event: self.window.native.Close()
