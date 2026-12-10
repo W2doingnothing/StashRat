@@ -38,7 +38,7 @@ _STORAGE_WRITES = frozenset({
     'start', 'x_likes_retry', 'organize', 'removal_start', 'removal_retry',
     'library_add', 'library_update', 'library_remove',
     'local_import_start', 'local_import_retry', 'local_file_manage',
-    'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
+    'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update', 'duplicates_recycle',
     'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending',
 })
 
@@ -123,6 +123,8 @@ class DesktopService:
             'duplicates_start': self._duplicates.start, 'duplicates_status': self._duplicates.status,
             'duplicates_cancel': self._duplicates.cancel, 'duplicates_pause': self._duplicates.pause,
             'duplicates_resume': self._duplicates.resume, 'duplicates_open_folder': self._duplicates.open_folder,
+            'duplicates_preview': self._duplicates.preview, 'duplicates_play': self._play_duplicate,
+            'duplicates_recycle': self._recycle_duplicates,
             'resources': self._queries.resources,
             'resource_overview': lambda p: self._queries.resources(p, overview=True),
             'overview_random': lambda p: random_media(self._store, self._libraries, self._groups,
@@ -223,7 +225,7 @@ class DesktopService:
             if action in ('bootstrap', 'snapshot', 'library_cards', 'resources', 'resource_overview', 'library_refresh',
                           'preview', 'avatar', 'cover',
                           'overview_random', 'overview_downloads', 'saved_image',
-                          'local_media_preview', 'local_comic_page', 'library_migration_plan',
+                          'local_media_preview', 'local_comic_page', 'duplicates_preview', 'library_migration_plan',
                           'library_migration_status') or (
                               isinstance(action, str) and action.startswith('tg_') and action not in _STORAGE_WRITES):
                 data = self._dispatch(action, payload)
@@ -427,6 +429,21 @@ class DesktopService:
         self._media.clear(p)
         self._local.clear_previews()
         return True
+
+    def _play_duplicate(self, p):
+        if self._window is None:
+            raise ValueError('仅支持从桌面媒体库播放')
+        path, signature = self._duplicates.video_path(p)
+        return self._playback.issue_path(path, signature[2], signature[:4], self._window.real_url or '')
+
+    def _recycle_duplicates(self, p):
+        if (self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
+                or self._telegram._queue.busy()):
+            raise ValueError('媒体库正在写入，请等当前任务结束后再去重')
+        result = self._duplicates.recycle(p)
+        if result['recycled']:
+            self._runtime.emit({'type':'changed'})
+        return result
 
     def _open_video(self, p):
         if self._window is None:

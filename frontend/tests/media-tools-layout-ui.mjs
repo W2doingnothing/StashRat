@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const server = await createServer({
+  root: fileURLToPath(new URL("../", import.meta.url)),
+  server: { host: "127.0.0.1", port: 0 },
+});
+await server.listen();
+let browser;
+try {
+  browser = await chromium.launch({ channel: "msedge", headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(() => {
+    const library = { id: "fixture", name: "Fixture", path: "C:/test", online: true, default: true, quota_bytes: 0 };
+    const ok = data => ({ ok: true, data });
+    window.pywebview = { api: { async call(action) {
+      if (action === "bootstrap" || action === "snapshot") return ok({
+        version: "fixture", settings: { theme: "light", accent: "#397863", interface_style: "studio" },
+        libraries: [library], default_library: library.id, has_credentials: true, credential_error: "",
+        tasks: [], counts: { all: 0, completed: 0, pending: 0, ignored: 0 },
+        total: 0, offset: 0, busy: false,
+      });
+      if (action === "poll") return ok({ events: [], busy: false });
+      if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
+      return ok(null);
+    } } };
+  });
+  const port = server.httpServer.address().port;
+  await page.goto("http://127.0.0.1:" + port + "/?desktop=1");
+  await page.getByRole("button", { name: "媒体工具", exact: true }).click();
+  const migration = page.getByRole("button", { name: "媒体库迁移", exact: true });
+  const duplicate = page.getByRole("button", { name: "重复文件", exact: true });
+  const preview = page.getByRole("heading", { name: "预览缓存", exact: true }).locator("..");
+  await preview.waitFor();
+  const token = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")));
+  const bounds = async () => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return Promise.all([migration.boundingBox(), duplicate.boundingBox(), preview.boundingBox()]);
+  };
+  const same = (left, right) => assert.ok(Math.abs(left - right) < 1, left + " should equal " + right);
+  {
+    const [a, b, c] = await bounds();
+    same(a.y, b.y);
+    same(b.x - (a.x + a.width), token);
+    same(c.y - Math.max(a.y + a.height, b.y + b.height), token);
+    same(c.x, a.x);
+    same(c.x + c.width, b.x + b.width);
+  }
+  await page.setViewportSize({ width: 700, height: 900 });
+  {
+    const [a, b, c] = await bounds();
+    same(a.x, b.x);
+    same(a.width, b.width);
+    same(b.y - (a.y + a.height), token);
+    same(c.y - (b.y + b.height), token);
+    same(c.x, a.x);
+    same(c.width, a.width);
+  }
+  console.log("PASS media-tool entries sit side by side on wide screens and stack with standard gaps on narrow screens");
+} finally {
+  await browser?.close();
+  await server.close();
+}

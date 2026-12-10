@@ -251,15 +251,21 @@ class PlaybackService:
         return path,row['bytes'],None
 
     def issue(self, p, shell_url):
-        shell = urlsplit(shell_url)
-        if (shell.scheme != 'http' or shell.hostname not in ('127.0.0.1','localhost') or not shell.port
-                or shell.path != '/index.html' or shell.username is not None):
-            raise ValueError('仅支持从桌面媒体库播放')
         source = p['source']
         if source not in ('local','x') or (source == 'x' and 'location_id' in p):
             raise ValueError('视频来源无效')
         try:
             path,size,known = self._local_path(p) if source == 'local' else self._saved_path(p)
+        except OSError:
+            raise ValueError('视频文件不可用') from None
+        return self.issue_path(path, size, known, shell_url)
+
+    def issue_path(self, path, size, known, shell_url):
+        shell = urlsplit(shell_url)
+        if (shell.scheme != 'http' or shell.hostname not in ('127.0.0.1','localhost') or not shell.port
+                or shell.path != '/index.html' or shell.username is not None):
+            raise ValueError('仅支持从桌面媒体库播放')
+        try:
             if not path.is_absolute() or selected_path(path) != path:
                 raise ValueError('视频路径已改变')
             mime = VIDEO_TYPES.get(path.suffix.lower())

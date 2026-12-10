@@ -3,7 +3,7 @@ import {
   type ReactNode,
 } from "react";
 import type Artplayer from "artplayer";
-import { call } from "./api";
+import { call, loopbackUrl } from "./api";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { configurePlaybackAudio, waitForVolumeWrite, type PlaybackAudio } from "./playbackAudio";
@@ -59,15 +59,6 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
 function release(token: string) {
   void call("video_close", { token }).catch(() => {});
-}
-
-function loopbackUrl(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
-      url.username || url.password) {
-    throw Error("本地播放地址不可用");
-  }
-  return url.href;
 }
 
 function PlaybackDialog({ target, close }: { target: Target; close: () => void }) {
