@@ -58,7 +58,8 @@ class LanShareTest(unittest.TestCase):
 
     def test_default_off_and_streaming(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'sample.mp4'
+            # Match the real catalog: return a canonical path even if TEMP is a junction.
+            path = Path(tmp).resolve(strict=True) / 'sample.mp4'
             path.write_bytes(b'0123456789')
             class Catalog:
                 def libraries(self):
@@ -115,8 +116,8 @@ class LanShareTest(unittest.TestCase):
             self.assertEqual(request('GET',thumb+'?download=1',auth)[0],404)
 
             self.assertEqual(request('GET',url)[0], 401)
-            self.assertEqual(request('GET',url,{**auth,'Range':'bytes=2-5'})[2], b'2345')
-            self.assertEqual(request('GET',url,{**auth,'Range':'bytes=2-5'})[0], 206)
+            code, headers, data = request('GET',url,{**auth,'Range':'bytes=2-5'})
+            self.assertEqual((code, headers.get('Content-Range'), data), (206, 'bytes 2-5/10', b'2345'))
             self.assertEqual(request('GET',url,{**auth,'Range':'bytes=99-'})[0], 416)
             self.assertEqual(request('GET',url+'?download=1',auth)[0], 404)
             self.assertEqual(request('GET','/api/overview')[0],401)
