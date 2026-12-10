@@ -130,6 +130,9 @@ def package():
     for name in ('start-local-video.cmd', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE',
                  'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(ROOT / name, stage / name)
+    (stage / 'docs').mkdir()
+    for name in ('lan-sharing.md', 'lan-https.md'):
+        shutil.copy2(ROOT / 'docs' / name, stage / 'docs' / name)
     shutil.copytree(ROOT / 'third-party-licenses', stage / 'third-party-licenses')
     shutil.copy2(built / 'build-info.json', stage / 'build-info.json')
     zip_tree(stage, out / f'{RELEASE_NAME}-windows-x64.zip', f'{RELEASE_NAME}/')

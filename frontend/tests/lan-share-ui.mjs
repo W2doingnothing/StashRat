@@ -223,7 +223,7 @@ finally:
   assert.equal(dimensions.height,844);
   const feedMedia = page.locator("#feed-video");
   await page.waitForFunction(() => !document.querySelector("#feed-video").paused);
-  const tapVideo = () => page.touchscreen.tap(190,330);
+  const tapVideo = (x=190) => page.touchscreen.tap(x,330);
   await tapVideo();
   await page.waitForFunction(() => document.querySelector("#feed-video").paused);
   await feedMedia.evaluate(video => { video.currentTime=2; });
@@ -232,11 +232,12 @@ finally:
   await tapVideo();
   await page.waitForFunction(() => Math.abs(document.querySelector("#feed-video").currentTime-7)<.4, null, {timeout:3000});
   assert.equal(await feedMedia.evaluate(video=>video.paused),true);
-  await tapVideo();
-  await tapVideo();
-  await tapVideo();
+  await page.waitForTimeout(310); // A separate gesture, not the trailing tap of the first double.
+  await tapVideo(65);
+  await tapVideo(65);
   await page.waitForFunction(() => Math.abs(document.querySelector("#feed-video").currentTime-2)<.4, null, {timeout:3000});
   assert.equal(await feedMedia.evaluate(video=>video.paused),true);
+  await page.waitForTimeout(310);
   await tapVideo();
   await page.waitForFunction(() => !document.querySelector("#feed-video").paused);
   const cdp = await page.context().newCDPSession(page);

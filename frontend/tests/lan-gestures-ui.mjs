@@ -55,6 +55,33 @@ try {
   await page.waitForFunction(()=>window.warmClips.has('/fixture/4'));
   assert.deepEqual(await page.evaluate(()=>Array.from(window.warmClips.keys()).slice(0,4)),
     ['/fixture/1','/fixture/2','/fixture/3','/fixture/4']);
+  const taps=async(x,count)=>{
+    await page.locator("#feed-stage").evaluate((stage,{x,count})=>{
+      const bounds=stage.getBoundingClientRect();
+      for(let detail=1;detail<=count;detail++)stage.dispatchEvent(new MouseEvent("click",{
+        bubbles:true,detail,clientX:bounds.left+bounds.width*x,clientY:bounds.top+bounds.height*0.5,
+      }));
+    },{x,count});
+  };
+  const feedVideo=page.locator("#feed-video");
+  const time=()=>feedVideo.evaluate(video=>video.currentTime);
+  const paused=()=>feedVideo.evaluate(video=>video.paused);
+  await feedVideo.evaluate(video=>{video.currentTime=30;});
+  await taps(0.2,2);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").currentTime===25,null,{timeout:1500});
+  await page.waitForTimeout(305);
+  await taps(0.5,3);
+  await page.waitForTimeout(305);
+  assert.equal(await time(),30,"left rewinds and the center advances only once, even if tapped three times");
+  assert.equal(await paused(),false,"an extra third tap must not pause playback");
+  await taps(0.88,2);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").currentTime===35,null,{timeout:1500});
+  await page.waitForTimeout(305);
+  await taps(0.4,1);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").paused);
+  await taps(0.4,1);
+  await page.waitForFunction(()=>!document.querySelector("#feed-video").paused);
+  await feedVideo.evaluate(video=>{video.currentTime=0;});
   const cdp=await page.context().newCDPSession(page);
   const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
   const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);

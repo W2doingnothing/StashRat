@@ -266,6 +266,8 @@ const FEED_LOAD_TIMEOUT_MS=8000, FEED_WAIT_NOTICE_MS=250;
 let playlist=[], current=-1, busyFeed=false, feedGeneration=0, muted=true;
 let batchPending, batchAbort, stepAbort;
 const warmVideos=new Map();
+const triedWarmVideos=new WeakSet();
+let warmProbe;
 let ratingPermission='view', ratingBusy=false, ratingChecks=false, ratingRevision=0;
 const ratingButtons=[...$('feed-ratings').querySelectorAll('button')];
 const ratingTicket=item=>item.url.split('/').at(-1);
@@ -363,6 +365,7 @@ function clearWarmVideos(remove=()=>true){
   for(const [item,media] of warmVideos){
     if(!remove(item))continue;
     warmVideos.delete(item);
+    if(warmProbe?.media===media)warmProbe.controller.abort();
     releasePreview(media);
     media.remove();
   }
@@ -380,7 +383,7 @@ function warmClip(item, priority){
     media.addEventListener('canplay',advance,{once:true});
     media.addEventListener('error',advance,{once:true});
     media.src=item.url;
-  }else if(priority&&media.preload!=='auto'){
+  }else if(priority&&!clipReady(media)&&media.preload!=='auto'){
     media.preload='auto';
   }
   return media;
@@ -393,8 +396,27 @@ function warmNext() {
   for(const item of targets){
     const media=warmClip(item,priority);
     // Advance preload priority when the nearer clip has started buffering, not merely when it has metadata.
+    if(priority&&!media.error&&!clipReady(media))primeNextVideo(media);
     priority=priority&&(Boolean(media.error)||clipReady(media));
   }
+}
+function primeNextVideo(media){
+  // Keep capacity for the current clip and start only one real preload at a time.
+  if(warmProbe||triedWarmVideos.has(media)||video.paused||!clipReady(video))return;
+  const controller=new AbortController();
+  const probe={controller,media};
+  warmProbe=probe;
+  triedWarmVideos.add(media);
+  const timeout=setTimeout(()=>controller.abort(),FEED_LOAD_TIMEOUT_MS);
+  void waitForClip(media,controller.signal).then(result=>{
+    // Retain the startup buffer without asking for the full remaining file.
+    if(result==='ready')media.preload='metadata';
+  }).finally(()=>{
+    clearTimeout(timeout);
+    if(warmProbe!==probe)return;
+    warmProbe=undefined;
+    warmNext();
+  });
 }
 async function reviewQueuedClip(item, signal){
   if(!ratingChecks)return 'ready';
@@ -595,7 +617,10 @@ async function stepFeed(direction){
       if(!item)break;
       const media=warmClip(item,true);
       let result=await reviewQueuedClip(item,signal);
-      if(result==='ready')result=await waitForClip(media,signal);
+      if(result==='ready'){
+        warmProbe?.controller.abort();
+        result=await waitForClip(media,signal);
+      }
       if(!valid())return;
       if(signal.aborted){clearWarmVideos(entry=>entry===item);break;}
       if(result==='ready'){
@@ -658,37 +683,41 @@ $('feed-next').onclick=()=>stepFeed(1);
 $('feed-mute').onclick=()=>{muted=!muted;video.muted=muted;syncVideo();};
 const FEED_TAP_WINDOW_MS=280;
 const FEED_TAP_SEEK_SECONDS=5;
-let feedTapCount=0, feedTapTimer;
+const FEED_TAP_BACK_ZONE_RATIO=1/3;
+let feedTapTimer, feedTapQuietUntil=0;
 function toggleFeedPlayback(){
   if(video.paused){feedStatus('');void video.play().catch(()=>{});}
   else video.pause();
 }
 function clearFeedTaps(){
-  clearTimeout(feedTapTimer); feedTapTimer=undefined; feedTapCount=0;
-}
-function finishFeedTaps(){
-  const taps=feedTapCount;
-  clearFeedTaps();
-  if(!feed.open||moving||busyFeed||current<0)return;
-  if(taps===1){toggleFeedPlayback();return;}
-  const duration=maxSeek();
-  if(duration){
-    const offset=taps===2?FEED_TAP_SEEK_SECONDS:-FEED_TAP_SEEK_SECONDS;
-    video.currentTime=Math.min(duration,Math.max(0,video.currentTime+offset));
-  }
+  clearTimeout(feedTapTimer);feedTapTimer=undefined;feedTapQuietUntil=0;
 }
 feedStage.onclick=event=>{
-  if(performance.now()<ignoreClickUntil||moving||busyFeed||current<0)return;
+  const now=performance.now();
+  if(now<ignoreClickUntil||moving||busyFeed||current<0)return;
   if(event.detail===0){clearFeedTaps();toggleFeedPlayback();return;} // Keyboard and assistive activation.
-  clearTimeout(feedTapTimer);
-  if(++feedTapCount===3)finishFeedTaps();
-  else feedTapTimer=setTimeout(finishFeedTaps,FEED_TAP_WINDOW_MS);
+  if(now<feedTapQuietUntil)return;
+  if(feedTapTimer!==undefined){
+    clearFeedTaps();
+    feedTapQuietUntil=now+FEED_TAP_WINDOW_MS;
+    const duration=maxSeek();
+    if(!duration)return;
+    const bounds=feedStage.getBoundingClientRect();
+    const rewind=event.clientX-bounds.left<bounds.width*FEED_TAP_BACK_ZONE_RATIO;
+    const offset=rewind?-FEED_TAP_SEEK_SECONDS:FEED_TAP_SEEK_SECONDS;
+    video.currentTime=Math.min(duration,Math.max(0,video.currentTime+offset));
+    return;
+  }
+  feedTapTimer=setTimeout(()=>{
+    clearFeedTaps();
+    if(feed.open&&!moving&&!busyFeed&&current>=0)toggleFeedPlayback();
+  },FEED_TAP_WINDOW_MS);
 };
 function bindFeedVideo(media){
   const active=()=>media===video&&feed.open;
   for(const event of ['timeupdate','durationchange','loadedmetadata','progress','play','pause'])
     media.addEventListener(event,()=>{if(active())syncVideo();});
-  media.addEventListener('loadedmetadata',()=>{if(active())warmNext();});
+  for(const event of ['loadedmetadata','canplay'])media.addEventListener(event,()=>{if(active())warmNext();});
   media.addEventListener('playing',()=>{if(active()){feedStatus('');warmNext();}});
   media.addEventListener('error',()=>{
     if(active()&&media.getAttribute('src'))feedStatus('浏览器无法播放这条视频。可以滑到下一条。');

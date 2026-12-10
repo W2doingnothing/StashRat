@@ -17,6 +17,10 @@ libraries-initialized
 webview/
 *.pem
 *.key
+lan-https-private/
+lan-https-trust/
+lan-share-password.json
+lan-share-rating-accounts.json
 # Media, completion receipts and checkpoints
 downloads/
 集中视频/

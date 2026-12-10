@@ -30,11 +30,15 @@ def main():
             with Image.open(stream) as image:
                 image.load()
         from .security import protect, unprotect
+        from .services.lan_https import prepare_https
+        with tempfile.TemporaryDirectory() as folder:
+            _, trust = prepare_https(Path(folder), '127.0.0.1')
+            assert all(Path(path).is_file() for path in trust.values())
         from . import __version__
         assert unprotect(protect(b'local-self-check')) == b'local-self-check'
         assert find('https://x.com/example/status/123') is not None
         assert aes.cryptg is not None, 'Telegram native cipher is missing'
-        Path(args.self_check).write_text(json.dumps({'version': __version__, 'gallery_dl': version.__version__, 'socks': True, 'dpapi': True, 'telegram_native_crypto': True, 'pillow_formats': ['JPEG','PNG','WEBP']}, indent=2), encoding='utf8')
+        Path(args.self_check).write_text(json.dumps({'version': __version__, 'gallery_dl': version.__version__, 'socks': True, 'dpapi': True, 'lan_https': True, 'telegram_native_crypto': True, 'pillow_formats': ['JPEG','PNG','WEBP']}, indent=2), encoding='utf8')
         return 0
     if args.smoke_gui:
         diagnostic = Path(args.smoke_gui)

@@ -13,7 +13,7 @@ function gate(){
   const promise=new Promise(resolve=>{release=resolve;});
   return {promise,release};
 }
-const bytes=gate(), rating=gate(), batch=gate();
+const bytes=gate(), rating=gate(), batch=gate(), prime=gate();
 try{
   const generator=await browser.newPage();
   const data=Buffer.from(await generator.evaluate(async()=>{
@@ -39,6 +39,17 @@ try{
   let batchCount=0, nextDownload=false, nextCheck=false, refuseSecond=false;
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   page.setDefaultTimeout(8000);
+  // Simulate a mobile browser that won't buffer a startup frame on a passive preload.
+  let primeCalls=0;
+  await page.exposeFunction("reportNextPrime",()=>{primeCalls++;prime.release();});
+  await page.addInitScript(()=>{
+    const play=HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play=function(){
+      if(this.getAttribute("src")==="/media/second"&&this.id!=="feed-video" && this.isConnected
+          && this.muted && this.playsInline)void window.reportNextPrime();
+      return play.call(this);
+    };
+  });
   function items(ids){
     return {permission:"view",rating_checks:true,items:ids.map(id=>({id,title:id,kind:"video",url:"/media/"+id}))};
   }
@@ -66,7 +77,7 @@ try{
       }
       return route.fulfill({json:{permission:"view",excluded:false}});
     }
-    if(path==="/media/second"){nextDownload=true;await bytes.promise;}
+    if(path==="/media/second"){await prime.promise;nextDownload=true;await bytes.promise;}
     if(path==="/media/broken")return route.fulfill({body:"not a video",contentType:"video/webm"});
     if(path.startsWith("/media/")){
       const headers={"Accept-Ranges":"bytes"};
@@ -100,7 +111,8 @@ try{
   },id);
   await playing("first");
   for(let tick=0;!nextDownload&&tick<80;tick++)await new Promise(resolve=>setTimeout(resolve,10));
-  assert.ok(nextDownload,"the next video's network request should start before the swipe");
+  assert.equal(primeCalls,1,"prepare the next mobile video in the background without waiting for a swipe");
+  assert.ok(nextDownload,"the next video should request actual media, not only metadata, before the swipe");
   await swipe();
   await expectCheck();
   assert.deepEqual(await rendered(),{src:"/media/first",paused:false,offset:-230},
@@ -128,7 +140,20 @@ try{
   refuseSecond=false;
   await swipe(-1);
   await playing("second");
-  console.log("PASS LAN feed handoff: slow access check, real video buffering, delayed next batch, corrupt clip, and retry");
+  // With the same mobile restriction but a responsive connection, the next
+  // clip should be ready and paused before a gesture, not playing behind it.
+  batchCount=0;
+  await page.reload();
+  await page.locator("#open-feed").tap();
+  await playing("first");
+  await page.waitForFunction(()=>{
+    const active=document.querySelector("#feed-video");
+    const staged=document.querySelector('video.feed-staged-video[src="/media/second"]');
+    return !active.paused && staged?.paused && staged.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA;
+  });
+  await swipe();
+  await playing("second");
+  console.log("PASS LAN feed handoff: ready-before-swipe mobile buffer, slow checks/batches, corrupt clip, and retry");
 
   async function expectCheck(){
     const end=Date.now()+1500;
@@ -136,6 +161,6 @@ try{
     assert.ok(nextCheck,"confirm access to the next cached clip before showing it");
   }
 }finally{
-  bytes.release();rating.release();batch.release();
+  bytes.release();rating.release();batch.release();prime.release();
   await browser.close();
 }

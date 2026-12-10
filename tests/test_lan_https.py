@@ -17,6 +17,21 @@ class Catalog:
 
 
 class LanHttpsTest(unittest.TestCase):
+    def test_each_application_directory_has_its_own_root_and_exports_only_the_certificate(self):
+        from local_video.services.lan_https import prepare_https
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            roots = []
+            for name in ('install-a', 'install-b'):
+                _, exported = prepare_https(data / name, '127.0.0.1')
+                root = Path(exported['android']).read_bytes()
+                self.assertEqual(Path(exported['android']).parent, (data / name / 'lan-https-trust'))
+                self.assertCountEqual([entry.name for entry in Path(exported['android']).parent.iterdir()],
+                                      ['StashRat-LAN-CA.cer', 'StashRat-LAN-CA.mobileconfig'])
+                roots.append(root)
+            self.assertNotEqual(*roots)
+
     def test_trusted_https_login_and_http_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
