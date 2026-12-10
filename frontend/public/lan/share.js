@@ -875,7 +875,10 @@ feed.addEventListener('keydown',e=>{
   const step=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0;
   if(step&&e.target!==seek){e.preventDefault();void stepFeed(step);}
 });
-let book=null, comicPage=0, comicGeneration=0;
+const COMIC_SWIPE_MIN_PX=48;
+const COMIC_SWIPE_HORIZONTAL_RATIO=1.35;
+const comicZones=comic.querySelector('.comic-zones');
+let book=null, comicPage=0, comicGeneration=0, comicTouch=null;
 const comicImages=new Map();
 function comicStatus(text, retry=false){
   $('comic-notice').textContent=text;
@@ -945,7 +948,28 @@ $('comic-prev').onclick=()=>turnComic(-1);
 $('comic-next').onclick=()=>turnComic(1);
 $('comic-toggle').onclick=()=>{$('comic-tools').hidden=!$('comic-tools').hidden;};
 $('comic-close').onclick=()=>comic.close();
-comic.addEventListener('close',()=>{comicGeneration++;book=null;comicStage.replaceChildren();comicImages.clear();});
+comic.addEventListener('touchstart',event=>{
+  comicTouch=null;
+  if(event.touches.length!==1||!book?.pages.length||!comicZones.contains(event.target))return;
+  const point=event.touches[0];
+  comicTouch={id:point.identifier,x:point.clientX,y:point.clientY};
+},{capture:true,passive:true});
+comic.addEventListener('touchend',event=>{
+  const start=comicTouch;
+  comicTouch=null;
+  if(!start||event.touches.length||!comic.open)return;
+  const point=Array.from(event.changedTouches).find(touch=>touch.identifier===start.id);
+  if(!point)return;
+  const dx=point.clientX-start.x,dy=point.clientY-start.y;
+  if(Math.abs(dx)<COMIC_SWIPE_MIN_PX||Math.abs(dx)<Math.abs(dy)*COMIC_SWIPE_HORIZONTAL_RATIO)return;
+  // Do not also trigger the page's left, middle or right tap zone.
+  if(event.cancelable)event.preventDefault();
+  turnComic(dx<0?1:-1);
+},{capture:true,passive:false});
+comic.addEventListener('touchcancel',()=>{comicTouch=null;},{capture:true,passive:true});
+comic.addEventListener('close',()=>{
+  comicGeneration++;book=null;comicTouch=null;comicStage.replaceChildren();comicImages.clear();
+});
 comic.addEventListener('keydown',e=>{
   const step=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
   if(step){e.preventDefault();turnComic(step);}
