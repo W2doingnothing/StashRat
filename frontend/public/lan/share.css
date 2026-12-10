@@ -58,9 +58,9 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 .stage-status{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:max-content;max-width:80%;text-align:center;color:#fff;background:#000c;border-radius:.45rem;pointer-events:none}
 .stage-status:not(:empty){padding:.6rem .8rem}
 #comic-stage{position:absolute;inset:0}
-.comic-zones{position:absolute;inset:0;display:grid;grid-template-columns:1fr .7fr 1fr}
+.comic-zones{position:absolute;inset:0;display:grid;grid-template-columns:1fr .7fr 1fr;touch-action:pan-y pinch-zoom}
 .comic-zones button,.comic-zones button:hover{background:transparent;border:0;border-radius:0;filter:none;min-width:0}
-.comic-zones button:disabled{cursor:default}.comic-zones button:focus-visible{outline-offset:-4px}
+.comic-zones button:disabled{cursor:default;pointer-events:none}.comic-zones button:focus-visible{outline-offset:-4px}
 #comic-tools{position:absolute;inset:0;pointer-events:none}
 #comic-count{color:white;text-align:center}
 @media(max-width:600px){.library-cards{grid-template-columns:minmax(0,1fr)}}
