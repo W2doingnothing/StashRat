@@ -63,6 +63,7 @@ try {
   const scoreFive=await page.locator('#feed-ratings [data-score="5"]').boundingBox();
   assert.ok(scoreOne.x>300&&Math.abs(scoreOne.x-scoreFive.x)<1&&scoreOne.y<scoreFive.y);
   await page.locator("#feed-clean-toggle").tap();
+  assert.equal(await page.locator("#feed-mute").isVisible(),false);
   assert.equal(await page.locator("#feed-ratings").isVisible(),false);
   await page.locator("#feed-clean-toggle").tap();
   await page.locator('#feed-ratings [data-score="5"]').tap();
@@ -97,6 +98,16 @@ try {
   await page.locator("#password").fill("fixture-pass");
   await page.locator("#login button").tap();
   await page.locator("#feed.guest-feed.clean").waitFor();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+  const guestMute=page.locator("#feed-mute");
+  assert.equal(await guestMute.isVisible(),true,"guests can unmute without leaving clean mode");
+  assert.equal(await page.locator("#feed-video").evaluate(video=>video.muted),true);
+  await guestMute.tap();
+  assert.equal(await page.locator("#feed-video").evaluate(video=>video.muted),false);
+  assert.equal(await guestMute.getAttribute("aria-pressed"),"false");
+  assert.equal(await page.locator("#feed.guest-feed.clean").isVisible(),true);
+  await guestMute.tap();
+  assert.equal(await page.locator("#feed-video").evaluate(video=>video.muted),true);
   assert.equal(await page.locator("#feed-clean-toggle").isVisible(),false);
   assert.equal(await page.locator("#feed-ratings").isVisible(),false);
   await page.locator("#feed-close").tap();
