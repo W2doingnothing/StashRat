@@ -22,11 +22,15 @@ export function validatedLanStatus(value: LanShareStatus | null): LanShareStatus
   return value;
 }
 
-export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 }: {
+export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
+  launchOnStart, onLaunchOnStartChange, settingsPending }: {
   libraries: Library[];
   share?: LanShareStatus;
   onChange: (value: LanShareStatus) => void;
   focusRequest?: number;
+  launchOnStart: boolean;
+  onLaunchOnStartChange: (enabled: boolean) => void;
+  settingsPending: boolean;
 }) {
   const [address, setAddress] = useState("");
   const [password, setPassword] = useState("");
@@ -93,7 +97,14 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
   return (
     <section className="settings-card lan-settings" ref={section} aria-label="局域网共享">
       <h2>局域网共享</h2>
-      <p>让同一 Wi-Fi 下的设备浏览指定媒体库。仅用于可信网络：网页连接未加密，重启软件后共享不会自动打开。</p>
+      <p>让同一 Wi-Fi 下的设备浏览指定媒体库。网页连接未加密，仅用于可信网络。</p>
+      <div className="flex items-center gap-2">
+        <input id="lan-launch-on-start" type="checkbox" checked={launchOnStart} disabled={settingsPending || pending}
+          aria-describedby="lan-launch-on-start-help"
+          onChange={(event) => onLaunchOnStartChange(event.currentTarget.checked)} />
+        <label htmlFor="lan-launch-on-start">启动时自动开启局域网共享</label>
+      </div>
+      <p id="lan-launch-on-start-help">仅尝试沿用上次成功开启的地址、端口、密码和媒体库。配置缺失或已变化时不会自动开启。</p>
       {share?.running ? (
         <>
           <p role="status">共享中 · {share.library_ids.length} 个媒体库</p>

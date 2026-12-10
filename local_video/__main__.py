@@ -14,6 +14,7 @@ def main():
     parser.add_argument('--legacy-ui', action='store_true', help='使用原 Tk 界面进行兼容性回退')
     parser.add_argument('--restart', action='store_true', help='重启正在运行的 Windows 桌面版')
     parser.add_argument('--show-main-window', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--windows-login', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.self_check:
         from gallery_dl import version
@@ -68,7 +69,8 @@ def main():
         from .app import main as gui_main
         return gui_main()
     from .desktop import main as desktop_main
-    return desktop_main(restart_request=args.restart, show_main_window=args.show_main_window)
+    return desktop_main(restart_request=args.restart, show_main_window=args.show_main_window,
+                        windows_login=args.windows_login)
 
 
 if __name__ == '__main__':

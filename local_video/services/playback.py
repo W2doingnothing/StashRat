@@ -224,7 +224,7 @@ class PlaybackService:
         entry = self._local.entry(p['id'])
         if entry['kind'] != 'video':
             raise ValueError('请选择视频')
-        row = self._local.get_location(entry['id'],p.get('location_id'))
+        row = self._local.get_location(entry['id'],p.get('location_id'),follow_duplicates=True)
         if not row or row['directory']:
             raise ValueError('本地视频不可用，请重新定位')
         return Path(row['path']),entry['bytes'],tuple(json.loads(row['sig']))
@@ -248,7 +248,7 @@ class PlaybackService:
             path = original_path(row)
         if path.suffix.lower() != '.mp4':
             raise ValueError('下载视频的文件类型已改变')
-        return path,row['bytes'],None
+        return self._store.duplicate_links.resolve('x', row['id'], path),row['bytes'],None
 
     def issue(self, p, shell_url):
         source = p['source']

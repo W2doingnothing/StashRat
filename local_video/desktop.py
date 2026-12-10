@@ -180,13 +180,32 @@ def smoke_random_feed(service, library_id):
         player.close()
 
 
-def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=False):
+def should_start_in_tray(native_windows, windows_login, startup_to_tray, *,
+                         show_main_window=False, restart_request=False):
+    return (native_windows and not (show_main_window or restart_request)
+            and (windows_login or startup_to_tray))
+
+
+def start_saved_lan_if_enabled(service):
+    """Opt-in startup may reuse a saved profile, but may not select substitutes."""
+    if service._settings.get('lan_share_on_start') is not True:
+        return False
+    try:
+        return service._lan_share.quick_start()['running'] is True
+    except (OSError, ValueError):
+        # A stale saved profile, changed network or taken port must not prevent startup.
+        return False
+
+
+def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=False,windows_login=False):
     import webview
     home=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
     data=private_directory(data_dir or Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'X2TLocalVideo')
     try:
         lock=InstanceLock(data/'instance.lock')
     except InstanceAlreadyRunning:
+        if windows_login and not smoke and os.name == 'nt' and not (restart_request or show_main_window):
+            return 0
         if activate_existing_window(data, restart=restart_request):
             return 0
         try:
@@ -234,14 +253,20 @@ def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=Fals
         taskbar_identity = False
         if native_windows:
             from .services.windows_integration import (
-                DesktopTray, configure_taskbar_restart, launch_replacement, set_startup, set_taskbar_identity,
+                DesktopTray, configure_taskbar_restart, launch_replacement, refresh_startup_command,
+                set_startup, set_taskbar_identity,
             )
             try:
                 taskbar_identity = set_taskbar_identity()
             except OSError:
                 pass
-        start_hidden = (native_windows and not (show_main_window or restart_request)
-                        and service._settings['startup_to_tray'])
+            if service._settings['start_with_windows']:
+                try:
+                    refresh_startup_command()
+                except OSError:
+                    pass
+        start_hidden = should_start_in_tray(native_windows, windows_login, service._settings['startup_to_tray'],
+                                            show_main_window=show_main_window, restart_request=restart_request)
         size_path = data / 'window-size.json'
         preferred_size = read_window_size(size_path) if os.name == 'nt' else DEFAULT_SIZE
         window=webview.create_window('StashRat · 本地媒体归档',url=str(index)+'?'+startup_query,
@@ -403,6 +428,7 @@ def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=Fals
                 window.destroy()
         window.events.loaded+=loaded
         if not smoke:
+            start_saved_lan_if_enabled(service)
             service._scheduler.start()
         webview.start(gui='edgechromium',debug=False,private_mode=True,storage_path=str(data/'webview'),http_server=True,
                       icon=app_icon_path(service._settings['app_icon']))

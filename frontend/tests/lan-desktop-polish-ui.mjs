@@ -21,6 +21,8 @@ try {
     const ok = data => ({ ok: true, data });
     let running = false;
     let configured = true;
+    const settings = { theme: "light", accent: "#397863", interface_style: "studio" };
+    window.lanStartupSettings = [];
     window.lanActions = [];
     window.clearLanConfig = () => { configured = false; };
     const status = () => ({
@@ -29,13 +31,18 @@ try {
       saved_config: configured ? { address: "192.168.1.20", port: 8765, library_ids: ["1"] } : null,
       quick_start_ready: configured,
     });
-    window.pywebview = { api: { async call(action) {
+    window.pywebview = { api: { async call(action, params = {}) {
       if (action === "bootstrap" || action === "snapshot") return ok({
-        version: "fixture", settings: { theme: "light", accent: "#397863", interface_style:"studio" },
+        version: "fixture", settings: {...settings},
         libraries, default_library:"1", has_credentials:false, credential_error:"",
         tasks: [], counts:{ all:0, completed:0, pending:0, ignored:0 },
         total:0, offset:0, busy:false,
       });
+      if (action === "settings") {
+        window.lanStartupSettings.push(params.lan_share_on_start);
+        Object.assign(settings, params);
+        return ok({...settings});
+      }
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total:0, all_total:0, offset:0 });
       if (action === "lan_share_quick_start" && !configured) return { ok:false, error:"未配置" };
@@ -88,6 +95,15 @@ try {
   assert.equal(await settings.count(), 0, "a completed keyboard hold must not navigate");
   await shortcut.click(); // A short click while sharing still opens status/settings.
   await settings.waitFor();
+  const autoStart = page.getByRole("checkbox", { name:"启动时自动开启局域网共享" });
+  assert.equal(await autoStart.isChecked(), false);
+  await autoStart.check();
+  await page.waitForFunction(() => window.lanStartupSettings.length === 1);
+  assert.equal(await autoStart.isChecked(), true);
+  await autoStart.uncheck();
+  await page.waitForFunction(() => window.lanStartupSettings.length === 2);
+  assert.equal(await autoStart.isChecked(), false);
+  assert.deepEqual(await page.evaluate(() => window.lanStartupSettings), [true, false]);
   const gaps = await settings.evaluate(section => {
     const previous = section.querySelector(".library-grid");
     const sharing = section.querySelector(".lan-settings");

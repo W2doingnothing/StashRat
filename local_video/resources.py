@@ -38,6 +38,39 @@ class Resources:
             JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id """
 
     @staticmethod
+    def _cross_social(content, output):
+        # SQL fragments passed here are internal column names or placeholders.
+        return f'''EXISTS (
+            SELECT 1 FROM model_media blocked_media
+            JOIN model_variants blocked_variant ON blocked_variant.media_id=blocked_media.id
+            JOIN model_locations blocked_loc ON blocked_loc.variant_id=blocked_variant.id
+            LEFT JOIN telegram_saved blocked_tg ON blocked_tg.model_location=blocked_loc.id
+            JOIN duplicate_links link ON
+              (link.origin_type='x' AND link.origin_id=blocked_loc.legacy_job_id)
+              OR (link.origin_type='local' AND link.origin_id=blocked_tg.local_location)
+            WHERE blocked_media.content_id={content} AND blocked_loc.output={output}
+              AND blocked_loc.state='completed' AND link.source_root=blocked_loc.output
+              AND link.target_root<>link.source_root)'''
+
+    @staticmethod
+    def _cross_local(entry, output):
+        return f'''EXISTS (
+            SELECT 1 FROM local_locations blocked_loc
+            JOIN duplicate_links link ON link.origin_type='local' AND link.origin_id=blocked_loc.id
+            WHERE blocked_loc.entry={entry} AND link.source_root={output}
+              AND link.target_root<>link.source_root)'''
+
+    def share_hidden(self, output, *, content_id=None, local_entry=None):
+        # Use the same whole-card rule for tickets minted before recycling.
+        if content_id is None and local_entry is None:
+            return False
+        predicate = (self._cross_social('?', '?') if content_id is not None
+                     else self._cross_local('?', '?'))
+        with self.lock:
+            return bool(self.db.execute('SELECT ' + predicate,
+                                        (content_id if content_id is not None else local_entry, output)).fetchone()[0])
+
+    @staticmethod
     def _local_candidates(libraries, kind='all', query='', tags=(), share_titles_only=False):
         marks = ','.join('?' for _ in libraries)
         sql = f"""SELECT DISTINCT e.id,e.kind,e.added FROM local_entries e
@@ -45,6 +78,10 @@ class Resources:
             AND NOT EXISTS (SELECT 1 FROM telegram_saved ts JOIN model_locations ml ON ml.id=ts.model_location
                 WHERE ts.entry=e.id AND ml.state='completed' AND ts.library IN ({marks}))"""
         args = [*libraries, *libraries]
+        if share_titles_only:
+            root = 'CASE lm.library ' + ' '.join('WHEN ? THEN ?' for _ in libraries) + ' END'
+            sql += ' AND NOT ' + Resources._cross_local('e.id', root)
+            args.extend(part for pair in libraries.items() for part in pair)
         if kind != 'all':
             sql += ' AND e.kind=?'
             args.append(kind)
@@ -80,16 +117,18 @@ class Resources:
                     media_id=str(identifier),media_type=e['kind'],added_at=e['added'],title=e['display_title'] or e['title'],
                     author='',tags=labels,locations=locations)
 
-    def summary(self, outputs, include_telegram=True, libraries=None):
+    def summary(self, outputs, include_telegram=True, libraries=None, *, share_titles_only=False):
         scope,args=self._scope(outputs)
         if not include_telegram:
             scope += " AND s.platform!='telegram'"
+        if share_titles_only:
+            scope += ' AND NOT ' + self._cross_social('c.id', 'l.output')
         with self.lock:
             rows=self.db.execute('SELECT m.media_type,COUNT(DISTINCT m.id) count'+self._base()+' WHERE '+scope+' GROUP BY m.media_type',args).fetchall()
             counts={r['media_type']:r['count'] for r in rows}
             result = {'video_count':counts.get('video',0),'image_count':counts.get('image',0)}
             if libraries:
-                sql,params = self._local_candidates(libraries)
+                sql,params = self._local_candidates(libraries, share_titles_only=share_titles_only)
                 result['comic_count'] = 0
                 for kind,count in self.db.execute(f'SELECT kind,COUNT(*) FROM ({sql}) GROUP BY kind',params):
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
@@ -99,6 +138,8 @@ class Resources:
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         scope,args=self._scope(outputs)
+        if share_titles_only:
+            scope += ' AND NOT ' + self._cross_social('c.id', 'l.output')
         if kind!='all':scope+=' AND m.media_type=?';args.append(kind)
         elif share_titles_only: scope += " AND m.media_type IN ('image','video','comic')"
         for word in str(query)[:200].split():
@@ -196,6 +237,8 @@ class Resources:
                     message_id=entry['message_id'],media_id=entry['media_id'],media_type=entry['media_type'],
                     added_at=entry['added_at'],title=next((line.strip() for line in entry['text'].splitlines() if line.strip()),fallback),
                     author='' if telegram else entry['author'] or '',tags=labels,locations=locations)
+                if share_titles_only:
+                    resource['content_id'] = entry['content_id']
                 resources.append(resource)
                 if share_cards:
                     content = entry['content_id']

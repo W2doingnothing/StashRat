@@ -2331,7 +2331,9 @@ function Workspace() {
                 {settingsTab === "files" && (
                   <div className="settings-files-sections">
                     <div><LibraryPanel libraries={data.libraries} action={action} /></div>
-                    <LanShareSettings libraries={data.libraries} share={lanShare} onChange={setLanShare} focusRequest={lanSettingsFocus} />
+                    <LanShareSettings libraries={data.libraries} share={lanShare} onChange={setLanShare} focusRequest={lanSettingsFocus}
+                      launchOnStart={data.settings.lan_share_on_start === true} settingsPending={transition}
+                      onLaunchOnStartChange={(enabled) => void save({ lan_share_on_start: enabled })} />
                     {data.library_storage && <AutoFlattenSettings
                       libraries={data.libraries}
                       busy={busy}

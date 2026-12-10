@@ -8,6 +8,7 @@ import hashlib
 import os
 from io import BytesIO
 import secrets
+import sqlite3
 from pathlib import Path
 import stat
 from threading import Condition, Thread
@@ -45,6 +46,7 @@ class Candidate:
     reason: str = ''
     protected: bool = False
     source_label: str = ''
+    origin_id: int | None = None
 
 
 def _fingerprint(info):
@@ -92,7 +94,7 @@ def _inventory(store, libraries):
             if migration:
                 plans.append((library, None, None, None, None))
                 continue
-            x = [dict(r) for r in store.db.execute("""SELECT author,tweet_id,media_id,media_type,extension,
+            x = [dict(r) for r in store.db.execute("""SELECT id,author,tweet_id,media_id,media_type,extension,
                 quality,output,local_path,state FROM jobs WHERE output=? AND state NOT IN ('canceled')""", (root,))]
             telegram = store.db.execute("""SELECT ll.*, ts.library, ml.state AS model_state,
                     COALESCE(NULLIF(tm.forward_title,''),NULLIF(c.author,''),'') AS source_label
@@ -124,7 +126,7 @@ def _inventory(store, libraries):
                 path = comparable_path(destination_for(row))
                 registered = Path(row['local_path']) if row['local_path'] else path
                 yield Candidate(key, 'x', path, not path.is_relative_to(root),
-                                protected=not _no_alias(registered), source_label=row['author'] or '')
+                                protected=not _no_alias(registered), source_label=row['author'] or '', origin_id=row['id'])
             except (OSError, ValueError, RuntimeError):
                 yield Candidate(key, 'x', reason='unavailable')
         for _ in range(incomplete_telegram):
@@ -145,7 +147,7 @@ def _location(key, platform, row, root, shared_entries):
     path = comparable_path(Path(row['path']))
     return Candidate(key, platform, path, not row['managed'] or not path.is_relative_to(root),
                      protected=row['entry'] in shared_entries or not _no_alias(path),
-                     source_label=row.get('source_label') or '')
+                     source_label=row.get('source_label') or '', origin_id=row['id'])
 
 
 def _no_alias(path):
@@ -442,29 +444,34 @@ class DuplicateScan:
             with self._libraries.lock:
                 libraries = list(self._libraries.items)
             targets = {self._copy_path(copy)[0]:copy for copy in chosen}
+            paths = {Path(copy['path']) for copy in copies.values()}
+            roots = {library['id']:Path(library['path']) for library in libraries}
             owners = defaultdict(list)
             for candidate in _inventory(self._store, libraries):
-                if candidate.path in targets:
+                if candidate.path in paths:
                     owners[candidate.path].append(candidate)
             for path, copy in targets.items():
                 refs = owners[path]
                 if (len(refs) != 1 or refs[0].external or refs[0].protected
-                        or [refs[0].library_id] != copy['library_ids'] or not _no_alias(path)):
+                        or refs[0].origin_id is None or [refs[0].library_id] != copy['library_ids']
+                        or not path.is_relative_to(roots[refs[0].library_id]) or not _no_alias(path)):
                     raise ValueError('文件引用已变化，请重新扫描')
 
             survivor = None
             for key, copy in copies.items():
-                if key in selected:
+                if key in selected or copy['external'] or any(item['kind'] != copy['kind'] for item in chosen):
                     continue
                 try:
                     path, signature = self._copy_path(copy)
-                    if _read_hash(path, signature, lambda: None) == group['sha256']:
-                        survivor = copy
+                    root = next((roots[ref.library_id] for ref in owners[path]
+                                 if not ref.external and path.is_relative_to(roots[ref.library_id])), None)
+                    if root is not None and _no_alias(path) and _read_hash(path, signature, lambda: None) == group['sha256']:
+                        survivor, survivor_root = copy, root
                         break
                 except (_Changed, OSError, ValueError, RuntimeError):
                     continue
             if survivor is None:
-                raise ValueError('没有可确认保留的副本，请重新扫描')
+                raise ValueError('没有可安全保留并关联的同类库内副本，请重新扫描或调整选择')
 
             removed = []
             for copy in chosen:
@@ -472,12 +479,22 @@ class DuplicateScan:
                     path, signature = self._copy_path(copy)
 
                     def guarded_recycle(target):
-                        self._copy_path(survivor)
+                        retained, retained_sig = self._copy_path(survivor)
                         self._copy_path(copy)
-                        recycle_file(target)
+                        owner, = owners[path]
+                        origin_type = 'x' if owner.platform == 'x' else 'local'
+                        with self._store.duplicate_links.before_recycling(
+                            origin_type, owner.origin_id, path, roots[owner.library_id], signature,
+                            retained, survivor_root, retained_sig,
+                        ):
+                            self._copy_path(survivor)
+                            self._copy_path(copy)
+                            recycle_file(target)
+                            if target.exists():
+                                raise OSError('文件未移入回收站')
 
                     recycle_verified(path, group['size_bytes'], group['sha256'], guarded_recycle)
-                except (OSError, ValueError, RuntimeError):
+                except (OSError, ValueError, RuntimeError, sqlite3.Error):
                     continue
                 removed.append(copy['id'])
                 self._opened_paths.pop(copy['path'], None)

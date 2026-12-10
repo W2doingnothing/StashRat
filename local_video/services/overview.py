@@ -18,7 +18,7 @@ def _tweet_card(store, tweet_id, outputs):
         if identity in members:
             continue
         try:
-            file = destination_for(dict(row))
+            file = store.duplicate_links.resolve('x', row['id'], destination_for(dict(row)))
             if file.is_file():
                 members[identity] = dict(id=row['id'], source='x', kind=row['media_type'],
                                          title=file.name, library=outputs[row['output']])
