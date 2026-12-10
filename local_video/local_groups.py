@@ -84,7 +84,15 @@ class LocalGroups:
             LEFT JOIN model_contents c ON c.id=mm.content_id
             LEFT JOIN telegram_messages tm ON tm.content=c.id
             {saved_join}
-            WHERE m.library IN ({marks})
+            WHERE m.library IN ({marks}) AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
+                AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring') AND (
+                    (hidden.source='local' AND mm.id IS NULL)
+                    OR (hidden.source='telegram' AND hidden.media_id=mm.id)
+                    OR (g.id IS NOT NULL AND hidden.source='telegram' AND NOT EXISTS (
+                        SELECT 1 FROM telegram_saved other JOIN model_variants ov ON ov.id=other.variant
+                        WHERE other.entry=e.id AND other.library=m.library AND NOT EXISTS (
+                          SELECT 1 FROM video_trash h WHERE h.library=m.library AND h.media_id=ov.media_id
+                            AND h.source='telegram' AND h.phase IN ('active','expired','restoring','expiring'))))))
         """
         grouping = ' GROUP BY identifier,card_type'
         # Match any member while retaining the complete card's archive date.
@@ -106,7 +114,10 @@ class LocalGroups:
             JOIN model_media mm ON mm.id=v.media_id JOIN model_contents c ON c.id=mm.content_id
             JOIN local_memberships m ON m.library=t.library AND m.entry=t.entry
             JOIN local_entries e ON e.id=t.entry
-            WHERE t.library IN ({marks}) AND c.id=? AND NOT EXISTS(
+            WHERE t.library IN ({marks}) AND c.id=? AND NOT EXISTS (
+                SELECT 1 FROM video_trash hidden WHERE hidden.library=t.library AND hidden.source='telegram'
+                    AND hidden.media_id=mm.id AND hidden.phase IN ('active','expired','restoring','expiring'))
+            AND NOT EXISTS(
                 SELECT 1 FROM local_group_items gi JOIN local_groups g ON g.id=gi.group_id
                 WHERE gi.library=t.library AND gi.entry=t.entry)
             GROUP BY e.id ORDER BY MIN(t.model_location)
@@ -134,7 +145,15 @@ class LocalGroups:
         group = self.group(library,identifier)
         rows = self.collection.rows("""
             SELECT e.id,e.digest preview_version,e.title,e.display_title,e.body,e.kind,e.bytes,e.added FROM local_group_items gi
-            JOIN local_entries e ON e.id=gi.entry WHERE gi.group_id=? ORDER BY gi.position
+            JOIN local_entries e ON e.id=gi.entry WHERE gi.group_id=?
+                AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=gi.library
+                    AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring')
+                    AND (hidden.source='local' OR (hidden.source='telegram' AND NOT EXISTS (
+                        SELECT 1 FROM telegram_saved other JOIN model_variants ov ON ov.id=other.variant
+                        WHERE other.entry=e.id AND other.library=gi.library AND NOT EXISTS (
+                            SELECT 1 FROM video_trash h WHERE h.library=gi.library AND h.media_id=ov.media_id
+                                AND h.source='telegram' AND h.phase IN ('active','expired','restoring','expiring'))))))
+                ORDER BY gi.position
             """,(identifier,))
         items = self.collection.describe(rows,library)
         cover = next((item for item in items if item['id'] == group['cover']),items[0])

@@ -72,6 +72,7 @@ try {
     const pair = {...high, id:"group-2", sha256:"result-2", physical_copies:2, reclaimable_bytes:0,
       copies:high.copies.slice(0,2).map(copy=>({...copy,id:"pair-"+copy.id}))};
     let ticketNumber = 0;
+    let batchApplies = 0;
     window.requests = [];
     const ok = (data) => ({ ok: true, data });
     window.pywebview = { api: { async call(action, p = {}) {
@@ -88,6 +89,15 @@ try {
       if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 1 }, groups: [high, pair], reclaimable_bytes: high.reclaimable_bytes };
       if (action === "duplicates_preview") return ok(thumb);
       if (action === "duplicates_play") return ok({url:origin+"/fixture-video.webm",token:"fixture-token-"+(++ticketNumber)});
+      if (action === "duplicates_batch_plan") {
+        const safe = {id:"safe",paths:["F:/Fixture/remove.jpg"],keeper_path:"F:/Fixture/keep.jpg",library_ids:["main"],cross_library_ids:[],reclaimable_bytes:1024,preselected:true};
+        const cross = {id:"cross",paths:["G:/Offline/remove.jpg"],keeper_path:"F:/Fixture/keep-other.jpg",library_ids:["main","offline"],cross_library_ids:["offline"],reclaimable_bytes:2048,preselected:false};
+        return ok({plan_id:p.priority_library_id ? "with-priority" : "safe-only",groups:p.priority_library_id ? [safe,cross]:[safe],skipped:p.priority_library_id ? 0 : 1});
+      }
+      if (action === "duplicates_batch_apply") {
+        if (++batchApplies > 1) return {ok:false,error:"批量处理计划已失效"};
+        return ok({report:status,recycled:1,failed:1,skipped:1});
+      }
       if (action === "duplicates_recycle") {
         status = {...status, groups:[{...high, physical_copies:2, copies:high.copies.filter(copy=>!p.copy_ids.includes(copy.id))},pair]};
         return ok({report:status,recycled:1,failed:0});
@@ -154,7 +164,41 @@ try {
   await dialog.getByRole("button",{name:"关闭弹窗"}).click();
   await dialog.waitFor({state:"detached"});
   await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-2"));
+  await panel.getByRole("button",{name:"批量核对"}).click();
+  await dialog.getByRole("heading",{name:"批量核对重复文件"}).waitFor();
+  await dialog.getByRole("checkbox",{name:"选择第 1 组"}).waitFor();
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择第 1 组"}).isChecked(),true);
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择第 2 组"}).count(),0);
+  assert.equal(await dialog.getByText(/keep[.]jpg/).count(),0);
+  assert.equal(await dialog.getByRole("button",{name:"检查回收选择"}).isDisabled(),true);
+  await dialog.getByRole("button",{name:"显示文件路径"}).click();
+  await dialog.getByText("F:/Fixture/keep.jpg",{exact:true}).waitFor();
+  await dialog.getByLabel("优先保留库").selectOption("main");
+  await dialog.getByRole("checkbox",{name:"选择第 2 组"}).waitFor();
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择第 2 组"}).isChecked(),false);
+  await dialog.getByText(/只分享归档库时/).waitFor();
+  await dialog.getByRole("checkbox",{name:"选择第 1 组"}).uncheck();
+  await dialog.getByRole("checkbox",{name:"选择第 2 组"}).check();
+  await dialog.getByRole("button",{name:"检查回收选择"}).click();
+  await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_batch_apply")),false);
+  await dialog.getByRole("button",{name:"确认移入回收站"}).click();
+  await dialog.getByText(/1 份失败，1 组跳过/).waitFor();
+  assert.equal(await dialog.getByRole("button",{name:"确认移入回收站"}).count(),0);
+  await dialog.getByRole("button",{name:"重新生成方案"}).click();
+  await dialog.getByRole("checkbox",{name:"选择第 1 组"}).waitFor();
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择第 2 组"}).isChecked(),false);
+  await dialog.getByRole("button",{name:"检查回收选择"}).click();
+  await dialog.getByRole("button",{name:"确认移入回收站"}).click();
+  await dialog.getByRole("alert").getByText(/无法确认回收结果/).waitFor();
+  assert.equal(await dialog.getByRole("button",{name:"确认移入回收站"}).count(),0);
+  await dialog.getByRole("button",{name:"关闭核对"}).click();
+  await dialog.waitFor({state:"detached"});
+  await page.waitForFunction(()=>document.activeElement?.textContent==="批量核对");
   const requests = await page.evaluate(() => window.requests);
+  assert.deepEqual(requests.filter(entry=>entry.action==="duplicates_batch_plan").map(entry=>entry.p), [{},{priority_library_id:"main"},{priority_library_id:"main"}]);
+  assert.deepEqual(requests.find(entry=>entry.action==="duplicates_batch_apply").p, {plan_id:"with-priority",group_ids:["cross"]});
+
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_start").p, { library_ids: ["main","offline"] });
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_open_folder").p, {path: "F:\\Fixture\\sample.mp4"});
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_recycle").p, {group_id:"group-1",copy_ids:["video"]});
@@ -163,7 +207,7 @@ try {
   assert.equal(requests.filter(entry=>entry.action==="duplicates_recycle").length,1);
   assert.equal(requests.some(entry => entry.action.startsWith("cloud_")), false);
   assert.deepEqual(errors, []);
-  console.log("PASS duplicate report, privacy, previews, video ticket release, and explicit recycling");
+  console.log("PASS duplicate report, privacy, previews, video ticket release, and explicit individual/batch recycling, including partial and stale plans");
 } finally {
   await browser.close();
   await new Promise((done) => server.close(done));

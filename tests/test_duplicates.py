@@ -341,6 +341,85 @@ class DuplicateScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service._playback._saved_path({'id':job_ids[str(old)]})
 
+    def test_batch_plans_default_to_one_library_and_never_trust_client_paths(self):
+        first = self.add_x('one','a',b'same library')
+        second = self.add_x('one','b',b'same library')
+        one = self.add_x('one','c',b'cross library')
+        two = self.add_x('two','d',b'cross library')
+        self.call('start', {'library_ids':self.ids})
+        self.wait()
+        default = self.call('batch_plan')
+        group, = default['groups']
+        self.assertTrue(group['preselected'])
+        self.assertEqual(group['cross_library_ids'],[])
+        self.assertEqual(default['skipped'],1)
+        priority = self.call('batch_plan', {'priority_library_id':'two'})
+        rated, = [entry for entry in priority['groups'] if not entry['preselected']]
+        self.assertEqual(rated['keeper_path'],str(two))
+        self.assertEqual(rated['paths'],[str(one)])
+        self.assertEqual(rated['cross_library_ids'],['one'])
+        def apply(plan, ids):
+            return self.service.call('duplicates_batch_apply',{'plan_id':plan['plan_id'],'group_ids':ids})
+        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()) as recycle:
+            self.assertFalse(apply(default,[group['id']])['ok'])  # Generation replaced.
+            self.assertFalse(apply(priority,[rated['id'],'not-in-plan'])['ok'])
+            self.assertFalse(apply(priority,[rated['id'],rated['id']])['ok'])
+            recycle.assert_not_called()
+            result = self.call('batch_apply',{'plan_id':priority['plan_id'],'group_ids':[rated['id']]})
+            self.assertEqual((result['recycled'],result['failed'],result['skipped']),(1,0,0))
+            self.assertFalse(one.exists())
+            self.assertTrue(two.exists() and first.exists() and second.exists())
+            self.assertFalse(apply(priority,[rated['id']])['ok'])
+
+    def test_batch_rechecks_each_group_and_skips_changed_file(self):
+        for pair in ('aa','bb'):
+            for index in range(2):
+                self.add_x('one',f'{pair}{index}',pair.encode('ascii'))
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        plan = self.call('batch_plan')
+        changed, intact = plan['groups']
+        Path(changed['keeper_path']).write_bytes(b'now different')
+        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()):
+            result = self.call('batch_apply',{'plan_id':plan['plan_id'],
+                                                 'group_ids':[changed['id'],intact['id']]})
+        self.assertEqual((result['recycled'],result['failed'],result['skipped']),(1,0,1))
+        self.assertTrue(Path(changed['paths'][0]).exists())
+        self.assertTrue(Path(intact['keeper_path']).exists())
+        self.assertFalse(Path(intact['paths'][0]).exists())
+        next_plan = self.call('batch_plan')
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        self.assertFalse(self.service.call('duplicates_batch_apply',{'plan_id':next_plan['plan_id'],
+                                                                      'group_ids':[changed['id']]})['ok'])
+
+    def test_batch_expires_and_os_failure_stops_only_affected_group(self):
+        for pair, count in (('aa',3),('bb',2)):
+            for index in range(count):
+                self.add_x('one',f'{pair}{index}',pair.encode('ascii'))
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        plan = self.call('batch_plan')
+        triple, double = plan['groups']
+        self.assertEqual(len(triple['paths']),2)
+        request = {'plan_id':plan['plan_id'],'group_ids':[triple['id'],double['id']]}
+        with patch.object(duplicates,'monotonic',return_value=monotonic()+duplicates._BATCH_TTL+1):
+            self.assertFalse(self.service.call('duplicates_batch_apply',request)['ok'])
+        plan = self.call('batch_plan')
+        request['plan_id'] = plan['plan_id']
+        blocked = Path(triple['paths'][0])
+        def recycle_path(path):
+            if path == blocked:
+                raise PermissionError('synthetic denied operation')
+            path.unlink()
+        with patch.object(duplicates,'recycle_file',side_effect=recycle_path) as recycle:
+            result = self.call('batch_apply',request)
+        self.assertEqual((result['recycled'],result['failed'],result['skipped']),(1,2,0))
+        self.assertEqual([call.args[0] for call in recycle.call_args_list],
+                         [blocked,Path(double['paths'][0])])
+        self.assertTrue(all(Path(path).exists() for path in [triple['keeper_path'],*triple['paths']]))
+        self.assertTrue(Path(double['keeper_path']).exists())
+
     def test_hash_cache_reuses_unchanged_only(self):
         candidate = self.add_x('one', 'one', b'like')
         self.add_x('two', 'two', b'like')

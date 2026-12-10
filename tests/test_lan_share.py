@@ -263,6 +263,233 @@ class LanShareTest(unittest.TestCase):
             finally:
                 service._close()
 
+    def test_rating_requires_account_permission_and_current_feed_ticket(self):
+        from urllib.parse import urlsplit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            clip = root/'video.mp4'
+            clip.write_bytes(b'fixture')
+            access = MediaAccess((1,None,None),'video','Sample')
+            class Catalog:
+                score = None
+                def libraries(self):
+                    return [{'id':'demo','name':'Demo','root':str(root)}]
+                def page(self, *_):
+                    return [access],1,0
+                def file(self, *_):
+                    return clip,'video/mp4'
+                def describe_rating(self, *_):
+                    return {'rating':self.score}
+                def set_rating(self, _library, _access, score):
+                    self.score = score
+                    return {'rating':score}
+            catalog = Catalog()
+            share = LanShare(catalog,addresses=lambda:['127.0.0.1'])
+            try:
+                started = share.start({'address':'127.0.0.1','port':0,'library_ids':['demo'],
+                                       'password':'fixture-password'})
+                origin = started['url'].rstrip('/')
+                port = urlsplit(origin).port
+                def request(route, auth=None, payload=None, posted_origin=origin):
+                    with closing(http.client.HTTPConnection('127.0.0.1',port,timeout=4)) as conn:
+                        headers = {'Cookie':auth} if auth else {}
+                        if payload is not None:
+                            headers.update({'Content-Type':'application/json','Origin':posted_origin})
+                        conn.request('GET' if payload is None else 'POST',route,
+                                     None if payload is None else json.dumps(payload),headers)
+                        reply = conn.getresponse()
+                        body = reply.read()
+                        return reply.status,dict(reply.getheaders()),body
+                def login(username=None, password='fixture-password'):
+                    code,headers,_ = request('/api/login',payload={'password':password, **({'username':username} if username else {})})
+                    self.assertEqual(code,204)
+                    return headers['Set-Cookie'].split(';')[0]
+                def items(session, path='/api/random-videos'):
+                    code,_,body = request(path,session)
+                    self.assertEqual(code,200)
+                    return json.loads(body)['items']
+                for name,permission in (('owner','trash'),('rater','rate'),('viewer','view'),('limited','guest')):
+                    share.save_rating_account({'username':name,'permission':permission,'password':f'{name}-password'})
+                owner,guest,rater,viewer,limited = (login('owner','owner-password'),login(),login('rater','rater-password'),
+                                                   login('viewer','viewer-password'),login('limited','limited-password'))
+                video, = items(owner)
+                regular, = items(owner,'/api/items?library=demo')
+                ticket = video['url'].split('/')[-1]
+                def rate(session, score, video_ticket=ticket, **kwargs):
+                    return request('/api/rating',session,{'ticket':video_ticket,'score':score},**kwargs)[0]
+                self.assertEqual(rate(guest,4),403)
+                self.assertEqual(rate(viewer,4),403)
+                self.assertEqual(rate(owner,True),400)
+                self.assertEqual(rate(owner,4,regular['url'].split('/')[-1]),404)
+                self.assertEqual(rate(owner,4,posted_origin='http://other'),403)
+                self.assertEqual(rate(owner,4),200)
+                self.assertEqual(items(owner)[0]['rating'],4)
+                self.assertNotIn('rating',items(guest)[0])
+                limited_item, = items(limited)
+                self.assertNotIn('rating',limited_item)
+                self.assertEqual(request(limited_item['url'],limited)[0],200)
+                for route in ('/api/items?library=demo','/api/libraries','/api/overview','/api/library-cover?library=demo'):
+                    self.assertEqual(request(route,limited)[0],403)
+                limited_ticket = limited_item['url'].split('/')[-1]
+                self.assertEqual(rate(limited,4,limited_ticket),403)
+                self.assertEqual(request('/api/rating',limited,{'ticket':limited_ticket})[0],403)
+                self.assertEqual(request(limited_item['url']+'/thumb',limited)[0],403)
+                rater_url = items(rater)[0]['url']
+                self.assertEqual(rate(rater,5,rater_url.split('/')[-1]),200)
+                self.assertEqual(rate(rater,0,rater_url.split('/')[-1]),403)
+                guest_url = items(guest)[0]['url']
+                self.assertEqual(rate(guest,5,guest_url.split('/')[-1]),403)
+                self.assertEqual(rate(owner,0),200)
+                self.assertEqual(items(owner),[])
+                self.assertEqual(items(guest),[])
+                self.assertEqual(request(guest_url,guest)[0],404)
+                guest_ticket = guest_url.split('/')[-1]
+                self.assertEqual(json.loads(request('/api/rating',guest,{'ticket':guest_ticket})[2]),
+                                 {'permission':'view','excluded':True})
+                self.assertEqual(request(regular['url'],owner)[0],404)
+                self.assertEqual(items(owner,'/api/items?library=demo'),[])
+                share.delete_rating_account({'username':'owner'})
+                self.assertEqual(rate(owner,3),401)
+            finally:
+                share.stop()
+
+    def test_owner_account_persists_and_password_rotation_revokes_authority(self):
+        from urllib.parse import urlsplit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            profile = root/'lan-share-password.json'
+            class Catalog:
+                def libraries(self):
+                    return [{'id':'demo','name':'Demo','root':str(root)}]
+            def fresh():
+                return LanShare(Catalog(),addresses=lambda:['127.0.0.1'],password_path=profile)
+            share = fresh()
+            def http_request(route, auth=None, payload=None):
+                origin = share.status()['url'].rstrip('/')
+                with closing(http.client.HTTPConnection('127.0.0.1',urlsplit(origin).port,timeout=4)) as conn:
+                    headers = {'Cookie':auth} if auth else {}
+                    if payload is not None:
+                        headers.update({'Content-Type':'application/json','Origin':origin})
+                    conn.request('GET' if payload is None else 'POST',route,
+                                 None if payload is None else json.dumps(payload),headers)
+                    response = conn.getresponse()
+                    return response.status,dict(response.getheaders()),response.read()
+            def start():
+                share.start({'address':'127.0.0.1','port':0,'library_ids':['demo'],'password':'fixture-password'})
+            def login(username, password):
+                creds = {'password':password}
+                if username:
+                    creds['username'] = username
+                code,headers,_ = http_request('/api/login',payload=creds)
+                self.assertEqual(code,204)
+                return headers['Set-Cookie'].split(';')[0]
+            def is_owner(auth):
+                status,_,response = http_request('/api/rating-session',auth)
+                self.assertEqual(status,200)
+                return json.loads(response)['permission'] == 'trash'
+            try:
+                start()
+                self.assertEqual(share.rating_accounts(),[])
+                self.assertEqual(share.save_rating_account({'username':'FixtureOwner','password':'separate-owner-password',
+                                                           'permission':'trash'}),
+                                 [{'username':'fixtureowner','permission':'trash'}])
+                self.assertNotIn('separate-owner-password',''.join(path.read_text(encoding='utf8') for path in root.iterdir()))
+                self.assertEqual(http_request('/api/login',payload={'username':'FixtureOwner','password':'fixture-password'})[0],401)
+                self.assertEqual(http_request('/api/login',payload={'username':'unknown','password':'fixture-password'})[0],401)
+                self.assertFalse(is_owner(login(None,'fixture-password')))
+                owner = login('FixtureOwner','separate-owner-password')
+                self.assertTrue(is_owner(owner))
+                share.save_rating_account({'username':'FixtureOwner','password':'owner-password-changed','permission':'trash'})
+                self.assertEqual(http_request('/api/rating-session',owner)[0],401)
+                share.stop()
+                share = fresh()
+                start()
+                self.assertEqual(http_request('/api/rating-session',owner)[0],401)
+                self.assertEqual(share.rating_accounts(),[{'username':'fixtureowner','permission':'trash'}])
+                self.assertEqual(http_request('/api/login',payload={'username':'FixtureOwner','password':'separate-owner-password'})[0],401)
+                owner = login('FixtureOwner','owner-password-changed')
+                self.assertTrue(is_owner(owner))
+                self.assertEqual(share.save_rating_account({'username':'fixtureowner','permission':'rate'}),
+                                 [{'username':'fixtureowner','permission':'rate'}])
+                self.assertEqual(http_request('/api/rating-session',owner)[0],401)
+                rated = login('FIXTUREOWNER','owner-password-changed')
+                self.assertEqual(json.loads(http_request('/api/rating-session',rated)[2]),{'permission':'rate'})
+                self.assertEqual(http_request('/api/rating-pair',payload={'code':'12345678'})[0],404)
+                self.assertEqual(share.delete_rating_account({'username':'fixtureowner'}),[])
+                self.assertEqual(http_request('/api/rating-session',rated)[0],401)
+            finally:
+                share.stop()
+
+    def test_real_owner_zero_moves_only_selected_attachment(self):
+        from urllib.parse import urlsplit
+        from local_video.desktop_service import DesktopService
+        from local_video.discovery import Video
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            library, trash = root/'fixture', root/'trash'
+            library.mkdir()
+            trash.mkdir()
+            service = DesktopService(root/'data', root)
+            try:
+                store = service._store
+                service._libraries.items = [{'id':'fixture','name':'Fixture','path':str(library)}]
+                store.video_ratings.configure(trash)
+                paths = {}
+                for media in ('1','2'):
+                    clip = Video('19',media,'fixture','https://video.twimg.com/test.mp4','https://x.com/fixture/status/19')
+                    job = store.enqueue(clip,library,'best')
+                    path = library/f'19-{media}.mp4'
+                    path.write_bytes(media.encode('ascii'))
+                    paths[media.encode('ascii')] = path
+                    store.set_state(job,'completed',bytes=1)
+                    with store.lock,store.db:
+                        store.db.execute('UPDATE jobs SET local_path=? WHERE id=?',(str(path),job))
+                        store.resources.record(job)
+                share = LanShare(service._lan_share.catalog, addresses=lambda:['127.0.0.1'])
+                try:
+                    state = share.start({'address':'127.0.0.1','port':0,'library_ids':['fixture'],
+                                         'password':'fixture-password'})
+                    origin = state['url'].rstrip('/')
+                    auth = {}
+                    def request(route, payload=None):
+                        with closing(http.client.HTTPConnection('127.0.0.1',urlsplit(origin).port,timeout=4)) as conn:
+                            headers = dict(auth)
+                            if payload is not None:
+                                headers.update({'Content-Type':'application/json','Origin':origin})
+                            conn.request('POST' if payload is not None else 'GET',route,
+                                         json.dumps(payload) if payload is not None else None,headers)
+                            reply = conn.getresponse()
+                            return reply.status,dict(reply.getheaders()),reply.read()
+                    share.save_rating_account({'username':'owner','password':'owner-password','permission':'trash'})
+                    status,headers,_ = request('/api/login',{'username':'owner','password':'owner-password'})
+                    self.assertEqual(status,204)
+                    auth['Cookie'] = headers['Set-Cookie'].split(';')[0]
+                    items = json.loads(request('/api/random-videos')[2])['items']
+                    self.assertEqual(len(items),2)
+                    old_cards = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards']
+                    card, = old_cards
+                    self.assertEqual(len(card['media']),2)
+                    selected,sibling = items
+                    original = request(selected['url'])[2]
+                    other = request(sibling['url'])[2]
+                    ticket = selected['url'].split('/')[-1]
+                    self.assertEqual(request('/api/rating',{'ticket':ticket,'score':0})[0],200)
+                    self.assertFalse(paths[original].exists())
+                    self.assertEqual(paths[other].read_bytes(),other)
+                    self.assertEqual([item.read_bytes() for item in trash.iterdir()],[original])
+                    self.assertEqual(request(selected['url'])[0],404)
+                    self.assertEqual(request(sibling['url'])[2],other)
+                    self.assertTrue(json.loads(request('/api/rating',{'ticket':ticket})[2])['excluded'])
+                    live, = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards']
+                    self.assertEqual([item['id'] for item in live['media']],[sibling['id']])
+                finally:
+                    share.stop()
+            finally:
+                service._close()
+
     def test_comic_checks_session_after_render(self):
         handler = object.__new__(ShareHandler)
         handler.server = Mock()

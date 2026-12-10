@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { call, desktop } from "./api";
 import { Button } from "./components/ui/button";
+import { Modal } from "./components/ui/dialog";
 import type { Library } from "./types";
 
 export type LanShareStatus = {
@@ -22,6 +23,134 @@ export function validatedLanStatus(value: LanShareStatus | null): LanShareStatus
   return value;
 }
 
+const permissionLabels = {
+  guest: "访客：仅随机刷视频（强制清屏）", view: "只浏览", rate: "可打 1–5 分", trash: "可打 0–5 分",
+};
+type RatingPermission = keyof typeof permissionLabels;
+type RatingAccount = { username: string; permission: RatingPermission };
+
+function RatingAccounts({ onClose }: { onClose: () => void }) {
+  const [accounts, setAccounts] = useState<RatingAccount[] | null>(null);
+  const [editing, setEditing] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [permission, setPermission] = useState<RatingPermission>("view");
+  const [deleting, setDeleting] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const requestBusy = useRef(false);
+  const normalized = username.trim().toLowerCase();
+  const validPassword = Array.from(password).length >= 10 && Array.from(password).length <= 128;
+  const duplicate = !editing && (accounts ?? []).some(account => account.username === normalized);
+  const canSave = !!accounts && !working && !deleting && !!normalized && normalized.length <= 32 && !duplicate
+    && (validPassword || (!!editing && !password));
+
+  useEffect(() => {
+    let current = true;
+    void call<RatingAccount[]>("lan_rating_accounts").then(items => {
+      if (!Array.isArray(items)) throw Error("无法读取账号列表。");
+      if (current) setAccounts(items);
+    }).catch(cause => {
+      if (current) setError(cause instanceof Error ? cause.message : "无法读取账号列表。");
+    }).finally(() => {
+      if (current) setLoading(false);
+    });
+    return () => { current = false; };
+  }, [retry]);
+
+  function resetEditor(account?: RatingAccount) {
+    setEditing(account?.username ?? "");
+    setUsername(account?.username ?? "");
+    setPermission(account?.permission ?? "view");
+    setPassword("");
+  }
+
+  async function mutate(remove: boolean) {
+    if (requestBusy.current || (remove ? !deleting : !canSave)) return;
+    requestBusy.current = true;
+    setWorking(true);
+    setError("");
+    setNotice("");
+    try {
+      const items = await call<RatingAccount[]>(remove ? "lan_rating_account_delete" : "lan_rating_account_save",
+        remove ? { username: deleting } : { username: editing || normalized, permission, ...(password ? {password} : {}) });
+      if (!Array.isArray(items)) throw Error("无法读取账号列表。");
+      setAccounts(items);
+      if (!remove || editing === deleting) resetEditor();
+      setDeleting("");
+      setNotice(remove ? "账号已删除。" : "账号已保存。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法更新账号。");
+    } finally {
+      setWorking(false);
+      requestBusy.current = false;
+    }
+  }
+
+  return <Modal open onClose={() => { if (!requestBusy.current) onClose(); }} title="局域网访问账号">
+    <div className="grid gap-4">
+      <p>共享访问密码只能浏览。独立账号可以分配随机视频、浏览或评分权限。</p>
+      {loading && <p role="status">正在读取账号…</p>}
+      {error && <p role="alert" className="duplicate-error">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {!loading && !accounts && <Button type="button" variant="outline" onClick={() => {
+        setLoading(true);
+        setError("");
+        setRetry(value => value + 1);
+      }}>重新读取账号</Button>}
+      {accounts && <>
+        {!accounts.length ? <p>暂无访问账号。</p> : <ul className="grid list-none gap-2 p-0 m-0">
+          {accounts.map(account => <li key={account.username} className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 grow break-all">{account.username}</span>
+            <small>{permissionLabels[account.permission]}</small>
+            {deleting === account.username ? <>
+              <Button type="button" size="sm" variant="outline" disabled={working}
+                onClick={() => { setDeleting(""); setError(""); }}>取消删除</Button>
+              <Button type="button" size="sm" variant="outline" disabled={working} onClick={() => void mutate(true)}>
+                确认删除 {account.username}
+              </Button>
+            </> : <>
+              <Button type="button" size="sm" variant="outline" disabled={working || !!deleting}
+                aria-label={`编辑 ${account.username}`} onClick={() => {
+                  resetEditor(account);
+                  setError("");
+                  setNotice("");
+                }}>编辑</Button>
+              <Button type="button" size="sm" variant="outline" disabled={working || !!deleting}
+                aria-label={`删除 ${account.username}`} onClick={() => setDeleting(account.username)}>删除</Button>
+            </>}
+          </li>)}
+        </ul>}
+        <fieldset disabled={working || !!deleting} className="grid gap-2">
+          <legend>{editing ? "编辑账号" : "添加账号"}</legend>
+          <label className="grid gap-2">用户名<input value={username} maxLength={32} readOnly={!!editing}
+            autoComplete="off" onChange={event => setUsername(event.target.value)} /></label>
+          {duplicate && <p>这个用户名已存在，请通过列表编辑。</p>}
+          <label className="grid gap-2">账号密码<input type="password" value={password} minLength={10} maxLength={128}
+            autoComplete="new-password" aria-describedby="lan-account-password-help"
+            onChange={event => setPassword(event.target.value)} /></label>
+          <p id="lan-account-password-help">{editing ? "留空保留原密码，或填写至少 10 个字符来重置。" : "使用至少 10 个字符，并与访客的访问密码区分。"}</p>
+          <label className="grid gap-2">权限<select value={permission} onChange={event => setPermission(event.target.value as RatingPermission)}>
+            {Object.entries(permissionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          {permission === "trash" && <p>打 0 分会把符合条件的视频移入桌面的垃圾库。</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!canSave} onClick={() => void mutate(false)}>保存账号</Button>
+            {editing && <Button type="button" variant="outline" onClick={() => {
+              resetEditor();
+              setError("");
+              setNotice("");
+            }}>返回添加账号</Button>}
+          </div>
+        </fieldset>
+      </>}
+    </div>
+  </Modal>;
+}
+
 export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   launchOnStart, onLaunchOnStartChange, settingsPending }: {
   libraries: Library[];
@@ -38,6 +167,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const [manageAccounts, setManageAccounts] = useState(false);
   const section = useRef<HTMLElement>(null);
   const initialized = useRef(false);
   const reportedChangedLibraries = useRef(new Set<string>());
@@ -109,7 +239,9 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
         <>
           <p role="status">共享中 · {share.library_ids.length} 个媒体库</p>
           <label>手机浏览器打开<input aria-label="局域网访问地址" value={share.url} readOnly onFocus={(event) => event.currentTarget.select()} /></label>
-          <Button variant="outline" disabled={pending} onClick={() => void change(false)}>停止共享</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={pending} onClick={() => void change(false)}>停止共享</Button>
+          </div>
         </>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void change(true); }}>
@@ -139,6 +271,11 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
           <Button disabled={pending || !address || !validLibraryIds.length || (!canUseSavedPassword && !canUseNewPassword)}>开启共享</Button>
         </form>
       )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" onClick={() => setManageAccounts(true)}>管理访问账号</Button>
+        <small>共享访问密码只提供浏览权限，评分需要独立账号。</small>
+      </div>
+      {manageAccounts && <RatingAccounts onClose={() => setManageAccounts(false)} />}
       {notice && <p role="status">{notice}</p>}
     </section>
   );

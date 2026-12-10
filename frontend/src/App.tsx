@@ -16,6 +16,7 @@ import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
 import { LanShareSettings, validatedLanStatus, type LanShareStatus } from "./LanShareSettings";
 import { RandomVideoPicker } from "./RandomVideoPicker";
+import { useVideoTrash, VideoTrash, VideoTrashSetup } from "./VideoTrash";
 import {
   ContentMenu,
   ContentContextMenu,
@@ -116,7 +117,7 @@ const settingsGroups = [
 ] as const;
 type SettingsGroup = (typeof settingsGroups)[number][0];
 type Page =
-  "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings";
+  "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings" | "video-trash";
 const taskPageSize = 50;
 const LAN_HOLD_MS = 600;
 const LAN_HOLD_MOVE_TOLERANCE_PX = 10;
@@ -137,6 +138,7 @@ const titles: Record<Page, string> = {
   archive: "媒体库",
   organize: "媒体工具",
   settings: "偏好设置",
+  "video-trash": "垃圾库",
 };
 const labels: Record<string, string> = {
   pending: "等待下载",
@@ -393,6 +395,7 @@ function Workspace() {
   const [scanRunning, setScanRunning] = useState(false);
   const [localScan, setLocalScan] = useState<Library | null>(null);
   const [randomVideoPicker, setRandomVideoPicker] = useState(false);
+  const videoTrash = useVideoTrash(desktop);
   const [telegramAccountReset, setTelegramAccountReset] = useState(0);
   const [lastRandomVideoLibraries, setLastRandomVideoLibraries] = useState<string[]>();
   const [localRevision, setLocalRevision] = useState(0);
@@ -1409,6 +1412,7 @@ function Workspace() {
     </>
   );
   const libraryCards = (
+    <>
     <Collections studio={studio} libraryPage={page === "archive" && !scope}
       onRandom={desktop ? () => setRandomVideoPicker(true) : undefined}
       scanningId={scanRunning ? localScan?.id : null}
@@ -1421,6 +1425,10 @@ function Workspace() {
         setSettingsTab("files");
       }}
     />
+    {videoTrash.status && (
+      <Button type="button" variant="outline" onClick={() => navigate("video-trash")}>垃圾库</Button>
+    )}
+    </>
   );
   return (
     <PrivacyProvider
@@ -2114,6 +2122,7 @@ function Workspace() {
               />
             </div>
             {page === "archive" && !scope && libraryCards}
+            {page === "video-trash" && <VideoTrash trash={videoTrash} privacy={!!data.settings.privacy_mode} />}
             {page === "organize" && !toolOpen && (
               <div className="media-tools-landing">
                 <div className="media-tools-entries">
@@ -2575,6 +2584,7 @@ function Workspace() {
         {localScan && (
           <LocalImportDialog library={localScan} onRunningChange={setScanRunning} scanCurrentPath close={() => setLocalScan(null)} changed={localChanged} />
         )}
+        <VideoTrashSetup trash={videoTrash} />
         {randomVideoPicker && (
           <RandomVideoPicker
             libraries={data.libraries}

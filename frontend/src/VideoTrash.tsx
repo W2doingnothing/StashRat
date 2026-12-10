@@ -1,0 +1,126 @@
+import { useEffect, useState } from "react";
+import { call } from "./api";
+import { Button } from "./components/ui/button";
+import { Modal } from "./components/ui/dialog";
+
+type TrashItem = {
+  id: string;
+  title: string;
+  library_id: string;
+  trashed_at: number;
+  expires_at: number;
+  shared: boolean;
+};
+type TrashStatus = { configured: boolean; path: string; items: TrashItem[] };
+
+function trashStatus(value: TrashStatus | null) {
+  if (!value || typeof value.configured !== "boolean" || !Array.isArray(value.items)) {
+    throw Error("垃圾库暂不可用，请检查桌面程序版本。");
+  }
+  return value;
+}
+
+export function useVideoTrash(enabled: boolean) {
+  const [status, setStatus] = useState<TrashStatus>();
+  const [setup, setSetup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    void call<TrashStatus | null>("video_trash_status").then(trashStatus).then(value => {
+      if (!current) return;
+      setStatus(value);
+      if (!value.configured) setSetup(true);
+    }).catch(() => {
+      // A legacy or synthetic read-only bridge must not show a setup prompt.
+    });
+    return () => { current = false; };
+  }, [enabled]);
+
+  async function refresh() {
+    setError("");
+    try { setStatus(trashStatus(await call<TrashStatus>("video_trash_status"))); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "无法读取垃圾库。"); }
+  }
+  async function choose() {
+    setBusy(true);
+    setError("");
+    try {
+      const value = await call<TrashStatus | null>("video_trash_choose");
+      if (value) {
+        setStatus(trashStatus(value));
+        setSetup(false);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "无法设置垃圾库。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function restore(id: string) {
+    setBusy(true);
+    setError("");
+    try { setStatus(trashStatus(await call<TrashStatus>("video_trash_restore", { id }))); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "无法恢复视频。"); }
+    finally { setBusy(false); }
+  }
+  return { status, setup, busy, error, refresh, choose, restore,
+    dismiss() { if (!busy) { setError(""); setSetup(false); } },
+  };
+}
+
+type Trash = ReturnType<typeof useVideoTrash>;
+
+export function VideoTrashSetup({ trash }: { trash: Trash }) {
+  return (
+    <Modal open={trash.setup} onClose={trash.dismiss} title="设置视频垃圾库">
+      <div className="grid gap-4">
+        <p>选择一个本机文件夹存放评为 0 分的视频。垃圾库不参与随机播放，也不会通过局域网共享。</p>
+        {trash.error && <p role="alert">{trash.error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={trash.busy} onClick={() => void trash.choose()}>选择垃圾库文件夹</Button>
+          <Button variant="outline" disabled={trash.busy} onClick={trash.dismiss}>稍后设置</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function expiry(value: number) {
+  return Number.isFinite(value) && value > 0 ? new Intl.DateTimeFormat("zh-CN", {
+    dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(value * 1000)) : "";
+}
+
+export function VideoTrash({ trash, privacy }: { trash: Trash; privacy: boolean }) {
+  useEffect(() => { void trash.refresh(); }, []);
+  return (
+    <section className="settings-card grid gap-4" aria-label="垃圾库">
+      <div className="grid gap-2">
+        <h2>待恢复视频</h2>
+        <p>垃圾库仅用于暂存 0 分视频，不对局域网设备开放。</p>
+      </div>
+      {!trash.status?.configured ? <div>
+        <Button disabled={trash.busy} onClick={() => void trash.choose()}>选择垃圾库文件夹</Button>
+      </div> : <>
+        {!privacy && trash.status.path && <p className="break-all">{trash.status.path}</p>}
+        {trash.status.items.length === 0 && <p role="status">垃圾库为空。</p>}
+        <ul className="grid gap-2">
+          {trash.status.items.map(item => (
+            <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-2">
+              <div className="grid min-w-0 gap-2">
+                <strong className="break-all">{privacy ? "已移入垃圾库的视频" : item.title}</strong>
+                {expiry(item.expires_at) && <small>保留至 {expiry(item.expires_at)}</small>}
+                {item.shared && <small>仍有其他引用，原文件未移走。</small>}
+              </div>
+              <Button size="sm" variant="outline" disabled={trash.busy}
+                onClick={() => void trash.restore(item.id)} aria-label={privacy ? "恢复视频" : `恢复 ${item.title}`}>恢复</Button>
+            </li>
+          ))}
+        </ul>
+      </>}
+      {trash.error && <p role="alert">{trash.error}</p>}
+    </section>
+  );
+}

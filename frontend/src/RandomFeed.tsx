@@ -15,8 +15,9 @@ type Entry = {
   count: number;
   canPrevious: boolean;
   privacy: boolean;
+  rating: number | null;
 };
-type Ticket = { url: string; token: string; library?: string } & PlaybackAudio;
+type Ticket = { url: string; token: string; library?: string; rating?: number | null } & PlaybackAudio;
 type View = {
   state: "loading" | "hidden" | "playing" | "manual" | "empty" | "close-error";
   entry?: Entry;
@@ -28,8 +29,11 @@ type Controls = {
   play: () => void;
   fullscreen: () => void;
   close: () => void;
+  rate: (score: number) => void;
+  undoTrash: (id: string) => void;
 };
 
+const VIDEO_SCORES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_SKIPS = 8;
 const LOAD_LIMIT_MS = 12000;
 const WHEEL_IDLE_MS = 235;
@@ -53,6 +57,10 @@ export default function RandomFeed() {
   const controls = useRef<Controls | null>(null);
   const [view, setView] = useState<View>({ state: "loading" });
   const [skipped, setSkipped] = useState(false);
+  const [ratingPending, setRatingPending] = useState(false);
+  const [ratingError, setRatingError] = useState("");
+  const [confirmTrash, setConfirmTrash] = useState(false);
+  const [undoId, setUndoId] = useState<string>();
 
   useEffect(() => {
     const surface = stage.current!;
@@ -61,6 +69,7 @@ export default function RandomFeed() {
     let closing = false;
     let revision = 0;
     let lastApplied = 0;
+    let ratingBusy = false;
     let entry: Entry | undefined;
     let steps = Promise.resolve();
     let player: Artplayer | undefined;
@@ -150,14 +159,17 @@ export default function RandomFeed() {
           if (!isCurrent(id) || ready) return;
           ready = true;
           clearDeadline();
-          if (result.library) item = { ...item, library: result.library };
+          item = entry?.revision === item.revision ? entry : item;
+          item = { ...item, library: result.library ?? item.library,
+            rating: result.rating !== undefined ? result.rating : item.rating };
           entry = item;
           setView({ state: "playing", entry: item });
           play();
         };
         instance.on("video:canplay", onReady);
         instance.on("video:playing", () => {
-          if (isCurrent(id)) setView({ state: "playing", entry: item });
+          if (isCurrent(id)) setView({ state: "playing", entry });
+
         });
         instance.on("video:error", fail);
         if (instance.video.error) fail();
@@ -166,7 +178,10 @@ export default function RandomFeed() {
     }
 
     function step(direction: Direction, remaining = MAX_SKIPS) {
-      if (!alive || closing || (revision === lastApplied && direction === "previous" && !entry?.canPrevious)) return;
+      if (!alive || closing || ratingBusy ||
+          (revision === lastApplied && direction === "previous" && !entry?.canPrevious)) return;
+      setRatingError("");
+      setConfirmTrash(false);
       const id = ++revision;
       stop();
       setView({ state: "loading" });
@@ -196,6 +211,59 @@ export default function RandomFeed() {
     function navigate(direction: Direction) {
       setSkipped(false);
       step(direction);
+    }
+
+    async function rate(score: number) {
+      const item = entry;
+      if (ratingBusy || !item || !isCurrent(lastApplied)) return;
+      ratingBusy = true;
+      setRatingPending(true);
+      setRatingError("");
+      setConfirmTrash(false);
+      // Invalidate callbacks and release the decoder before attempting a Windows file move.
+      const id = score === 0 ? ++revision : revision;
+      if (score === 0) {
+        lastApplied = id;
+        stop();
+        setView({ state: "loading", entry: item });
+      }
+      try {
+        const result = await call<{ rating: number; trash_id?: string }>("random_feed_rate", { revision: item.revision, score });
+        if (!isCurrent(id) || entry?.revision !== item.revision) return;
+        const rated = { ...entry, rating: result.rating };
+        entry = rated;
+        if (result.rating === 0) {
+          setUndoId(result.trash_id);
+          ratingBusy = false;
+          navigate("next");
+        } else {
+          setView(value => ({ ...value, entry: rated }));
+        }
+      } catch (error) {
+        if (isCurrent(id)) {
+          setRatingError(error instanceof Error ? error.message : "无法保存视频评分");
+          if (score === 0) open(item, id, "current", Math.min(MAX_SKIPS, item.count));
+        }
+      } finally {
+        ratingBusy = false;
+        if (alive) setRatingPending(false);
+      }
+    }
+
+    async function undoTrash(id: string) {
+      if (ratingBusy) return;
+      ratingBusy = true;
+      setRatingPending(true);
+      setRatingError("");
+      try {
+        if (!(await call<boolean>("random_feed_restore", { id }))) throw Error("无法恢复视频，请到垃圾库重试。");
+        if (alive) setUndoId(undefined);
+      } catch (reason) {
+        if (alive) setRatingError(reason instanceof Error ? reason.message : "无法恢复视频。");
+      } finally {
+        ratingBusy = false;
+        if (alive) setRatingPending(false);
+      }
     }
 
     function close() {
@@ -238,6 +306,7 @@ export default function RandomFeed() {
 
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === " " && event.target instanceof HTMLElement && event.target.closest("button")) return;
       const key = event.key.toLowerCase();
       if (!["escape", "f", "arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) return;
       if (key === " " && !player) return;
@@ -275,6 +344,7 @@ export default function RandomFeed() {
 
     controls.current = {
       step: navigate, play, fullscreen, close,
+      rate: score => { void rate(score); }, undoTrash: id => { void undoTrash(id); },
       reveal: () => {
         if (!entry?.privacy || player || deadline !== undefined || !isCurrent(lastApplied)) return;
         open(entry, revision, "next", Math.min(MAX_SKIPS, entry.count));
@@ -332,13 +402,39 @@ export default function RandomFeed() {
           {showTitle && <strong title={item.title}>{item.title}</strong>}
           {item && (!item.privacy || showTitle) && <span>{item.library}</span>}
           {skipped && <span role="status">已跳过无法播放的视频</span>}
+          {ratingError && <span role="alert" title={ratingError}>{ratingError}</span>}
+          {undoId && <div className="random-feed-undo">
+            <span role="status">已移入垃圾库</span>
+            <Button type="button" size="sm" variant="outline" disabled={ratingPending}
+              onClick={() => controls.current?.undoTrash(undoId)}>撤销</Button>
+          </div>}
         </div>
+        {showTitle && (view.state === "playing" || view.state === "manual") && (
+          <div className="random-feed-rating" role="group" aria-label="视频评分">
+            <span>评分</span>
+            {VIDEO_SCORES.map(score => (
+              <Button key={score} type="button" size="sm" variant="outline"
+                aria-label={score === 0 ? "0 分：移入垃圾库" : `${score} 分`}
+                aria-pressed={item.rating === score} disabled={ratingPending}
+                title={score === 0 ? "移入垃圾库（可恢复）" : undefined}
+                onClick={() => score === 0 ? setConfirmTrash(true) : controls.current?.rate(score)}>
+                {score}
+              </Button>
+            ))}
+            {confirmTrash && !ratingPending && (
+              <div className="random-feed-rating-confirm" role="group" aria-label="确认移入垃圾库">
+                <Button type="button" size="sm" onClick={() => controls.current?.rate(0)}>移入垃圾库</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => setConfirmTrash(false)}>取消</Button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="random-feed-actions">
           {item && <span className="random-feed-count" aria-label={`第 ${item.index + 1} 个，共 ${item.count} 个`}>{item.index + 1} / {item.count}</span>}
-          <Button type="button" variant="outline" size="sm" aria-label="上一个视频" title="上一个 (↑)" disabled={!item?.canPrevious} onClick={() => controls.current?.step("previous")}>
+          <Button type="button" variant="outline" size="sm" aria-label="上一个视频" title="上一个 (↑)" disabled={ratingPending || !item?.canPrevious} onClick={() => controls.current?.step("previous")}>
             <ArrowUp size={17} aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" size="sm" aria-label="下一个视频" title="下一个 (↓)" disabled={!item?.count} onClick={() => controls.current?.step("next")}>
+          <Button type="button" variant="outline" size="sm" aria-label="下一个视频" title="下一个 (↓)" disabled={ratingPending || !item?.count} onClick={() => controls.current?.step("next")}>
             <ArrowDown size={17} aria-hidden="true" />
           </Button>
         </div>

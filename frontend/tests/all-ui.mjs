@@ -25,4 +25,5 @@ await import("./lan-share-ui.mjs");
 await import("./lan-password-ui.mjs");
 await import("./lan-desktop-polish-ui.mjs");
 await import("./lan-gestures-ui.mjs");
+await import("./lan-ratings-ui.mjs");
 await import("./lan-install-ui.mjs");
