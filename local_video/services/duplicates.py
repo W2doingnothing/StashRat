@@ -1,21 +1,31 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A read-only inventory and full-file duplicate scan over selected catalog libraries."""
+"""Full-file duplicate inventory and guarded recycling over catalogued libraries."""
+from base64 import b64encode
 from collections import Counter, OrderedDict, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import os
+from io import BytesIO
+import secrets
 from pathlib import Path
 import stat
 from threading import Condition, Thread
 
 from ..archive import comparable_path
+from ..images import read_image
 from ..local_collection import LocalCollection
+from ..local_import_files import COMIC_EXTENSIONS, IMAGE_EXTENSIONS, comic_pages, read_page
+from ..removal import checked_path, recycle_file, recycle_verified
+from ..windows_thumbnail import windows_thumbnail
+from .playback import VIDEO_TYPES
 from ..runner import destination_for
 
 
 _ACTIVE = frozenset(('running', 'paused', 'canceling'))
 _PARTIAL_SUFFIXES = frozenset(('.part', '.partial', '.joining', '.crdownload', '.tmp'))
+_THUMBNAIL_SIZE = (480, 480)
+_LARGE_IMAGE_SIZE = (1280, 1280)
 
 
 class _Cancelled(Exception):
@@ -33,6 +43,8 @@ class Candidate:
     path: Path | None = None
     external: bool = False
     reason: str = ''
+    protected: bool = False
+    source_label: str = ''
 
 
 def _fingerprint(info):
@@ -70,6 +82,8 @@ def _inventory(store, libraries):
     """Snapshot registered queue/collection rows, then yield paths without a held DB lock."""
     with store.lock:
         plans = []
+        shared_entries = {row[0] for row in store.db.execute(
+            'SELECT entry FROM local_memberships GROUP BY entry HAVING count(*) > 1')}
         for library in libraries:
             key, root = library['id'], library['path']
             migration = store.db.execute("""SELECT 1 FROM library_moves
@@ -80,8 +94,11 @@ def _inventory(store, libraries):
                 continue
             x = [dict(r) for r in store.db.execute("""SELECT author,tweet_id,media_id,media_type,extension,
                 quality,output,local_path,state FROM jobs WHERE output=? AND state NOT IN ('canceled')""", (root,))]
-            telegram = store.db.execute("""SELECT ll.*, ts.library, ml.state AS model_state
+            telegram = store.db.execute("""SELECT ll.*, ts.library, ml.state AS model_state,
+                    COALESCE(NULLIF(tm.forward_title,''),NULLIF(c.author,''),'') AS source_label
                 FROM telegram_saved ts JOIN model_locations ml ON ml.id=ts.model_location
+                JOIN model_variants v ON v.id=ml.variant_id JOIN model_media media ON media.id=v.media_id
+                JOIN model_contents c ON c.id=media.content_id LEFT JOIN telegram_messages tm ON tm.content=c.id
                 LEFT JOIN local_locations ll ON ll.id=ts.local_location WHERE ts.library=?""", (key,)).fetchall()
             incomplete_telegram = store.db.execute("""SELECT count(*) FROM telegram_downloads
                 WHERE library_id=? AND state NOT IN ('completed','canceled')""", (key,)).fetchone()[0]
@@ -105,18 +122,20 @@ def _inventory(store, libraries):
                 continue
             try:
                 path = comparable_path(destination_for(row))
-                yield Candidate(key, 'x', path, not path.is_relative_to(root))
+                registered = Path(row['local_path']) if row['local_path'] else path
+                yield Candidate(key, 'x', path, not path.is_relative_to(root),
+                                protected=not _no_alias(registered), source_label=row['author'] or '')
             except (OSError, ValueError, RuntimeError):
                 yield Candidate(key, 'x', reason='unavailable')
         for _ in range(incomplete_telegram):
             yield Candidate(key, 'telegram', reason='incomplete')
         for row in telegram:
-            yield _location(key, 'telegram', dict(row), root)
+            yield _location(key, 'telegram', dict(row), root, shared_entries)
         for row in local:
-            yield _location(key, 'local', dict(row), root)
+            yield _location(key, 'local', dict(row), root, shared_entries)
 
 
-def _location(key, platform, row, root):
+def _location(key, platform, row, root, shared_entries):
     if row.get('model_state', 'completed') != 'completed':
         return Candidate(key, platform, reason='incomplete')
     if row['directory']:
@@ -124,7 +143,33 @@ def _location(key, platform, row, root):
     if not row['path'] or LocalCollection.state(row) != 'available':
         return Candidate(key, platform, reason='unavailable')
     path = comparable_path(Path(row['path']))
-    return Candidate(key, platform, path, not row['managed'] or not path.is_relative_to(root))
+    return Candidate(key, platform, path, not row['managed'] or not path.is_relative_to(root),
+                     protected=row['entry'] in shared_entries or not _no_alias(path),
+                     source_label=row.get('source_label') or '')
+
+
+def _no_alias(path):
+    try:
+        checked_path(path)
+        return comparable_path(path.resolve(strict=True)) == path
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _media_kind(path):
+    suffix = path.suffix.lower()
+    if suffix in VIDEO_TYPES:
+        return 'video'
+    if suffix[1:] in COMIC_EXTENSIONS:
+        return 'comic'
+    if suffix[1:] in IMAGE_EXTENSIONS or suffix in ('.gif', '.avif', '.bmp'):
+        return 'image'
+    return 'unknown'
+
+
+def _reclaimable(size, copies):
+    return size * min(sum(copy['recyclable'] for copy in copies), max(0, len(copies) - 1))
+
 
 
 class DuplicateScan:
@@ -286,7 +331,7 @@ class DuplicateScan:
             self._checkpoint()
             if len(copies) < 2 and not self._shared(copies[0]):
                 continue
-            current, verified, protected = [], {}, 0
+            current, verified = [], {}
             for copy in copies:
                 signature = copy['signature']
                 aliases = {}
@@ -303,20 +348,149 @@ class DuplicateScan:
                 external = any(item.external for item in references)
                 # An inode with additional links (including unselected libraries) isn't
                 # guaranteed to free space by removing a listed catalog file.
-                protected += external or signature[-1] > 1
-                path = str(next(iter(aliases)))
+                primary = next(iter(aliases))
+                recyclable = (not external and signature[-1] == 1 and len(references) == 1
+                              and not references[0].protected and _no_alias(primary))
+                path = str(primary)
                 verified.update((str(alias), signature) for alias in aliases)
-                current.append(dict(path=path, alias_paths=[str(alias) for alias in aliases if str(alias) != path],
+                current.append(dict(id=secrets.token_hex(16), kind=_media_kind(primary),
+                                    recyclable=recyclable, path=path, alias_paths=[str(alias) for alias in aliases if str(alias) != path],
                                     external=external, alias_count=len(references) - 1,
                                     library_ids=sorted({item.library_id for item in references}),
-                                    platforms=sorted({item.platform for item in references})))
+                                    platforms=sorted({item.platform for item in references}),
+                                    source_labels=sorted({item.source_label[:200] for item in references if item.source_label})))
             if len(current) >= 2 or (current and current[0]['alias_count']):
                 paths.update(verified)
-                groups.append(dict(sha256=digest, size_bytes=size, physical_copies=len(current), copies=current,
-                                   reclaimable_bytes=size * (len(current) - max(1, protected))))
+                groups.append(dict(id=secrets.token_hex(16), sha256=digest, size_bytes=size,
+                                   physical_copies=len(current), copies=current,
+                                   reclaimable_bytes=_reclaimable(size, current)))
         self._update(skipped=dict(skipped))
         groups.sort(key=lambda group: (-group['reclaimable_bytes'], -group['size_bytes'], group['sha256']))
         return groups, paths
+
+    def _group(self, identifier):
+        if self._snapshot['state'] == 'completed':
+            for group in self._snapshot['groups']:
+                if group['id'] == identifier:
+                    return group
+        raise ValueError('此扫描结果已失效，请重新扫描')
+
+    def _copy_path(self, copy):
+        path = Path(copy['path'])
+        signature = self._opened_paths.get(copy['path'])
+        if signature:
+            try:
+                if comparable_path(path.resolve(strict=True)) == path and _inspect(path) == signature:
+                    return path, signature
+            except (OSError, ValueError, RuntimeError):
+                pass
+        raise ValueError('此文件已变化，请重新扫描')
+
+    def _selected_copy(self, request):
+        with self._gate:
+            group = self._group(request['group_id'])
+            for copy in group['copies']:
+                if copy['id'] == request['copy_id']:
+                    path, signature = self._copy_path(copy)
+                    return copy['kind'], path, signature
+        raise ValueError('找不到此扫描结果中的文件')
+
+    def preview(self, request):
+        kind, path, _ = self._selected_copy(request)
+        size = _LARGE_IMAGE_SIZE if request.get('large') else _THUMBNAIL_SIZE
+        try:
+            if kind == 'image':
+                image = read_image(path, size=size)
+            elif kind == 'video':
+                image = windows_thumbnail(path, size)
+            elif kind == 'comic':
+                pages = comic_pages(path)
+                image = read_page(path, pages[0]['id'], size) if pages else None
+            else:
+                return None
+        except (OSError, ValueError, RuntimeError):
+            return None
+        if image is None:
+            return None
+        with image:
+            self._selected_copy(request)
+            with BytesIO() as output, image.convert('RGB') as rgb:
+                rgb.save(output, 'JPEG', quality=85)
+                return 'data:image/jpeg;base64,' + b64encode(output.getvalue()).decode('ascii')
+
+    def video_path(self, request):
+        kind, path, signature = self._selected_copy(request)
+        if kind != 'video':
+            raise ValueError('请选择视频')
+        return path, signature
+
+    def recycle(self, request):
+        with self._gate:
+            group = self._group(request['group_id'])
+            selected = set(request['copy_ids'])
+            copies = {copy['id']:copy for copy in group['copies']}
+            if not selected or len(selected) != len(request['copy_ids']) or not selected <= copies.keys():
+                raise ValueError('请选择此组中要移入回收站的文件')
+            if len(selected) == len(copies):
+                raise ValueError('每组必须留下一份文件')
+            chosen = [copy for key, copy in copies.items() if key in selected]
+            if any(not copy['recyclable'] for copy in chosen):
+                raise ValueError('共用文件或外部引用不能在这里删除')
+
+            # Recheck current catalog ownership in every library, including references
+            # not present in the original scan. Never accept a caller-supplied path.
+            with self._libraries.lock:
+                libraries = list(self._libraries.items)
+            targets = {self._copy_path(copy)[0]:copy for copy in chosen}
+            owners = defaultdict(list)
+            for candidate in _inventory(self._store, libraries):
+                if candidate.path in targets:
+                    owners[candidate.path].append(candidate)
+            for path, copy in targets.items():
+                refs = owners[path]
+                if (len(refs) != 1 or refs[0].external or refs[0].protected
+                        or [refs[0].library_id] != copy['library_ids'] or not _no_alias(path)):
+                    raise ValueError('文件引用已变化，请重新扫描')
+
+            survivor = None
+            for key, copy in copies.items():
+                if key in selected:
+                    continue
+                try:
+                    path, signature = self._copy_path(copy)
+                    if _read_hash(path, signature, lambda: None) == group['sha256']:
+                        survivor = copy
+                        break
+                except (_Changed, OSError, ValueError, RuntimeError):
+                    continue
+            if survivor is None:
+                raise ValueError('没有可确认保留的副本，请重新扫描')
+
+            removed = []
+            for copy in chosen:
+                try:
+                    path, signature = self._copy_path(copy)
+
+                    def guarded_recycle(target):
+                        self._copy_path(survivor)
+                        self._copy_path(copy)
+                        recycle_file(target)
+
+                    recycle_verified(path, group['size_bytes'], group['sha256'], guarded_recycle)
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                removed.append(copy['id'])
+                self._opened_paths.pop(copy['path'], None)
+                for library in copy['library_ids']:
+                    self._libraries.invalidate_capacity(library)
+            group['copies'] = [copy for copy in group['copies'] if copy['id'] not in removed]
+            group['physical_copies'] = len(group['copies'])
+            group['reclaimable_bytes'] = _reclaimable(group['size_bytes'], group['copies'])
+            groups = self._snapshot['groups']
+            if group['physical_copies'] == 1 and not group['copies'][0]['alias_count']:
+                groups.remove(group)
+            self._snapshot['reclaimable_bytes'] = sum(row['reclaimable_bytes'] for row in groups)
+            return dict(report=deepcopy(self._snapshot), recycled=len(removed), failed=len(chosen)-len(removed))
 
     def open_folder(self, request):
         path = Path(request['path'])

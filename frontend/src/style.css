@@ -1063,6 +1063,26 @@ h1 {
 [data-interface="studio"] .settings-files-sections > .settings-card + .settings-card {
   margin-block-start: 0;
 }
+.media-tools-landing,
+.media-tools-entries {
+  display: grid;
+  gap: var(--settings-section-gap);
+  min-width: 0;
+}
+.media-tools-entries {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.media-tools-entries > .tool-entry {
+  min-width: 0;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+@media (max-width: 800px) {
+  .media-tools-entries {
+    grid-auto-flow: row;
+  }
+}
 .lan-settings { display: grid; gap: var(--space-3); }
 .lan-settings p { margin: 0; }
 .lan-settings form { display: grid; gap: 14px; max-width: 44rem; }

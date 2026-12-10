@@ -16,6 +16,15 @@ const MB = 1024 ** 2,
   GB = 1024 ** 3;
 export const desktop =
   new URLSearchParams(location.search).get("desktop") === "1";
+export function loopbackUrl(value: string) {
+  const url = new URL(value);
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
+      url.username || url.password) {
+    throw Error("本地播放地址不可用");
+  }
+  return url.href;
+}
+
 async function desktopBridge(): Promise<Bridge> {
   const deadline = Date.now() + 10000;
   do {

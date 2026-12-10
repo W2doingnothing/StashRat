@@ -5,9 +5,15 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const root = fileURLToPath(new URL("../../local_video/web/", import.meta.url));
+const root = process.env.STASHRAT_WEB_TEST_DIR ?? fileURLToPath(new URL("../../local_video/web/", import.meta.url));
+let videoFixture = Buffer.alloc(0);
 const server = http.createServer((request, response) => {
   const path = new URL(request.url, "http://127.0.0.1").pathname;
+  if (path === "/fixture-video.webm") {
+    response.setHeader("Content-Type", "video/webm");
+    response.end(videoFixture);
+    return;
+  }
   if (path !== "/" && path !== "/theme-boot.js" && !/^\/assets\/[\w-]+\.(js|css)$/.test(path)) {
     response.writeHead(404).end();
     return;
@@ -26,16 +32,46 @@ try {
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => {
+  const fixture = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    const captureRate = 20, frameMs = 50, frames = 12;
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#42795b";
+    ctx.fillRect(0, 0, 32, 32);
+    const thumb = canvas.toDataURL("image/jpeg");
+    const stream = canvas.captureStream(captureRate);
+    const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
+    const chunks = [];
+    recorder.ondataavailable = event => chunks.push(event.data);
+    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+    recorder.start();
+    for (let frame = 0; frame < frames; frame++) {
+      ctx.fillStyle = frame % 2 ? "#42795b" : "#65ae8b";
+      ctx.fillRect(0, 0, 32, 32);
+      await new Promise(resolve => setTimeout(resolve, frameMs));
+    }
+    recorder.stop();
+    await stopped;
+    stream.getTracks().forEach(track => track.stop());
+    return { thumb, video: [...new Uint8Array(await new Blob(chunks).arrayBuffer())] };
+  });
+  videoFixture = Buffer.from(fixture.video);
+  await page.addInitScript(({ thumb, origin }) => {
     const libraries = [
       { id: "main", name: "合成库", path: "F:\\Fixture", online: true, default: true, quota_bytes: 0 },
       { id: "offline", name: "归档库", path: "G:\\Offline", online: false, default: false, quota_bytes: 0 },
     ];
     let status = { state: "idle", phase: null, library_ids: [], checked: 0, total: 0, hashed: 0, hash_total: 0, skipped: {}, groups: [], reclaimable_bytes: 0 };
-    const high = { sha256: "result", size_bytes: 1048576, physical_copies: 2, reclaimable_bytes: 1048576, copies: [
-      { path: "F:\\Fixture\\sample.mp4", external: false, library_ids: ["main"], alias_count: 2, platforms: ["x","local"] },
-      { path: "F:\\Fixture\\saved.mp4", external: false, library_ids: ["main"], alias_count: 1, platforms: ["telegram"] },
+    const high = { id: "group-1", sha256: "result", size_bytes: 1048576, physical_copies: 3, reclaimable_bytes: 1048576, copies: [
+      { id: "video", kind: "video", recyclable: true, path: String.raw`F:\Fixture\sample.mp4`, external: false, library_ids: ["main"], alias_count: 0, platforms: ["x"], source_labels:["Fixture X author"] },
+      { id: "image", kind: "image", recyclable: true, path: String.raw`F:\Fixture\saved.jpg`, external: false, library_ids: ["main"], alias_count: 0, platforms: ["telegram"] },
+      { id: "comic", kind: "comic", recyclable: false, path: String.raw`F:\Fixture\book.cbz`, external: true, library_ids: ["offline"], alias_count: 1, alias_paths:[String.raw`G:\Archive\comic.cbz`], platforms: ["local"] },
     ] };
+    const pair = {...high, id:"group-2", sha256:"result-2", physical_copies:2, reclaimable_bytes:0,
+      copies:high.copies.slice(0,2).map(copy=>({...copy,id:"pair-"+copy.id}))};
+    let ticketNumber = 0;
     window.requests = [];
     const ok = (data) => ({ ok: true, data });
     window.pywebview = { api: { async call(action, p = {}) {
@@ -49,11 +85,17 @@ try {
       if (action === "resource_overview") return ok({ resources: [], total: 0, offset: 0, video_count: 0, image_count: 0 });
       if (action === "duplicates_start") status = { ...status, state: "running", phase: "hashing", library_ids: p.library_ids, checked: 5, total: 5, hashed: 1, hash_total: 2 };
       if (action === "duplicates_pause") status = { ...status, state: "paused" };
-      if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 1 }, groups: [high], reclaimable_bytes: high.reclaimable_bytes };
+      if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 1 }, groups: [high, pair], reclaimable_bytes: high.reclaimable_bytes };
+      if (action === "duplicates_preview") return ok(thumb);
+      if (action === "duplicates_play") return ok({url:origin+"/fixture-video.webm",token:"fixture-token-"+(++ticketNumber)});
+      if (action === "duplicates_recycle") {
+        status = {...status, groups:[{...high, physical_copies:2, copies:high.copies.filter(copy=>!p.copy_ids.includes(copy.id))},pair]};
+        return ok({report:status,recycled:1,failed:0});
+      }
       if (action.startsWith("duplicates_")) return ok(status);
       return ok(null);
     } } };
-  });
+  }, {thumb:fixture.thumb, origin:`http://127.0.0.1:${server.address().port}`});
   await page.goto(`http://127.0.0.1:${server.address().port}/?desktop=1`);
   await page.getByRole("button", { name: "媒体工具", exact: true }).click();
   assert.equal(await page.locator(".cloud-upload").count(), 0);
@@ -65,20 +107,63 @@ try {
   await panel.getByRole("button", {name: "暂停检查"}).click();
   await panel.getByRole("status").filter({hasText: "已暂停"}).waitFor();
   await panel.getByRole("button", {name: "继续检查"}).click();
-  await panel.getByText("找到 1 组相同文件").waitFor();
+  await panel.getByText("找到 2 组相同文件").waitFor();
   await panel.getByText(/预计最多可节省/).waitFor();
   await panel.getByText("有 1 项跳过").click();
   await panel.getByText("离线或文件缺失：1").waitFor();
-  await panel.getByText("第 1 组").click();
-  assert.equal(await panel.getByText("sample.mp4", {exact: false}).count(), 0);
-  await panel.getByRole("button", {name: "显示文件路径"}).click();
-  await panel.getByRole("button", {name: "打开目录"}).first().click();
+  const groupButton = panel.getByRole("button", {name:/第 1 组/});
+  await groupButton.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("heading", {name:"第 1 组"}).waitFor();
+  assert.equal(await dialog.getByText(/sample[.]mp4|comic[.]cbz/).count(),0);
+  assert.equal(await dialog.locator("img,video").count(),0);
+  assert.equal(await dialog.getByText("来源：Fixture X author").count(),0);
+  assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_preview")),false);
+  await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
+  await dialog.getByText("F:\\Fixture\\sample.mp4",{exact:true}).waitFor();
+  await dialog.getByText("G:\\Archive\\comic.cbz",{exact:true}).waitFor();
+  await dialog.getByText("来源：Fixture X author").waitFor();
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择回收第 3 份文件"}).isDisabled(),true);
+  await dialog.getByRole("button",{name:"预览第 2 份文件"}).click();
+  await dialog.getByRole("img",{name:"放大预览"}).waitFor();
+  await dialog.getByRole("button",{name:"预览第 3 份文件"}).click();
+  await dialog.getByRole("img",{name:"漫画首页预览"}).waitFor();
+  await dialog.getByRole("button",{name:"播放第 1 份文件"}).click();
+  await dialog.locator("video").waitFor();
+  await page.waitForFunction(()=>document.querySelector('[role="dialog"] video')?.readyState>=2);
+  assert.equal(await dialog.locator("video").evaluate(video=>video.controls),true);
+  await dialog.getByRole("button",{name:"隐藏文件路径和预览"}).click();
+  await dialog.locator("video").waitFor({state:"detached"});
+  await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-1"));
+  await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
+  await dialog.getByRole("button", {name: "打开目录"}).first().click();
+  await dialog.getByRole("checkbox",{name:"选择回收第 1 份文件"}).check();
+  await dialog.getByRole("button",{name:"检查回收选择"}).click();
+  await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_recycle")),false);
+  await dialog.getByRole("button",{name:"确认移入回收站"}).click();
+  await panel.getByText("已移入回收站 1 份。").waitFor();
+  await dialog.waitFor({state:"detached"});
+  await panel.getByRole("button",{name:/第 2 组/}).click();
+  await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
+  await dialog.getByRole("checkbox",{name:"选择回收第 1 份文件"}).check();
+  assert.equal(await dialog.getByRole("checkbox",{name:"选择回收第 2 份文件"}).isDisabled(),true);
+  await dialog.getByRole("button",{name:"播放第 1 份文件"}).click();
+  await dialog.locator("video").waitFor();
+  await dialog.getByRole("button",{name:"关闭弹窗"}).click();
+  await dialog.waitFor({state:"detached"});
+  await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-2"));
   const requests = await page.evaluate(() => window.requests);
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_start").p, { library_ids: ["main","offline"] });
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_open_folder").p, {path: "F:\\Fixture\\sample.mp4"});
+  assert.deepEqual(requests.find(entry => entry.action === "duplicates_recycle").p, {group_id:"group-1",copy_ids:["video"]});
+  assert.deepEqual(requests.find(entry => entry.action === "duplicates_play").p, {group_id:"group-1",copy_id:"video"});
+  assert.ok(requests.some(entry=>entry.action==="duplicates_preview"&&entry.p.copy_id==="comic"&&entry.p.large));
+  assert.equal(requests.filter(entry=>entry.action==="duplicates_recycle").length,1);
   assert.equal(requests.some(entry => entry.action.startsWith("cloud_")), false);
   assert.deepEqual(errors, []);
-  console.log("PASS read-only duplicate report, pause/resume, privacy, and cloud menu stays off");
+  console.log("PASS duplicate report, privacy, previews, video ticket release, and explicit recycling");
 } finally {
   await browser.close();
   await new Promise((done) => server.close(done));

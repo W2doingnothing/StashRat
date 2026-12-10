@@ -2115,31 +2115,33 @@ function Workspace() {
             </div>
             {page === "archive" && !scope && libraryCards}
             {page === "organize" && !toolOpen && (
-              <button className="tool-entry" onClick={() => setToolOpen("migration")}>
-                <Layers size={30} />
-                <strong>{studio ? "媒体库迁移" : "媒体转移"}</strong>
-                <ChevronRight size={18} />
-              </button>
-            )}
-            {desktop && page === "organize" && !toolOpen && (
-              <button className="tool-entry" onClick={() => setToolOpen("duplicates")}>
-                <ScanSearch size={30} />
-                <strong>重复文件</strong>
-                <ChevronRight size={18} />
-              </button>
+              <div className="media-tools-landing">
+                <div className="media-tools-entries">
+                  <button className="tool-entry" onClick={() => setToolOpen("migration")}>
+                    <Layers size={30} />
+                    <strong>{studio ? "媒体库迁移" : "媒体转移"}</strong>
+                    <ChevronRight size={18} />
+                  </button>
+                  {desktop && (
+                    <button className="tool-entry" onClick={() => setToolOpen("duplicates")}>
+                      <ScanSearch size={30} />
+                      <strong>重复文件</strong>
+                      <ChevronRight size={18} />
+                    </button>
+                  )}
+                </div>
+                <section className="settings-card">
+                  <h2>预览缓存</h2>
+                  <Button variant="outline" size="sm" disabled={transition}
+                    onClick={() => void action("clear_previews", {}, "预览缓存已清理")}>
+                    清空预览缓存
+                  </Button>
+                </section>
+              </div>
             )}
             {page === "organize" && toolOpen === "duplicates" && (
               <DuplicateFiles libraries={data.libraries} currentLibrary={currentLibrary?.id || library || data.default_library}
                 privateMode={!!data.settings.privacy_mode} onBack={() => setToolOpen(null)} />
-            )}
-            {page === "organize" && !toolOpen && (
-              <section className="settings-card">
-                <h2>预览缓存</h2>
-                <Button variant="outline" size="sm" disabled={transition}
-                  onClick={() => void action("clear_previews", {}, "预览缓存已清理")}>
-                  清空预览缓存
-                </Button>
-              </section>
             )}
             {page === "organize" && toolOpen === "migration" && (
               <>

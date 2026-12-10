@@ -119,7 +119,150 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertEqual(group['reclaimable_bytes'], 0)
         self.assertEqual(copy['alias_count'], 1)
         self.assertEqual(copy['alias_paths'], [str(alias)])
+        self.assertFalse(copy['recyclable'])
         self.assertEqual(copy['library_ids'], self.ids)
+
+    def test_recycle_only_selected_copy_with_verified_survivor(self):
+        one, _, _ = self.local('one', 'keep.jpg', b'copy')
+        two = self.add_x('two', 'drop', b'copy')
+        outside, _, _ = self.local('one', 'external.jpg', b'copy', external=True)
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        copies = {copy['path']: copy for copy in group['copies']}
+        self.assertTrue(copies[str(two)]['recyclable'])
+        self.assertFalse(copies[str(outside)]['recyclable'])
+        payload = {'group_id': group['id'], 'copy_ids': [copies[str(two)]['id']]}
+        with patch.object(duplicates, 'recycle_file', side_effect=lambda path: path.unlink()) as recycle:
+            all_ids = [copy['id'] for copy in copies.values()]
+            self.assertFalse(self.service.call('duplicates_recycle',
+                {**payload, 'copy_ids': all_ids})['ok'])
+            self.assertFalse(self.service.call('duplicates_recycle',
+                {**payload, 'copy_ids': [copies[str(outside)]['id']]})['ok'])
+            one.write_bytes(b'new!')
+            outside.write_bytes(b'new!')
+            self.assertFalse(self.service.call('duplicates_recycle', payload)['ok'])
+            self.assertTrue(two.is_file())
+            recycle.assert_not_called()
+            one.write_bytes(b'copy')
+            with self.lock, self.db:
+                self.db.execute('UPDATE local_locations SET sig=? WHERE path=?',
+                                (json.dumps(file_signature(one)), str(one)))
+            self.call('start', {'library_ids': self.ids})
+            group, = self.wait()['groups']
+            self.assertFalse(self.service.call('duplicates_recycle', payload)['ok'])
+            selected = next(copy for copy in group['copies'] if copy['path'] == str(two))
+            result = self.call('recycle', {'group_id': group['id'], 'copy_ids': [selected['id']]})
+            self.assertEqual(result['recycled'], 1)
+            self.assertEqual(result['report']['groups'], [])
+            self.assertTrue(one.is_file())
+            self.assertTrue(outside.is_file())
+            self.assertFalse(two.exists())
+
+    def test_new_cross_library_reference_blocks_recycle(self):
+        target, entry, _ = self.local('one', 'target.jpg', b'copy')
+        kept, _, _ = self.local('two', 'keep.jpg', b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        copy = next(copy for copy in group['copies'] if copy['path'] == str(target))
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO local_memberships VALUES (?,?)', ('three', entry))
+        with patch.object(duplicates, 'recycle_file') as recycle:
+            self.assertFalse(self.service.call('duplicates_recycle',
+                {'group_id': group['id'], 'copy_ids': [copy['id']]})['ok'])
+            recycle.assert_not_called()
+        self.assertTrue(target.is_file())
+        self.assertTrue(kept.is_file())
+
+    def test_keeper_replacement_immediately_before_recycle_is_rejected(self):
+        kept = self.add_x('one', 'keep', b'copy')
+        target = self.add_x('two', 'target', b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        copy = next(copy for copy in group['copies'] if copy['path'] == str(target))
+        real_verify = duplicates.recycle_verified
+
+        def replace_keeper(path, size, digest, recycle):
+            def changed(target):
+                kept.write_bytes(b'replaced')
+                recycle(target)
+            return real_verify(path, size, digest, changed)
+
+        with (
+            patch.object(duplicates, 'recycle_verified', side_effect=replace_keeper),
+            patch.object(duplicates, 'recycle_file') as native,
+        ):
+            result = self.call('recycle', {'group_id': group['id'], 'copy_ids': [copy['id']]})
+            self.assertEqual((result['recycled'], result['failed']), (0, 1))
+            native.assert_not_called()
+        self.assertTrue(target.is_file())
+
+    def test_partial_recycling_removes_only_successful_copies_from_report(self):
+        for name in ('keep', 'recycle', 'locked'):
+            self.add_x('one', name, b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        selected = [copy['id'] for copy in group['copies'] if not copy['path'].endswith('keep.mp4')]
+
+        def recycle(path):
+            if path.name == 'locked.mp4':
+                raise PermissionError('synthetic locked file')
+            path.unlink()
+
+        with patch.object(duplicates, 'recycle_file', side_effect=recycle):
+            result = self.call('recycle', {'group_id':group['id'], 'copy_ids':selected})
+        self.assertEqual((result['recycled'], result['failed']), (1, 1))
+        remaining, = result['report']['groups']
+        self.assertEqual({Path(copy['path']).name for copy in remaining['copies']}, {'keep.mp4', 'locked.mp4'})
+        self.assertEqual(remaining['physical_copies'], 2)
+        self.assertEqual(result['report']['reclaimable_bytes'], 4)
+
+    def test_preview_uses_scanned_copy_id_and_rechecks_path(self):
+        from PIL import Image
+        from io import BytesIO
+        output = BytesIO()
+        Image.new('RGB', (20, 12), (12, 56, 100)).save(output, 'PNG')
+        first, _, _ = self.local('one', 'one.png', output.getvalue())
+        self.local('two', 'two.png', output.getvalue())
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        copy = next(copy for copy in group['copies'] if copy['path'] == str(first))
+        payload = {'group_id': group['id'], 'copy_id': copy['id']}
+        self.assertTrue(self.call('preview', payload).startswith('data:image/jpeg;base64,'))
+        self.assertFalse(self.service.call('duplicates_preview', {**payload, 'copy_id': str(first)})['ok'])
+        first.write_bytes(b'changed')
+        self.assertFalse(self.service.call('duplicates_preview', payload)['ok'])
+
+    def test_video_preview_is_scoped_loopback_ticket(self):
+        from contextlib import closing
+        from http.client import HTTPConnection
+        from types import SimpleNamespace
+        from urllib.parse import urlsplit
+
+        first = self.add_x('one', 'first', b'0123456789')
+        self.add_x('two', 'second', b'0123456789')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        copy = next(copy for copy in group['copies'] if copy['path'] == str(first))
+        origin = 'http://127.0.0.1:12345'
+        document = origin + '/index.html?desktop=1'
+        self.service._window = SimpleNamespace(real_url=document, get_current_url=lambda: document)
+        request = {'group_id': group['id'], 'copy_id': copy['id']}
+        payload = self.call('play', request)
+        self.assertNotIn(str(first), str(payload))
+        url = urlsplit(payload['url'])
+
+        def get(headers):
+            with closing(HTTPConnection(url.hostname, url.port, timeout=4)) as connection:
+                connection.request('GET', url.path, headers=headers)
+                response = connection.getresponse()
+                return response.status, response.read()
+
+        self.assertEqual(get({'Origin':'http://invalid.test'})[0], 403)
+        self.assertEqual(get({'Origin':origin, 'Range':'bytes=2-5'}), (206, b'2345'))
+        self.assertTrue(self.service.call('video_close', {'token': payload['token']})['ok'])
+        self.assertEqual(get({'Origin':origin})[0], 404)
+        first.write_bytes(b'changed')
+        self.assertFalse(self.service.call('duplicates_play', request)['ok'])
 
     def test_hash_cache_reuses_unchanged_only(self):
         candidate = self.add_x('one', 'one', b'like')

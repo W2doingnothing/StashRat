@@ -70,6 +70,8 @@ ACTIONS={
     'removal_status':dict(id=ID),'removal_retry':dict(id=ID),
     'duplicates_start':dict(library_ids=IDS), 'duplicates_status':{}, 'duplicates_cancel':{},
     'duplicates_pause':{}, 'duplicates_resume':{}, 'duplicates_open_folder':dict(path=ID),
+    'duplicates_preview':dict(group_id=ID,copy_id=ID,large=B),
+    'duplicates_play':dict(group_id=ID,copy_id=ID), 'duplicates_recycle':dict(group_id=ID,copy_ids=IDS),
     'resources':dict(kind=S,query=S,tags=TAGS,offset=I,limit=I), 'resource_overview':dict(stats=B,recent=B),
     'author_preferences':dict(library_id=ID,keys=Field(list,required=True,items=str,max_length=100),starred=B,in_other=B,archived=B,restore=Field(list,items=dict,max_length=100)),
     'poll':{}, 'tags_set':dict(id=ID,tags=Field(list,required=True,items=str,max_length=20)),

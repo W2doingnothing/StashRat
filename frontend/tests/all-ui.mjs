@@ -10,6 +10,7 @@ await import("./ui075.mjs");
 await import("./ui076.mjs");
 await import("./ui078.mjs");
 await import("./cloud-upload-ui.mjs");
+await import("./media-tools-layout-ui.mjs");
 await import("./duplicate-files-ui.mjs");
 await import("./telegram-ui.mjs");
 await import("./local-library-ui.mjs");

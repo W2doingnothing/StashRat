@@ -1,20 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderOpen, ScanSearch } from "lucide-react";
-import { call } from "./api";
+import { FolderOpen, ImageIcon, Play, ScanSearch } from "lucide-react";
+import { call, loopbackUrl } from "./api";
 import { bytes } from "./Preferences";
 import { Button } from "./components/ui/button";
+import { Modal } from "./components/ui/dialog";
+import { enqueuePreview } from "./thumbnailCache";
 import type { Library } from "./types";
 import "./duplicate-files.css";
 
 type Copy = {
+  id: string;
+  kind: "image" | "video" | "comic" | "unknown";
+  recyclable: boolean;
   path: string;
   external: boolean;
   library_ids: string[];
   platforms: string[];
+  source_labels?: string[];
   alias_count: number;
   alias_paths?: string[];
 };
 type Group = {
+  id: string;
   sha256: string;
   size_bytes: number;
   physical_copies: number;
@@ -34,11 +41,211 @@ type Snapshot = {
   reclaimable_bytes: number;
   error?: string;
 };
+type RecycleResult = { report: Snapshot; recycled: number; failed: number };
+
 const skipLabels: Record<string, string> = {
   migrating: "迁移中", incomplete: "未下载完成", unavailable: "离线或文件缺失",
   folder_comic: "文件夹漫画（不逐页检查）", changed: "检查时文件已变化", unreadable: "无法读取",
 };
 const platformLabels: Record<string, string> = { x: "X", twitter: "X", telegram: "Telegram", local: "本地" };
+
+const REPORT_BATCH = 20;
+const REPORT_POLL_MS = 550;
+const RECYCLE_BATCH_LIMIT = 50;
+
+const jpeg = (value: string | null) => value?.startsWith("data:image/jpeg;base64,") ? value : null;
+const releaseVideo = (token: string) => { void call("video_close", { token }).catch(() => {}); };
+
+function DuplicateThumbnail({groupId, copy, index, onOpen}: {
+  groupId: string; copy: Copy; index: number; onOpen: () => void;
+}) {
+  const element = useRef<HTMLButtonElement>(null);
+  const [interested, setInterested] = useState(false);
+  const [image, setImage] = useState<string | null>(null);
+  useEffect(() => {
+    const node = element.current;
+    if (!node) return;
+    if (!window.IntersectionObserver) { setInterested(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) { setInterested(true); observer.disconnect(); }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!interested) return;
+    let active = true;
+    void enqueuePreview(() => active ? call<string | null>("duplicates_preview", {group_id:groupId, copy_id:copy.id}) : Promise.resolve(null))
+      .then(value => { if (active) setImage(jpeg(value)); }, () => {});
+    return () => { active = false; };
+  }, [groupId, copy.id, interested]);
+  if (copy.kind === "unknown") return <span className="duplicate-thumbnail">无预览</span>;
+  const isVideo = copy.kind === "video";
+  return (
+    <Button ref={element} className="duplicate-thumbnail" variant="outline"
+      aria-label={`${isVideo ? "播放" : "预览"}第 ${index + 1} 份文件`} onClick={onOpen}>
+      {image && <img src={image} alt="" onError={() => setImage(null)} />}
+      {isVideo ? <Play size={20} aria-hidden="true" /> : !image && <ImageIcon size={20} aria-hidden="true" />}
+    </Button>
+  );
+}
+
+function DuplicatePreview({groupId, copy, onClose}: {groupId: string; copy: Copy; onClose: () => void}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const media = useRef<HTMLVideoElement>(null);
+  const dropTicket = useRef<() => void>(() => {});
+  const isVideo = copy.kind === "video";
+  useEffect(() => {
+    let active = true;
+    let token = "";
+    const close = () => {
+      if (token) { releaseVideo(token); token = ""; }
+    };
+    dropTicket.current = close;
+    const payload = {group_id:groupId, copy_id:copy.id};
+    const request = isVideo
+      ? call<{url:string; token:string}>("duplicates_play", payload).then(result => {
+          if (!active) { releaseVideo(result.token); return null; }
+          token = result.token;
+          return loopbackUrl(result.url);
+        })
+      : call<string | null>("duplicates_preview", {...payload, large:true}).then(jpeg);
+    void request.then(value => {
+      if (!active) return;
+      if (!value) setMessage("无法生成预览。");
+      else setUrl(value);
+    }, error => {
+      if (!active) return;
+      close();
+      setMessage((error as Error).message || "无法读取预览。");
+    });
+    return () => { active = false; close(); };
+  }, [groupId, copy.id, isVideo]);
+  useEffect(() => {
+    const node = media.current;
+    if (!node) return;
+    return () => { node.pause(); node.removeAttribute("src"); node.load(); };
+  }, [url]);
+  return (
+    <div className="duplicate-inline-preview">
+      <Button size="sm" variant="outline" onClick={onClose}>关闭预览</Button>
+      {message ? <p role="status">{message}</p> : !url ? <p role="status">正在读取预览…</p> : isVideo
+        ? <video ref={media} src={url} controls autoPlay playsInline aria-label="视频预览"
+            onError={() => { dropTicket.current(); setUrl(null); setMessage("无法在这里播放该视频。"); }} />
+        : <img src={url} alt={copy.kind === "comic" ? "漫画首页预览" : "放大预览"}
+            onError={() => setMessage("无法显示预览。")} />}
+    </div>
+  );
+}
+
+function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, toggleReveal, onClose, openFolder, recycle}: {
+  group: Group; index: number; libraryNames: Map<string,string>; privateMode: boolean; reveal: boolean;
+  toggleReveal: () => void; onClose: () => void; openFolder: (copy: Copy) => Promise<void>;
+  recycle: (groupId: string, ids: string[]) => Promise<RecycleResult>;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [previewId, setPreviewId] = useState("");
+  const [step, setStep] = useState<"copies" | "confirm">("copies");
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const submitting = useRef(false);
+  const visiblePaths = !privateMode || reveal;
+  const max = Math.max(0, Math.min(RECYCLE_BATCH_LIMIT, group.physical_copies - 1, group.copies.length - 1));
+  const marked = selected.filter(id => group.copies.some(copy => copy.id === id && copy.recyclable)).slice(0,max);
+  const title = visiblePaths ? (group.copies[0]?.path.split(/[\\/]/).pop() || `第 ${index + 1} 组`) : `第 ${index + 1} 组`;
+  useEffect(() => {
+    if (visiblePaths) return;
+    setPreviewId("");
+    setSelected([]);
+    setStep("copies");
+  }, [visiblePaths]);
+  async function confirm() {
+    if (submitting.current || !visiblePaths || !marked.length) return;
+    submitting.current = true;
+    setWorking(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await recycle(group.id, marked);
+      if (result.recycled > 0) setSelected([]);
+      setStep("copies");
+      if (!result.failed) onClose();
+      else setMessage(`已移入回收站 ${result.recycled} 份，${result.failed} 份未移动。可重新检查后再试。`);
+    } catch (cause) {
+      setError(String((cause as Error).message ?? cause));
+    } finally {
+      submitting.current = false;
+      setWorking(false);
+    }
+  }
+  return <Modal open onClose={() => { if (!submitting.current) onClose(); }} title={title}>
+    <div className="duplicate-dialog-body">
+      <p>{bytes(group.size_bytes)} · {group.physical_copies} 份磁盘文件。回收时至少保留一份。</p>
+      {privateMode && <div className="duplicate-actions">
+        <Button size="sm" variant="outline" disabled={working} onClick={toggleReveal}>
+          {visiblePaths ? "隐藏文件路径和预览" : "显示文件路径和预览"}
+        </Button>
+      </div>}
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert" className="duplicate-error">{error}</p>}
+      {step === "confirm" && visiblePaths ? (
+        <section className="duplicate-confirm" aria-label="确认回收文件">
+          <h3>确认回收选中的 {marked.length} 份文件？</h3>
+          <p>只移动下面列出的副本到系统回收站。原来的某些收藏引用可能失效。</p>
+          <ul>{group.copies.filter(copy => marked.includes(copy.id)).map(copy => <li key={copy.id}>{copy.path}</li>)}</ul>
+          <div className="duplicate-actions duplicate-dialog-actions">
+            <Button variant="outline" disabled={working} onClick={() => { setStep("copies"); setError(""); }}>返回选择</Button>
+            <Button className="duplicate-danger" variant="outline" disabled={!marked.length || working} onClick={() => void confirm()}>
+              {working ? "正在移入回收站…" : "确认移入回收站"}
+            </Button>
+          </div>
+        </section>
+      ) : <>
+        <ul className="duplicate-copy-list">
+          {group.copies.map((copy, copyIndex) => (
+            <li key={copy.id}>
+              <div className="duplicate-copy-row">
+                {visiblePaths && <DuplicateThumbnail groupId={group.id} copy={copy} index={copyIndex}
+                  onOpen={() => setPreviewId(value => value === copy.id ? "" : copy.id)} />}
+                <div className="duplicate-copy-details">
+                  <strong>{visiblePaths ? copy.path : `文件 ${copyIndex + 1}（路径已隐藏）`}</strong>
+                  <small>{copy.library_ids.map(id => libraryNames.get(id) || id).join("、")} · {copy.platforms.map(platform => platformLabels[platform] || platform).join("、")}
+                    {copy.alias_count > 0 ? ` · ${copy.alias_count} 个额外引用` : ""}{copy.external ? " · 外部引用" : ""}</small>
+                  {visiblePaths && !!copy.source_labels?.length && <small>来源：{copy.source_labels.join("、")}</small>}
+                  {visiblePaths && copy.alias_paths?.map(path => <small key={path}>{path}</small>)}
+                  <label className="duplicate-copy-select">
+                    <input type="checkbox" aria-label={`选择回收第 ${copyIndex + 1} 份文件`}
+                      checked={marked.includes(copy.id)} disabled={!visiblePaths || !copy.recyclable || working || (!marked.includes(copy.id) && marked.length >= max)}
+                      onChange={event => {
+                        const checked = event.target.checked;
+                        setSelected(ids => checked ? (marked.length < max ? [...ids, copy.id] : ids) : ids.filter(id => id !== copy.id));
+                      }} />
+                    <span>{copy.recyclable ? "选择回收" : "受保护，不可回收"}</span>
+                  </label>
+                </div>
+                {visiblePaths && <Button size="sm" variant="outline" disabled={working} onClick={() => {
+                  setError("");
+                  void openFolder(copy).catch(cause => setError(String((cause as Error).message ?? cause)));
+                }}><FolderOpen size={15} />打开目录</Button>}
+              </div>
+              {visiblePaths && previewId === copy.id && <DuplicatePreview groupId={group.id} copy={copy} onClose={() => setPreviewId("")} />}
+            </li>
+          ))}
+        </ul>
+        <footer className="duplicate-actions duplicate-dialog-actions">
+          <span>已选 {visiblePaths ? marked.length : 0} 份{group.physical_copies > RECYCLE_BATCH_LIMIT ? ` · 单次最多 ${RECYCLE_BATCH_LIMIT} 份` : ""}</span>
+          <Button variant="outline" disabled={!visiblePaths || !marked.length || working} onClick={() => {
+            setPreviewId("");
+            setError("");
+            setStep("confirm");
+          }}>检查回收选择</Button>
+        </footer>
+      </>}
+    </div>
+  </Modal>;
+}
 
 export function DuplicateFiles({
   libraries, currentLibrary, privateMode, onBack,
@@ -47,14 +254,20 @@ export function DuplicateFiles({
   const [report, setReport] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(REPORT_BATCH);
+  const [groupId, setGroupId] = useState("");
+  const [recycleMessage, setRecycleMessage] = useState("");
   const [reveal, setReveal] = useState(false);
   const revision = useRef(0);
   const commandBusy = useRef(false);
+  const groupOpener = useRef<HTMLButtonElement | null>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
   const active = !!report && ["running", "paused", "canceling"].includes(report.state);
   const libraryNames = new Map(libraries.map(library => [library.id, library.name]));
   const groups = [...(report?.groups || [])].sort((a, b) => b.reclaimable_bytes - a.reclaimable_bytes);
   const ids = picked.filter(id => libraryNames.has(id));
+  const openIndex = groups.findIndex(group => group.id === groupId);
+  const openGroup = groups[openIndex];
 
   useEffect(() => { setReveal(false); }, [privateMode]);
   const refresh = useCallback(async () => {
@@ -73,11 +286,22 @@ export function DuplicateFiles({
   }, [refresh]);
   useEffect(() => {
     if (!active || report?.state === "paused") return;
-    const timer = window.setInterval(() => void refresh(), 550);
+    const timer = window.setInterval(() => void refresh(), REPORT_POLL_MS);
     return () => window.clearInterval(timer);
   }, [active, refresh, report?.state]);
 
-  async function act(action: string, payload: Record<string, unknown> = {}, changesReport = true) {
+  function closeGroup() {
+    const opener = groupOpener.current;
+    groupOpener.current = null;
+    setGroupId("");
+    setReveal(false);
+    requestAnimationFrame(() => {
+      const target = opener?.isConnected ? opener : resultsHeading.current;
+      target?.focus({preventScroll:true});
+    });
+  }
+
+  async function act(action: string, payload: Record<string, unknown> = {}) {
     if (commandBusy.current) return;
     commandBusy.current = true;
     revision.current += 1;
@@ -85,10 +309,35 @@ export function DuplicateFiles({
     setError("");
     try {
       const result = await call<Snapshot>(action, payload);
-      if (changesReport) setReport(result);
-      if (action === "duplicates_start") { setLimit(20); setReveal(false); }
+      setReport(result);
+      if (action === "duplicates_start") {
+        setLimit(REPORT_BATCH);
+        setReveal(false);
+        setGroupId("");
+        setRecycleMessage("");
+      }
     } catch (cause) {
       setError(String((cause as Error).message ?? cause));
+    } finally {
+      commandBusy.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function recycle(group_id: string, copy_ids: string[]) {
+    if (commandBusy.current) throw Error("操作还在进行，请稍候。");
+    commandBusy.current = true;
+    revision.current += 1;
+    setBusy(true);
+    setRecycleMessage("");
+    try {
+      const result = await call<RecycleResult>("duplicates_recycle", {group_id, copy_ids});
+      setReport(result.report);
+      setRecycleMessage(result.failed
+        ? `已移入回收站 ${result.recycled} 份，${result.failed} 份未移动。`
+        : `已移入回收站 ${result.recycled} 份。`);
+      if (result.failed > 0 && !result.report.groups.some(group => group.id === group_id)) closeGroup();
+      return result;
     } finally {
       commandBusy.current = false;
       setBusy(false);
@@ -107,7 +356,7 @@ export function DuplicateFiles({
       </div>
       <header className="duplicate-header">
         <ScanSearch size={28} aria-hidden="true" />
-        <div><h2>重复文件</h2><p>只检查所选库里已登记的文件。仅匹配内容完全相同的文件，不会删除或移动任何东西。</p></div>
+        <div><h2>重复文件</h2><p>只检查所选库里已登记的文件，仅匹配内容完全相同的文件。检查不会移动文件，回收需要单独确认。</p></div>
       </header>
       <fieldset disabled={active || busy} className="duplicate-libraries">
         <legend>检查哪些媒体库？</legend>
@@ -140,10 +389,11 @@ export function DuplicateFiles({
         </div>
       )}
       {(error || report?.state === "failed") && <p role="alert" className="duplicate-error">{error || report?.error || "检查失败，请重试。"}</p>}
+      {recycleMessage && <p role="status">{recycleMessage}</p>}
       {report?.state === "completed" && (
         <div className="duplicate-results">
           <div className="duplicate-result-heading">
-            <div><h3>{groups.length ? `找到 ${groups.length} 组相同文件` : "没有找到重复文件"}</h3>
+            <div><h3 ref={resultsHeading} tabIndex={-1}>{groups.length ? `找到 ${groups.length} 组相同文件` : "没有找到重复文件"}</h3>
               <p>已检查 {report.checked} 项 · 预计最多可节省 {bytes(report.reclaimable_bytes)}。共用文件和外部引用不计入可节省空间。</p></div>
             {privateMode && groups.length > 0 && <Button size="sm" variant="outline" onClick={() => setReveal(value => !value)}>{reveal ? "隐藏文件路径" : "显示文件路径"}</Button>}
           </div>
@@ -151,29 +401,20 @@ export function DuplicateFiles({
             <ul>{skips.map(([key, count]) => <li key={key}>{skipLabels[key] || key}：{count}</li>)}</ul>
           </details>}
           {groups.slice(0, limit).map((group, index) => (
-            <details className="duplicate-group" key={group.sha256}>
-              <summary>
-                <span><strong>{visiblePaths ? (group.copies[0]?.path.split(/[\\/]/).pop() || `第 ${index + 1} 组`) : `第 ${index + 1} 组`}</strong> <small>{bytes(group.size_bytes)} · {group.physical_copies} 份磁盘文件</small></span>
-                <span>{group.reclaimable_bytes ? `最多可省 ${bytes(group.reclaimable_bytes)}` : group.physical_copies === 1 ? "共用文件" : "仅供核对"}</span>
-              </summary>
-              <ul>
-                {group.copies.map((copy, copyIndex) => (
-                  <li key={copy.path}>
-                    <div>
-                      <strong>{visiblePaths ? copy.path : `文件 ${copyIndex + 1}（路径已隐藏）`}</strong>
-                      <small>{copy.library_ids.map(id => libraryNames.get(id) || id).join("、")} · {copy.platforms.map(platform => platformLabels[platform] || platform).join("、")}
-                        {copy.alias_count > 0 ? ` · ${copy.alias_count} 个额外引用` : ""}{copy.external ? " · 外部引用" : ""}</small>
-                      {visiblePaths && copy.alias_paths?.map(path => <small key={path}>{path}</small>)}
-                    </div>
-                    {visiblePaths && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("duplicates_open_folder", { path: copy.path }, false)}><FolderOpen size={15} />打开目录</Button>}
-                  </li>
-                ))}
-              </ul>
-            </details>
+            <Button variant="outline" className="duplicate-group" key={group.id} aria-haspopup="dialog"
+              onClick={event => { groupOpener.current = event.currentTarget; setGroupId(group.id); }}>
+              <span><strong>{visiblePaths ? (group.copies[0]?.path.split(/[\\/]/).pop() || `第 ${index + 1} 组`) : `第 ${index + 1} 组`}</strong>
+                <small>{bytes(group.size_bytes)} · {group.physical_copies} 份磁盘文件</small></span>
+              <span>{group.reclaimable_bytes ? `最多可省 ${bytes(group.reclaimable_bytes)}` : group.physical_copies === 1 ? "共用文件" : "仅供核对"}</span>
+            </Button>
           ))}
-          {limit < groups.length && <Button variant="outline" onClick={() => setLimit(value => value + 20)}>显示更多</Button>}
+          {limit < groups.length && <Button variant="outline" onClick={() => setLimit(value => value + REPORT_BATCH)}>显示更多</Button>}
         </div>
       )}
+      {openGroup && <DuplicateGroupDialog key={openGroup.id} group={openGroup} index={openIndex}
+        libraryNames={libraryNames} privateMode={privateMode} reveal={reveal} toggleReveal={() => setReveal(value => !value)}
+        onClose={closeGroup}
+        openFolder={copy => call("duplicates_open_folder", {path:copy.path}).then(() => {})} recycle={recycle} />}
     </section>
   );
 }
