@@ -64,6 +64,10 @@ try {
         trashed = false;
         return ok(trashStatus());
       }
+      if (action === "lan_access_log") {
+        window.logReads = (window.logReads || 0) + 1;
+        return ok(window.logWithRows ? [{timestamp:"2026-12-10T20:32:00+08:00",ip:"192.0.2.3"}] : []);
+      }
       if (action === "lan_rating_accounts") return ok(accounts);
       if (action === "lan_rating_account_save") {
         window.ownerSaves++;
@@ -164,6 +168,17 @@ try {
   assert.equal(await page.evaluate(() => window.ownerSaves), 2);
   await ownerDialog.getByRole("button", {name:"关闭弹窗"}).click();
   assert.equal(await page.getByText("评分设备配对", {exact:true}).count(), 0);
+  assert.equal(await page.evaluate(() => window.logReads || 0),0);
+  await page.getByRole("button", {name:"查看访问日志",exact:true}).click();
+  const logDialog = page.getByRole("dialog", {name:"局域网访问日志"});
+  await logDialog.getByText("暂无访问记录。",{exact:true}).waitFor();
+  const openedReads = await page.evaluate(() => window.logReads);
+  await page.evaluate(() => { window.logWithRows = true; });
+  await logDialog.getByRole("button",{name:"刷新日志",exact:true}).click();
+  await logDialog.getByRole("cell",{name:"192.0.2.3",exact:true}).waitFor();
+  await logDialog.locator('time[datetime="2026-12-10T20:32:00+08:00"]').waitFor();
+  assert.equal(await page.evaluate(() => window.logReads),openedReads + 1);
+  await logDialog.getByRole("button",{name:"关闭弹窗"}).click();
   const autoStart = page.getByRole("checkbox", { name:"启动时自动开启局域网共享" });
   assert.equal(await autoStart.isChecked(), false);
   await autoStart.check();

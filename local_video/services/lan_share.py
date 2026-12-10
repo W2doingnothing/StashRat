@@ -47,6 +47,7 @@ HOME_SCREEN_ASSETS = {
 ASSETS = CORE_ASSETS | HOME_SCREEN_ASSETS
 COOKIE = 'stashrat_lan_session'
 ACCESS_LOG_MAX_BYTES = 256 * 1024
+ACCESS_LOG_MAX_ROWS = 100
 _LOGGER = logging.getLogger(__name__)
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
@@ -569,6 +570,49 @@ class LanShare:
                 self._access_log_failed = True
             else:
                 self._access_log_failed = False
+
+    def recent_access_log(self, _=None):
+        """Read a bounded local tail, never an HTTP route or caller-supplied path."""
+        path = self.access_log_path
+        if path is None:
+            return []
+        rows = []
+        with self._access_log_lock:
+            for log in (path, path.with_name(path.name + '.1')):
+                try:
+                    if not stat.S_ISREG(log.lstat().st_mode):
+                        continue
+                    with log.open('rb') as stream:
+                        info = os.fstat(stream.fileno())
+                        if not stat.S_ISREG(info.st_mode):
+                            continue
+                        offset = max(0, info.st_size - ACCESS_LOG_MAX_BYTES)
+                        stream.seek(max(0, offset - 1))
+                        previous = stream.read(1) if offset else b'\n'
+                        data = stream.read(ACCESS_LOG_MAX_BYTES)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise ValueError('无法读取局域网访问日志') from exc
+                # Ignore an incomplete final write or a partial record at the tail boundary.
+                lines = data.split(b'\n')[:-1]
+                if previous != b'\n':
+                    lines = lines[1:]
+                for raw in reversed(lines):
+                    try:
+                        timestamp, peer = raw.decode('ascii').split('\t')
+                        if datetime.fromisoformat(timestamp).utcoffset() is None:
+                            continue
+                        address = ip_address(peer)
+                        if address.version != 4:
+                            continue
+                        peer = str(address)
+                    except (UnicodeError, ValueError):
+                        continue
+                    rows.append({'timestamp':timestamp, 'ip':peer})
+                    if len(rows) >= ACCESS_LOG_MAX_ROWS:
+                        return rows
+        return rows
 
     def _profile(self):
         return load_share_profile(self.password_path) if self.password_path else (None,None)

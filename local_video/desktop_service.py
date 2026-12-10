@@ -159,6 +159,7 @@ class DesktopService:
             'lan_rating_account_save': lambda p: self._lan_share.save_rating_account(p),
             'lan_rating_account_delete': lambda p: self._lan_share.delete_rating_account(p),
             'lan_share_status': self._lan_share.status,
+            'lan_access_log': self._lan_share.recent_access_log,
             'lan_share_start': self._lan_share.start,
             'lan_share_quick_start': self._lan_share.quick_start,
             'lan_share_stop': self._lan_share.stop,

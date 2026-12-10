@@ -153,6 +153,53 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
   </Modal>;
 }
 
+type AccessLogRow = { timestamp: string; ip: string };
+const accessTime = new Intl.DateTimeFormat("zh-CN", {dateStyle:"short", timeStyle:"medium", hour12:false});
+
+function AccessLog({ onClose }: { onClose: () => void }) {
+  const [rows, setRows] = useState<AccessLogRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void call<AccessLogRow[]>("lan_access_log").then(result => {
+      if (!Array.isArray(result)) throw Error("无法读取访问日志。");
+      if (active) setRows(result);
+    }).catch(cause => {
+      if (active) setError(cause instanceof Error ? cause.message : "无法读取访问日志。");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [refresh]);
+  return <Modal open onClose={onClose} title="局域网访问日志">
+    <div className="grid gap-4">
+      <p>最近的共享首页访问（包含未登录访问）。只显示访问时间和连接来源 IP。</p>
+      <div><Button type="button" variant="outline" disabled={loading} onClick={() => {
+        setLoading(true);
+        setError("");
+        setRefresh(value => value + 1);
+      }}>刷新日志</Button></div>
+      {loading && <p role="status">正在读取访问日志…</p>}
+      {error && <p role="alert" className="text-[var(--danger-text)]">{error}</p>}
+      {!loading && !error && rows.length === 0 && <p role="status">暂无访问记录。</p>}
+      {rows.length > 0 && <div className="overflow-x-auto">
+        <table aria-label="最近访问记录" className="w-full text-left text-sm">
+          <thead><tr className="border-b border-[var(--border)]">
+            <th scope="col" className="p-2">访问时间</th>
+            <th scope="col" className="p-2">来源 IP</th>
+          </tr></thead>
+          <tbody>{rows.map(({timestamp, ip}, index) => <tr key={index} className="border-b border-[var(--border)]">
+            <td className="p-2"><time dateTime={timestamp}>{accessTime.format(new Date(timestamp))}</time></td>
+            <td className="p-2 tabular-nums">{ip}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    </div>
+  </Modal>;
+}
+
 export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   launchOnStart, onLaunchOnStartChange, settingsPending }: {
   libraries: Library[];
@@ -169,6 +216,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const [manageAccounts, setManageAccounts] = useState(false);
+  const [showAccessLog, setShowAccessLog] = useState(false);
   const section = useRef<HTMLElement>(null);
   const initialized = useRef(false);
   const reportedChangedLibraries = useRef(new Set<string>());
@@ -264,9 +312,11 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" onClick={() => setManageAccounts(true)}>管理访问账号</Button>
+        <Button type="button" variant="outline" onClick={() => setShowAccessLog(true)}>查看访问日志</Button>
         <small>网页端必须用单独创建的账号登录。</small>
       </div>
       {manageAccounts && <RatingAccounts onClose={() => setManageAccounts(false)} />}
+      {showAccessLog && <AccessLog onClose={() => setShowAccessLog(false)} />}
       {notice && <p role="status">{notice}</p>}
     </section>
   );
