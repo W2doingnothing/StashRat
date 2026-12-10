@@ -2,6 +2,7 @@
 """Isolated, opt-in media sharing. This server never imports the desktop bridge."""
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+from datetime import datetime
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address, ip_network
@@ -10,6 +11,7 @@ from pathlib import Path
 import hashlib
 import hmac
 import json
+import logging
 import os
 import random
 import re
@@ -44,6 +46,8 @@ HOME_SCREEN_ASSETS = {
 }
 ASSETS = CORE_ASSETS | HOME_SCREEN_ASSETS
 COOKIE = 'stashrat_lan_session'
+ACCESS_LOG_MAX_BYTES = 256 * 1024
+_LOGGER = logging.getLogger(__name__)
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
 FEED_CANDIDATES_PER_LIBRARY = 96
@@ -532,13 +536,39 @@ class RatingAccounts:
 
 
 class LanShare:
-    def __init__(self, catalog, addresses=local_addresses, password_path=None):
+    def __init__(self, catalog, addresses=local_addresses, password_path=None, *, access_log_path=None):
         self.catalog, self.addresses = catalog, addresses
         self.password_path = password_path
+        self.access_log_path = Path(access_log_path) if access_log_path is not None else None
+        self._access_log_lock = threading.Lock()
+        self._access_log_failed = False
         self.accounts = RatingAccounts(Path(password_path).with_name('lan-share-rating-accounts.json')
                                        if password_path else None)
         self.web_bundle = load_web_bundle()
         self.server = None
+
+    def _record_home_visit(self, peer_ip):
+        path = self.access_log_path
+        if path is None:
+            return
+        with self._access_log_lock:
+            timestamp = datetime.now().astimezone().isoformat(timespec='seconds')
+            entry = f'{timestamp}\t{peer_ip}\n'.encode('ascii')
+            try:
+                try:
+                    size = path.stat().st_size
+                except FileNotFoundError:
+                    size = 0
+                if size + len(entry) > ACCESS_LOG_MAX_BYTES:
+                    path.replace(path.with_name(path.name + '.1'))
+                with path.open('ab') as handle:
+                    handle.write(entry)
+            except OSError:
+                if not self._access_log_failed:
+                    _LOGGER.warning('Could not write the LAN access log')
+                self._access_log_failed = True
+            else:
+                self._access_log_failed = False
 
     def _profile(self):
         return load_share_profile(self.password_path) if self.password_path else (None,None)
@@ -606,7 +636,8 @@ class LanShare:
         if port in BLOCKED_HTTP_PORTS:
             raise ValueError('此端口受浏览器限制，请选择其他端口，例如 8080')
         try:
-            server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle, self.accounts)
+            server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle,
+                                 self.accounts, self._record_home_visit)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
         worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.1},
@@ -654,8 +685,9 @@ class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, catalog, address, port, selected, verifier, web_bundle, accounts):
+    def __init__(self, catalog, address, port, selected, verifier, web_bundle, accounts, record_home_visit):
         self.web_bundle = web_bundle
+        self.record_home_visit = record_home_visit
         self.catalog, self.selected = catalog, selected
         self.slots = threading.BoundedSemaphore(16)
         self.lock = threading.Lock()
@@ -962,6 +994,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             if asset is None:
                 return self.reply(404)
             data, mime = asset
+            if self.command == 'GET' and parts.path == '/':
+                self.server.record_home_visit(self.client_address[0])
             return self.reply(200,data,mime)
         media = MEDIA_ROUTE.fullmatch(parts.path)
         comic = COMIC_ROUTE.fullmatch(parts.path)

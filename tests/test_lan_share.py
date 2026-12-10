@@ -559,6 +559,50 @@ class LanShareTest(unittest.TestCase):
                 finally:
                     old.stop()
 
+    def test_only_home_page_visits_log_the_connection_ip_across_restarts(self):
+        from datetime import datetime
+
+        class Catalog:
+            def libraries(self):
+                return [{'id':'demo', 'name':'Demo'}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'lan-access.log'
+            config = {'address':'127.0.0.1', 'port':0, 'library_ids':['demo']}
+
+            def visit(method, path, headers=None):
+                with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=4)) as conn:
+                    conn.request(method, path, headers=headers or {})
+                    reply = conn.getresponse()
+                    reply.read()
+                    return reply.status
+
+            for expected in (1, 2):
+                share = LanShare(Catalog(), addresses=lambda:['127.0.0.1'], access_log_path=log)
+                try:
+                    port = int(share.start(config)['url'].split(':')[-1].rstrip('/'))
+                    self.assertEqual(visit('HEAD','/'), 200)
+                    self.assertEqual(visit('GET','/share.css'), 200)
+                    self.assertEqual(visit('GET','/api/libraries'), 401)
+                    self.assertEqual(visit('GET','/lan-access.log'), 404)
+                    self.assertEqual(visit('GET','/',{'Host':'invalid.test'}), 403)
+                    self.assertEqual(visit('GET','/',{'X-Forwarded-For':'192.0.2.34',
+                                                       'Cookie':'not-written=fixture'}), 200)
+                    lines = log.read_text(encoding='utf8').splitlines()
+                    self.assertEqual(len(lines), expected)
+                    for line in lines:
+                        timestamp, ip = line.split('\t')
+                        self.assertIsNotNone(datetime.fromisoformat(timestamp).utcoffset())
+                        self.assertEqual(ip, '127.0.0.1')
+                    if expected == 2:
+                        with patch('local_video.services.lan_share.ACCESS_LOG_MAX_BYTES', log.stat().st_size):
+                            self.assertEqual(visit('GET','/'), 200)
+                        rotated = log.with_name(log.name + '.1')
+                        self.assertEqual(rotated.read_text(encoding='utf8').splitlines(), lines)
+                        self.assertEqual(len(log.read_text(encoding='utf8').splitlines()), 1)
+                finally:
+                    share.stop()
+
     def test_default_off_and_streaming(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Match the real catalog: return a canonical path even if TEMP is a junction.
