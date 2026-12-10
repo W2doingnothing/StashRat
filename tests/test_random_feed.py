@@ -15,7 +15,8 @@ class RandomFeedTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # Match registered playback paths even when Windows TEMP uses a short name.
+        self.root = Path(temporary.name).resolve(strict=True)
         self.service = DesktopService(self.root/'data', self.root/'home')
         self.addCleanup(self.service._close)
         self.store, self.libraries = self.service._store, self.service._libraries
