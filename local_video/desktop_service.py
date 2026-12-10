@@ -152,6 +152,7 @@ class DesktopService:
             'settings': self._save_settings,
             'video_trash_status': lambda p: self._video_ratings.status(),
             'video_trash_choose': self._choose_video_trash,
+            'video_trash_cover': self._video_trash_cover,
             'video_trash_restore': lambda p: self._video_ratings.restore(p['id']),
             'lan_rating_accounts': lambda p: self._lan_share.rating_accounts(),
             'lan_rating_account_save': lambda p: self._lan_share.save_rating_account(p),
@@ -185,7 +186,7 @@ class DesktopService:
             'random_feed_launch': self._launch_random_feed,
             'clear_previews': self._clear_previews, 'preview': self._media.preview,
             'avatar': lambda p: self._media.asset('avatar', p),
-            'cover': lambda p: self._media.asset('cover', p),
+            'cover': self._desktop_cover,
             'local_pick': self._local.pick, 'local_scan': self._local.scan,
             'local_library_scan': lambda p: self._local.scan_library(p),
             'local_scan_exclusions': lambda p: self._local.scan_exclusions(p),
@@ -277,6 +278,34 @@ class DesktopService:
                     or self._telegram._queue.busy()):
                 raise ValueError('媒体库正在写入，请等当前任务结束后再移动垃圾库文件')
             yield
+
+    def _desktop_cover(self, request):
+        if request['id'] != '__video_trash__':
+            return self._media.asset('cover', request)
+        if not self._media.preview_lock.acquire(blocking=False):
+            return None
+        try:
+            return self._media.assets.cover(self._video_ratings.appearance()['cover'])
+        except (OSError, ValueError):
+            return None
+        finally:
+            self._media.preview_lock.release()
+
+    def _video_trash_cover(self, request):
+        from .emoji import validate_emoji
+        kind = request['kind']
+        if kind == 'identity':
+            return self._video_ratings.set_appearance(emoji=validate_emoji(request.get('value')))
+        if kind == 'reset':
+            return self._video_ratings.set_appearance(change_cover=True)
+        if kind != 'image':
+            raise ValueError('封面类型无效')
+        emoji = validate_emoji(request['emoji']) if 'emoji' in request else None
+        selected = self._native.choose_image()
+        if not selected:
+            return None
+        return self._video_ratings.set_appearance(emoji=emoji,
+            cover=self._media.assets.import_cover(selected), change_cover=True)
 
     def _choose_video_trash(self, _):
         return self._video_ratings.configure(path) if (path := self._native.choose_folder()) else None

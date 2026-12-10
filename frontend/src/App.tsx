@@ -16,7 +16,7 @@ import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
 import { LanShareSettings, validatedLanStatus, type LanShareStatus } from "./LanShareSettings";
 import { RandomVideoPicker } from "./RandomVideoPicker";
-import { useVideoTrash, VideoTrash, VideoTrashSetup } from "./VideoTrash";
+import { TRASH_CARD_ID, useVideoTrash, VideoTrash, VideoTrashSettings } from "./VideoTrash";
 import {
   ContentMenu,
   ContentContextMenu,
@@ -1411,12 +1411,22 @@ function Workspace() {
                 )}
     </>
   );
+  const openTrashSettings = () => {
+    navigate("settings");
+    setSettingsTab("files");
+    requestAnimationFrame(() => document.querySelector('[aria-label="垃圾库设置"]')?.scrollIntoView({block:"nearest"}));
+  };
   const libraryCards = (
-    <>
     <Collections studio={studio} libraryPage={page === "archive" && !scope}
       onRandom={desktop ? () => setRandomVideoPicker(true) : undefined}
       scanningId={scanRunning ? localScan?.id : null}
       libraries={data.libraries}
+      special={desktop && videoTrash.status ? {
+        library: {id:TRASH_CARD_ID, name:"垃圾库", emoji:videoTrash.status.emoji || "🗑️",
+          cover:videoTrash.status.cover, path:"", online:true, default:false, quota_bytes:0,
+          video_count:videoTrash.status.items.length},
+        enter: () => navigate("video-trash"), cover:videoTrash.cover, error:videoTrash.error,
+      } : undefined}
       action={action}
       onEnter={enterLibrary}
       onScan={desktop ? setLocalScan : undefined}
@@ -1425,10 +1435,6 @@ function Workspace() {
         setSettingsTab("files");
       }}
     />
-    {videoTrash.status && (
-      <Button type="button" variant="outline" onClick={() => navigate("video-trash")}>垃圾库</Button>
-    )}
-    </>
   );
   return (
     <PrivacyProvider
@@ -2122,7 +2128,7 @@ function Workspace() {
               />
             </div>
             {page === "archive" && !scope && libraryCards}
-            {page === "video-trash" && <VideoTrash trash={videoTrash} privacy={!!data.settings.privacy_mode} />}
+            {page === "video-trash" && <VideoTrash trash={videoTrash} onSettings={openTrashSettings} privacy={!!data.settings.privacy_mode} />}
             {page === "organize" && !toolOpen && (
               <div className="media-tools-landing">
                 <div className="media-tools-entries">
@@ -2353,6 +2359,7 @@ function Workspace() {
                         return action("library_auto_flatten", { library_id: id, enabled });
                       }}
                     />}
+                    {desktop && videoTrash.status && <VideoTrashSettings trash={videoTrash} privacy={!!data.settings.privacy_mode} />}
                     <FiltersPanel confirm={data.settings.confirm_removal !== false} save={save} />
                   </div>
                 )}
@@ -2584,7 +2591,6 @@ function Workspace() {
         {localScan && (
           <LocalImportDialog library={localScan} onRunningChange={setScanRunning} scanCurrentPath close={() => setLocalScan(null)} changed={localChanged} />
         )}
-        <VideoTrashSetup trash={videoTrash} />
         {randomVideoPicker && (
           <RandomVideoPicker
             libraries={data.libraries}

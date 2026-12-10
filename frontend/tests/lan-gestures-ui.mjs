@@ -13,6 +13,12 @@ try {
     // Seekable synthetic media avoids relying on codecs or a media server in this gesture-only test.
     const video=HTMLMediaElement.prototype;
     const states=new WeakMap();
+    const src=Object.getOwnPropertyDescriptor(video,'src');
+    window.warmClips=new Map();
+    Object.defineProperty(video,'src',{configurable:true,get:src.get,set(value){
+      if(!this.isConnected && String(value).startsWith('/fixture/'))window.warmClips.set(value,this);
+      src.set.call(this,value);
+    }});
     const state=el=>{
       if(!states.has(el))states.set(el,{time:45,paused:false});
       return states.get(el);
@@ -29,7 +35,7 @@ try {
   const fixtures={
     "/api/libraries":[{id:"one",name:"Fixture"}],
     "/api/overview":{recent:[],stats:{video_count:2}},
-    "/api/random-videos":{items:["First","Second"].map((title,id)=>({id:String(id),title,kind:"video",url:"/fixture/"+id}))}
+    "/api/random-videos":{items:["First","Second","Third","Fourth","Fifth","Sixth"].map((title,id)=>({id:String(id),title,kind:"video",url:"/fixture/"+id}))}
   };
   await page.route(origin+"/**", route=>{
     const path=new URL(route.request().url()).pathname;
@@ -39,11 +45,15 @@ try {
       return route.fulfill({body:readFileSync(assets+file),contentType:type+"; charset=utf-8"});
     }
     if(path in fixtures)return route.fulfill({json:fixtures[path]});
+    if(path.startsWith("/fixture/"))return new Promise(resolve=>setTimeout(()=>resolve(route.abort().catch(()=>{})),6000));
     return route.fulfill({status:404});
   });
   await page.goto(origin);
   await page.locator("#open-feed").click();
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  await page.waitForFunction(()=>window.warmClips.has('/fixture/4'));
+  assert.deepEqual(await page.evaluate(()=>Array.from(window.warmClips.keys()).slice(0,4)),
+    ['/fixture/1','/fixture/2','/fixture/3','/fixture/4']);
   const cdp=await page.context().newCDPSession(page);
   const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
   const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);
@@ -76,6 +86,8 @@ try {
   await finger("touchMove",235,395);
   await finger("touchEnd");
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
+  assert.equal(await page.evaluate(()=>document.querySelector("#feed-video")===window.warmClips.get('/fixture/1')),true,
+    "switching should promote the warmed element rather than request the video again");
   await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
   await page.locator("#feed-prev").click();
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");

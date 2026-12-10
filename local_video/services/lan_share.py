@@ -47,10 +47,16 @@ COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
 FEED_CANDIDATES_PER_LIBRARY = 96
+FEED_BATCH_MAX = 12
+FEED_POOL_REFRESH_SECONDS = 90
+FEED_RECENT_FACTOR = .55
+FEED_SECOND_RECENT_FACTOR = .8
 MAX_BROWSE_OFFSET = 1_000_000
 CARD_BODY_LIMIT = 4096
 HOURS = 12 * 3600
 RATING_MAX_ACCOUNTS = 32
+ACCOUNT_PASSWORD_MIN = 4
+ACCOUNT_PASSWORD_MAX = 128
 RATING_ACCOUNT_FILE_LIMIT = 16 * 1024
 RATING_USERNAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}')
 RATING_PERMISSIONS = frozenset(('guest','view','rate','trash'))
@@ -170,6 +176,13 @@ class ShareCatalog:
         ratings = getattr(self.store, 'video_ratings', None)
         return ratings.set_score(library, *access.identity, score, content_id=access.content_id,
                                  authorize=authorize) if ratings is not None else {}
+
+    def feed_scores(self):
+        ratings = getattr(self.store, 'video_ratings', None)
+        if ratings is None:
+            return {}
+        with ratings.lock:
+            return {row['key']: row['score'] for row in ratings.db.execute('SELECT key,score FROM video_ratings')}
 
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
@@ -498,11 +511,11 @@ class RatingAccounts:
                     raise ValueError('创建账号时必须设置密码')
                 verifier = old.verifier
             else:
-                if not isinstance(password,str) or not 10 <= len(password) <= 128:
-                    raise ValueError('账号密码须为 10 至 128 个字符')
+                if not isinstance(password,str) or not ACCOUNT_PASSWORD_MIN <= len(password) <= ACCOUNT_PASSWORD_MAX:
+                    raise ValueError(f'账号密码须为 {ACCOUNT_PASSWORD_MIN} 至 {ACCOUNT_PASSWORD_MAX} 个字符')
                 password.encode('utf-8')
                 if guest_verifier and hmac.compare_digest(password_digest(password,guest_verifier[0]),guest_verifier[1]):
-                    raise ValueError('账号密码不能和游客共享密码相同')
+                    raise ValueError('账号密码不能沿用旧版共享密码')
                 verifier = make_verifier(password)
             if old is None and len(self.records) >= RATING_MAX_ACCOUNTS:
                 raise ValueError('局域网账号数量已达上限')
@@ -551,7 +564,8 @@ class LanShare:
 
     def start(self, request):
         self._check_start()
-        address, password, port = (request[k] for k in ('address','password','port'))
+        address, port = (request[k] for k in ('address','port'))
+        password = request.get('password')
         selection = tuple(dict.fromkeys(request['library_ids']))
         known = self._roots()
         if not selection or any(item not in known for item in selection):
@@ -562,7 +576,9 @@ class LanShare:
             raise ValueError('访问密码须为 10 到 128 个字符')
         verifier = make_verifier(password) if password else self._profile()[0]
         if not verifier:
-            raise ValueError('尚未保存共享密码，请输入 10 到 128 个字符')
+            # Legacy profiles expect a verifier. New profiles use an unshared
+            # random value for that field and for unknown-account timing.
+            verifier = make_verifier(secrets.token_urlsafe(32))
         return self._start_saved(address, port, {key:known[key] for key in selection}, verifier,
                                  remember=bool(self.password_path))
 
@@ -608,6 +624,7 @@ class LanShare:
             self._close_server(server)
             raise
         self.server = server
+        server.warm_feed()
         return self.status()
 
     def rating_accounts(self, _=None):
@@ -645,11 +662,83 @@ class ShareServer(ThreadingHTTPServer):
         self.stopping = threading.Event()
         self.sessions, self.attempts = OrderedDict(), OrderedDict()
         self.accounts = accounts
+        self.feed_lock = threading.Lock()
+        self.feed_pool = None
+        self.feed_scores = catalog.feed_scores() if hasattr(catalog, 'feed_scores') else None
+        self.feed_prepared_at = 0
+        self.feed_worker = None
+        self.feed_worker_lock = threading.Lock()
+        self.feed_opened = False
         self.salt, self.password_hash = verifier
         # Host and Origin are pinned to this specific bound IPv4 endpoint.
         super().__init__((address, port), ShareHandler)
         self.host = f'{address}:{self.server_port}'
         self.origin = 'http://' + self.host
+
+    def warm_feed(self):
+        # The HTTP server may already be serving from an older pool. Refresh
+        # candidates in the background without changing the share's score weights.
+        if self.stopping.is_set():
+            return
+        with self.feed_worker_lock:
+            if self.feed_worker and self.feed_worker.is_alive():
+                return
+            self.feed_worker = threading.Thread(
+                target=self._prepare_feed, kwargs={'refresh': True},
+                name='stashrat-lan-feed', daemon=True)
+            self.feed_worker.start()
+
+    def random_pool(self):
+        if self.feed_pool is None:
+            return self._prepare_feed()
+        if time.monotonic() - self.feed_prepared_at >= FEED_POOL_REFRESH_SECONDS:
+            self.warm_feed()
+        return self.feed_pool
+
+    def first_feed(self):
+        with self.feed_worker_lock:
+            first = not self.feed_opened
+            self.feed_opened = True
+            return first
+
+    def _prepare_feed(self, *, refresh=False):
+        from ..video_ratings import weighted_order
+
+        with self.feed_lock:
+            if self.feed_pool is not None and (not refresh or
+                    time.monotonic() - self.feed_prepared_at < FEED_POOL_REFRESH_SECONDS):
+                return self.feed_pool
+            catalog = self.catalog
+            candidates = {}
+            for key, root in self.selected.items():
+                if self.stopping.is_set():
+                    return ()
+                try:
+                    if hasattr(catalog, 'random_page'):
+                        entries = catalog.random_page(key, root)
+                    elif hasattr(catalog, 'page'):
+                        entries, _, _ = catalog.page(key, 'video', '', 0, root)
+                    else:
+                        continue
+                    for item in entries:
+                        if self.stopping.is_set():
+                            return ()
+                        if item.kind != 'video' or item.public_id in candidates:
+                            continue
+                        try:
+                            data = catalog.describe_rating(key, item) if hasattr(catalog, 'describe_rating') else {}
+                        except (ValueError, OSError, KeyError):
+                            continue
+                        current = data.get('rating')
+                        if current == 0:
+                            continue
+                        score = current if self.feed_scores is None else self.feed_scores.get(data.get('key'))
+                        candidates[item.public_id] = (key, replace(item, feed=True), score or None)
+                except (ValueError, OSError, KeyError):
+                    continue
+            self.feed_pool = tuple(weighted_order(candidates.values(), lambda candidate: candidate[2], random))
+            self.feed_prepared_at = time.monotonic()
+            return self.feed_pool
 
     def verify_request(self, request, address):
         return not self.stopping.is_set() and (private_ipv4(address[0])
@@ -685,7 +774,7 @@ class ShareServer(ThreadingHTTPServer):
         account = self.accounts.get(username) if username else None
         salt,digest = account.verifier if account else (self.salt,self.password_hash)
         verified = hmac.compare_digest(password_digest(password,salt),digest)
-        if not verified or username and account is None:
+        if not verified or account is None:
             return None, 401
         token = secrets.token_hex(32)
         with self.lock:
@@ -699,7 +788,7 @@ class ShareServer(ThreadingHTTPServer):
             return None
         entry = self.sessions.get(token)
         if entry and (entry[0] <= time.monotonic()
-                      or entry[3] is not None and self.accounts.get(entry[3].username) is not entry[3]):
+                      or entry[3] is None or self.accounts.get(entry[3].username) is not entry[3]):
             self.sessions.pop(token)
             return None
         if entry and entry[1] == peer:
@@ -721,7 +810,7 @@ class ShareServer(ThreadingHTTPServer):
             if entry is None:
                 return None, 'view'
             account = entry[3]
-            return entry[2], account.permission if account is not None else 'view'
+            return entry[2], account.permission
 
     def rating_permission(self, token, peer):
         return self.authorization(token, peer)[1]
@@ -937,50 +1026,73 @@ class ShareHandler(BaseHTTPRequestHandler):
                 params = parse_qs(parts.query,max_num_fields=64)
             except ValueError:
                 return self.reply(400)
-            recent_ids = params.get('exclude',[])
+            from ..video_ratings import UNRATED_WEIGHT, weighted_order
+            recent_ids = params.get('exclude', [])
             excluded = set(recent_ids)
-            batch = []
-            for key, lib in active.items():
-                try:
-                    if hasattr(catalog,'random_page'):
-                        entries = catalog.random_page(key,lib.get('root'))
-                    else:  # Minimal in-memory catalogs in tests.
-                        entries,_,_ = catalog.page(key,'video','',0,lib.get('root'))
-                    batch.extend((key, item) for item in entries
-                                 if item.kind == 'video')
-                except (ValueError, OSError):
-                    continue
-            from ..video_ratings import weighted_order
-            candidates = []
-            for key, item in self.dedup(batch):
+            pool = [c for c in self.server.random_pool() if c[0] in active]
+            weighted = any(score is not None for _, _, score in pool)
+            try:
+                limit = int(params.get('limit', [1 if weighted else FEED_BATCH_MAX])[0])
+                if not 1 <= limit <= FEED_BATCH_MAX:
+                    raise ValueError
+            except ValueError:
+                return self.reply(400)
+
+            def emit(candidate):
+                key, item, _ = candidate
                 data = self.rating_description(key, item)
-                if data.get('rating') != 0:
-                    candidates.append((key, replace(item, feed=True), data))
-            if any(candidate[2].get('rating') is not None for candidate in candidates):
-                # A complete in-order sweep would give a 1 and a 5 identical
-                # long-run frequency in a tiny library. Draw again each time;
-                # softly discount the two latest videos instead of banning them.
-                def feed_weight(candidate):
-                    score = candidate[2].get('rating')
-                    weight = 2 if score is None else score
-                    item_id = candidate[1].public_id
-                    if recent_ids and item_id == recent_ids[-1]:
-                        return weight * .55
-                    if len(recent_ids)>1 and item_id == recent_ids[-2]:
-                        return weight * .8
-                    return weight
-                selected = weighted_order(candidates, feed_weight, random)[:1]
+                if data.get('rating') == 0:
+                    return None
+                try:
+                    if not catalog.file(key, item, active[key].get('root')):
+                        return None
+                except (ValueError, OSError, KeyError):
+                    return None
+                granted = self.grant_items(grants, [(key, item)])
+                if not granted:
+                    return None
+                result = granted[0]
+                if permission in ('rate','trash') and data:
+                    result['rating'] = data.get('rating')
+                return result
+
+            items = []
+            first = not recent_ids and self.server.first_feed()
+            if weighted:
+                # Draw repeatedly, rather than sweeping each candidate once (which
+                # would cancel out the scores in a small library). Prefer the warm
+                # order for the initial clip, then use frozen weights for refills.
+                history = recent_ids[-2:]
+                while pool and len(items) < limit:
+                    def weight(candidate):
+                        ident, score = candidate[1].public_id, candidate[2]
+                        base = UNRATED_WEIGHT if score is None else score
+                        if history and ident == history[-1]:
+                            return base * FEED_RECENT_FACTOR
+                        if len(history) > 1 and ident == history[-2]:
+                            return base * FEED_SECOND_RECENT_FACTOR
+                        return base
+
+                    candidate = pool[0] if first and not history else weighted_order(pool, weight, random)[0]
+                    result = emit(candidate)
+                    if result is None:
+                        pool.remove(candidate)
+                        continue
+                    items.append(result)
+                    history.append(result['id'])
+                    if len(pool) == 1:
+                        break
             else:
-                selected = weighted_order((c for c in candidates if c[1].public_id not in excluded),
-                                          lambda candidate: candidate[2].get('rating'), random)[:12]
-            items = self.grant_items(grants, ((key, item) for key, item, _ in selected))
+                if not first:
+                    random.shuffle(pool)
+                for candidate in pool:
+                    if candidate[1].public_id not in excluded:
+                        if item := emit(candidate):
+                            items.append(item)
+                            if len(items) == limit:
+                                break
             if not self.session_active(grants):
                 return self.reply(401)
-            if permission in ('rate','trash'):
-                ratings = {item.public_id:data.get('rating') for _, item, data in selected if data}
-                for item in items:
-                    if item['id'] in ratings:
-                        item['rating'] = ratings[item['id']]
             if permission == 'guest':
                 for item in items:
                     item.pop('cover',None)

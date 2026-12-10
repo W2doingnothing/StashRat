@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Eye, Maximize, Shuffle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
-import { call } from "./api";
+import { call, loopbackUrl } from "./api";
 import { Button } from "./components/ui/button";
 import { configurePlaybackAudio, waitForVolumeWrite, type PlaybackAudio } from "./playbackAudio";
 import "./random-feed.css";
@@ -17,7 +17,8 @@ type Entry = {
   privacy: boolean;
   rating: number | null;
 };
-type Ticket = { url: string; token: string; library?: string; rating?: number | null } & PlaybackAudio;
+type WarmTicket = { url: string; token: string };
+type Ticket = WarmTicket & { library?: string; rating?: number | null } & PlaybackAudio;
 type View = {
   state: "loading" | "hidden" | "playing" | "manual" | "empty" | "close-error";
   entry?: Entry;
@@ -35,20 +36,13 @@ type Controls = {
 
 const VIDEO_SCORES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_SKIPS = 8;
+const LOOKAHEAD_LIMIT = 4;
 const LOAD_LIMIT_MS = 12000;
 const WHEEL_IDLE_MS = 235;
 const WHEEL_THRESHOLD = 36;
 
 function release(token: string) {
   void call("video_close", { token }).catch(() => {});
-}
-
-function playbackUrl(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.username || url.password) {
-    throw Error("本地播放地址不可用");
-  }
-  return url.href;
 }
 
 export default function RandomFeed() {
@@ -76,6 +70,8 @@ export default function RandomFeed() {
     let stopAudio: (() => void) | undefined;
     let token: string | undefined;
     let deadline: number | undefined;
+    const warmed = new Map<string, HTMLVideoElement>();
+    let warmRevision = 0;
 
     function clearDeadline() {
       window.clearTimeout(deadline);
@@ -99,6 +95,52 @@ export default function RandomFeed() {
     }
 
     const isCurrent = (id: number) => alive && !closing && revision === id;
+
+    function detachWarm(video: HTMLVideoElement) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+
+    function clearWarm() {
+      ++warmRevision;
+      for (const [key, video] of warmed) {
+        detachWarm(video);
+        release(key);
+      }
+      warmed.clear();
+    }
+
+    function refreshWarm(item: Entry, id: number) {
+      if (item.privacy || !isCurrent(id)) return;
+      const generation = ++warmRevision;
+      void call<WarmTicket[] | null>("random_feed_preload", { revision: item.revision }).then((batch) => {
+        if (!isCurrent(id) || generation !== warmRevision || !Array.isArray(batch)) return;
+        const keep = new Set<string>();
+        for (const candidate of batch.slice(0, LOOKAHEAD_LIMIT)) {
+          if (candidate.token === token || keep.has(candidate.token)) continue;
+          try {
+            const url = loopbackUrl(candidate.url);
+            const video = warmed.get(candidate.token) ?? document.createElement("video");
+            video.preload = keep.size === 0 ? "auto" : "metadata";
+            if (!warmed.has(candidate.token)) {
+              video.playsInline = true;
+              video.crossOrigin = "anonymous";
+              video.muted = true;
+              video.src = url;
+              warmed.set(candidate.token, video);
+            }
+            keep.add(candidate.token);
+          } catch {
+            release(candidate.token);
+          }
+        }
+        for (const [key, video] of warmed) if (!keep.has(key)) {
+          detachWarm(video);
+          warmed.delete(key);
+        }
+      }).catch(() => {}); // Warming is best-effort; regular playback is independent.
+    }
 
     function play() {
       const instance = player;
@@ -141,9 +183,22 @@ export default function RandomFeed() {
         ArtPlayer.LOG_VERSION = false;
         ArtPlayer.RECONNECT_TIME_MAX = 0;
         const audio = { ...result, private: item.privacy || result.private };
+        const url = loopbackUrl(result.url);
+        const preloaded = warmed.get(result.token);
+        if (preloaded) warmed.delete(result.token);
+        const reuse = preloaded && !preloaded.error && !audio.private && preloaded.src === url ? preloaded : undefined;
+        if (preloaded && !reuse) detachWarm(preloaded);
         const instance = new ArtPlayer({
           container,
-          url: playbackUrl(result.url),
+          url,
+          ...(reuse ? {
+            proxy: () => reuse,
+            type: "stashrat-local",
+            customType: { "stashrat-local": (video, _url, art) => {
+              // Keep the same media element and buffered data; avoid a fresh src assignment.
+              if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) art.loading.show = false;
+            } },
+          } : {}),
           lang: "zh-cn",
           theme: "var(--accent)",
           playsInline: true,
@@ -165,6 +220,7 @@ export default function RandomFeed() {
           entry = item;
           setView({ state: "playing", entry: item });
           play();
+          refreshWarm(item, id);
         };
         instance.on("video:canplay", onReady);
         instance.on("video:playing", () => {
@@ -173,7 +229,10 @@ export default function RandomFeed() {
         });
         instance.on("video:error", fail);
         if (instance.video.error) fail();
-        else if (instance.video.readyState >= 3) onReady();
+        else if (instance.video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+          // Detached warmed media may have emitted canplay before Artplayer attached.
+          instance.video.dispatchEvent(new Event("canplay"));
+        }
       }).catch(fail);
     }
 
@@ -193,13 +252,16 @@ export default function RandomFeed() {
           if (!isCurrent(id)) return;
           lastApplied = id;
           if (!item?.count) {
+            clearWarm();
             entry = undefined;
             setView({ state: "empty" });
             return;
           }
           entry = item;
-          if (item.privacy) setView({ state: "hidden", entry: item });
-          else open(item, id, direction, Math.min(remaining, item.count));
+          if (item.privacy) {
+            clearWarm();
+            setView({ state: "hidden", entry: item });
+          } else open(item, id, direction, Math.min(remaining, item.count));
         } catch {
           if (!isCurrent(id)) return;
           lastApplied = id;
@@ -222,6 +284,7 @@ export default function RandomFeed() {
       setConfirmTrash(false);
       // Invalidate callbacks and release the decoder before attempting a Windows file move.
       const id = score === 0 ? ++revision : revision;
+      clearWarm();
       if (score === 0) {
         lastApplied = id;
         stop();
@@ -238,6 +301,7 @@ export default function RandomFeed() {
           navigate("next");
         } else {
           setView(value => ({ ...value, entry: rated }));
+          refreshWarm(rated, id);
         }
       } catch (error) {
         if (isCurrent(id)) {
@@ -270,6 +334,7 @@ export default function RandomFeed() {
       if (closing) return;
       closing = true;
       ++revision;
+      clearWarm();
       stop();
       void call("random_feed_close").catch(() => {
         if (!alive) return;
@@ -359,6 +424,7 @@ export default function RandomFeed() {
       controls.current = null;
       surface.removeEventListener("wheel", onWheel, true);
       window.removeEventListener("keydown", onKey, true);
+      clearWarm();
       stop();
     };
   }, []);
@@ -396,19 +462,6 @@ export default function RandomFeed() {
             {view.state === "close-error" && <p role="alert">关闭失败，请重试。</p>}
           </div>
         )}
-      </div>
-      <footer className="random-feed-footer">
-        <div className="random-feed-details" aria-live="polite">
-          {showTitle && <strong title={item.title}>{item.title}</strong>}
-          {item && (!item.privacy || showTitle) && <span>{item.library}</span>}
-          {skipped && <span role="status">已跳过无法播放的视频</span>}
-          {ratingError && <span role="alert" title={ratingError}>{ratingError}</span>}
-          {undoId && <div className="random-feed-undo">
-            <span role="status">已移入垃圾库</span>
-            <Button type="button" size="sm" variant="outline" disabled={ratingPending}
-              onClick={() => controls.current?.undoTrash(undoId)}>撤销</Button>
-          </div>}
-        </div>
         {showTitle && (view.state === "playing" || view.state === "manual") && (
           <div className="random-feed-rating" role="group" aria-label="视频评分">
             <span>评分</span>
@@ -429,6 +482,19 @@ export default function RandomFeed() {
             )}
           </div>
         )}
+      </div>
+      <footer className="random-feed-footer">
+        <div className="random-feed-details" aria-live="polite">
+          {showTitle && <strong title={item.title}>{item.title}</strong>}
+          {item && (!item.privacy || showTitle) && <span>{item.library}</span>}
+          {skipped && <span role="status">已跳过无法播放的视频</span>}
+          {ratingError && <span role="alert" title={ratingError}>{ratingError}</span>}
+          {undoId && <div className="random-feed-undo">
+            <span role="status">已移入垃圾库</span>
+            <Button type="button" size="sm" variant="outline" disabled={ratingPending}
+              onClick={() => controls.current?.undoTrash(undoId)}>撤销</Button>
+          </div>}
+        </div>
         <div className="random-feed-actions">
           {item && <span className="random-feed-count" aria-label={`第 ${item.index + 1} 个，共 ${item.count} 个`}>{item.index + 1} / {item.count}</span>}
           <Button type="button" variant="outline" size="sm" aria-label="上一个视频" title="上一个 (↑)" disabled={ratingPending || !item?.canPrevious} onClick={() => controls.current?.step("previous")}>

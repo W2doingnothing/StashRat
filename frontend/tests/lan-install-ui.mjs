@@ -58,6 +58,7 @@ try {
     await page.goto(origin);
     await page.locator("#gate").waitFor();
     assert.equal(await page.locator("#install").isVisible(), false);
+    await page.locator("#username").fill("reader");
     await page.locator("#password").fill("fixture-password");
     await page.locator("#login button").tap();
     await page.locator("#overview").waitFor();

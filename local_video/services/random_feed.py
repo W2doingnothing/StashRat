@@ -7,6 +7,7 @@ import secrets
 from ..video_ratings import weighted_order, UNRATED_WEIGHT
 
 _HISTORY_LIMIT = 200
+_PRELOAD_COUNT = 4
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,8 @@ class RandomFeed:
             self._ratings.libraries = libraries
         self._identity_cache = {}
         self._played = None
+        self._forecast = []
+        self._forecast_scores = None
         self._weighted_history = None
         self._cursor = 0
         self._seed = secrets.randbits(128)
@@ -136,9 +139,51 @@ class RandomFeed:
         return next(iter(weighted_order(range(len(self._items)),weight,
                                          random.Random(secrets.randbits(128)))),None)
 
+    def _recent_forecast(self,scores):
+        if scores != self._forecast_scores:
+            self._forecast = []
+            self._forecast_scores = scores
+        return self._forecast
+
+    def upcoming(self):
+        if self._weighted_history is not None:
+            scores = self._score_map()
+            forecast = self._recent_forecast(scores)
+            history = self._weighted_history
+            ahead = [index for index in history[self._cursor+1:] if self._weight(index,scores)]
+            previous = history[-2:]
+            while len(ahead) + len(forecast) < _PRELOAD_COUNT:
+                tail = (previous + forecast)[-2:]
+                index = self._draw(scores,tail[-1] if tail else None,tail[-2] if len(tail)>1 else None)
+                if index is None:
+                    break
+                forecast.append(index)
+            indices = (ahead + forecast)[:_PRELOAD_COUNT]
+        else:
+            if self._has_scores():
+                return []
+            scores = {}
+            round_number, position, order = self._round, self._index, self._order
+            indices = []
+            for _ in range(min(_PRELOAD_COUNT,len(self._items)-1)):
+                position += 1
+                if position == len(order):
+                    round_number += 1
+                    position = 0
+                    order = self._round_order(round_number)
+                indices.append(order[position])
+        return [[item for item in self._items[index]
+                 if not scores or scores.get(self._descriptor(item).get('key')) != 0] for index in indices]
+
+    def preload_candidates(self,revision):
+        if revision != self._revision or self._played is None:
+            return None
+        return [[self._play_payload(item) for item in group] for group in self.upcoming()]
+
     def _weighted_step(self,direction):
         self._history_start()
         scores = self._score_map()
+        forecast = self._recent_forecast(scores)
         history = self._weighted_history
         if direction=='previous':
             for index in range(self._cursor-1,-1,-1):
@@ -150,14 +195,16 @@ class RandomFeed:
                 if self._weight(history[index],scores):
                     self._cursor = index
                     return
-            next_index = self._draw(scores,history[-1] if history else None,
-                                    history[-2] if len(history)>1 else None)
+            next_index = (forecast.pop(0) if forecast else
+                          self._draw(scores,history[-1] if history else None,
+                                     history[-2] if len(history)>1 else None))
             if next_index is not None:
                 history.append(next_index)
                 if len(history)>_HISTORY_LIMIT:
                     del history[0]
                 self._cursor = len(history)-1
         if not history or not self._weight(history[self._cursor],scores):
+            forecast.clear()
             next_index = self._draw(scores)
             if next_index is not None:
                 history.append(next_index)
@@ -225,13 +272,17 @@ class RandomFeed:
                     index=display_index, count=max(count,display_index+1),
                     canPrevious=can_previous, rating=fresh['rating'])
 
+    def _play_payload(self,item):
+        payload = dict(source=item.source,id=item.id)
+        if item.source=='local' and (location := self._descriptor(item).get('location_id')):
+            payload['location_id'] = location
+        return payload
+
     def play(self, revision, issue):
         if revision != self._revision:
             raise ValueError('视频已切换')
         for item in self._choices():
-            payload = dict(source=item.source,id=item.id)
-            if item.source=='local' and (location := self._descriptor(item).get('location_id')):
-                payload['location_id'] = location
+            payload = self._play_payload(item)
             try:
                 ticket = issue(payload)
             except (ValueError, OSError):

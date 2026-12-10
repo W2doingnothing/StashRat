@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { Button } from "./components/ui/button";
-import { Modal } from "./components/ui/dialog";
+import type { Library } from "./types";
+
+export const TRASH_CARD_ID = "__video_trash__";
 
 type TrashItem = {
   id: string;
@@ -11,7 +13,7 @@ type TrashItem = {
   expires_at: number;
   shared: boolean;
 };
-type TrashStatus = { configured: boolean; path: string; items: TrashItem[] };
+type TrashStatus = { configured: boolean; path: string; items: TrashItem[]; emoji?: string; cover?: Library["cover"] };
 
 function trashStatus(value: TrashStatus | null) {
   if (!value || typeof value.configured !== "boolean" || !Array.isArray(value.items)) {
@@ -22,7 +24,6 @@ function trashStatus(value: TrashStatus | null) {
 
 export function useVideoTrash(enabled: boolean) {
   const [status, setStatus] = useState<TrashStatus>();
-  const [setup, setSetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -31,9 +32,8 @@ export function useVideoTrash(enabled: boolean) {
     void call<TrashStatus | null>("video_trash_status").then(trashStatus).then(value => {
       if (!current) return;
       setStatus(value);
-      if (!value.configured) setSetup(true);
     }).catch(() => {
-      // A legacy or synthetic read-only bridge must not show a setup prompt.
+      // Legacy and demo bridges do not have a trash library.
     });
     return () => { current = false; };
   }, [enabled]);
@@ -50,7 +50,6 @@ export function useVideoTrash(enabled: boolean) {
       const value = await call<TrashStatus | null>("video_trash_choose");
       if (value) {
         setStatus(trashStatus(value));
-        setSetup(false);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "无法设置垃圾库。");
@@ -65,26 +64,33 @@ export function useVideoTrash(enabled: boolean) {
     catch (reason) { setError(reason instanceof Error ? reason.message : "无法恢复视频。"); }
     finally { setBusy(false); }
   }
-  return { status, setup, busy, error, refresh, choose, restore,
-    dismiss() { if (!busy) { setError(""); setSetup(false); } },
-  };
+  async function cover(kind: string, values: {value?:string; emoji?:string}) {
+    setError("");
+    try {
+      const updated = await call<TrashStatus | null>("video_trash_cover", {kind, ...values});
+      if (!updated) return false;
+      setStatus(trashStatus(updated));
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "无法更换垃圾库封面。");
+      return false;
+    }
+  }
+  return { status, busy, error, refresh, choose, restore, cover };
 }
 
 type Trash = ReturnType<typeof useVideoTrash>;
 
-export function VideoTrashSetup({ trash }: { trash: Trash }) {
-  return (
-    <Modal open={trash.setup} onClose={trash.dismiss} title="设置视频垃圾库">
-      <div className="grid gap-4">
-        <p>选择一个本机文件夹存放评为 0 分的视频。垃圾库不参与随机播放，也不会通过局域网共享。</p>
-        {trash.error && <p role="alert">{trash.error}</p>}
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={trash.busy} onClick={() => void trash.choose()}>选择垃圾库文件夹</Button>
-          <Button variant="outline" disabled={trash.busy} onClick={trash.dismiss}>稍后设置</Button>
-        </div>
-      </div>
-    </Modal>
-  );
+export function VideoTrashSettings({ trash, privacy }: { trash: Trash; privacy: boolean }) {
+  return <section className="settings-card grid gap-4" aria-label="垃圾库设置">
+    <h2>垃圾库</h2>
+    <p>设置本机文件夹存放评为 0 分的视频。垃圾库不参与随机播放，也不会通过局域网共享。</p>
+    {trash.status?.configured && <p className="break-all">{privacy ? "已设置垃圾库文件夹。" : trash.status.path}</p>}
+    <div><Button disabled={trash.busy} onClick={() => void trash.choose()}>
+      {trash.status?.configured ? "更换垃圾库文件夹" : "选择垃圾库文件夹"}
+    </Button></div>
+    {trash.error && <p role="alert">{trash.error}</p>}
+  </section>;
 }
 
 function expiry(value: number) {
@@ -93,7 +99,7 @@ function expiry(value: number) {
   }).format(new Date(value * 1000)) : "";
 }
 
-export function VideoTrash({ trash, privacy }: { trash: Trash; privacy: boolean }) {
+export function VideoTrash({ trash, onSettings, privacy }: { trash: Trash; onSettings: () => void; privacy: boolean }) {
   useEffect(() => { void trash.refresh(); }, []);
   return (
     <section className="settings-card grid gap-4" aria-label="垃圾库">
@@ -102,9 +108,9 @@ export function VideoTrash({ trash, privacy }: { trash: Trash; privacy: boolean 
         <p>垃圾库仅用于暂存 0 分视频，不对局域网设备开放。</p>
       </div>
       {!trash.status?.configured ? <div>
-        <Button disabled={trash.busy} onClick={() => void trash.choose()}>选择垃圾库文件夹</Button>
+        <p>尚未设置垃圾库文件夹。</p>
+        <Button variant="outline" onClick={onSettings}>前往垃圾库设置</Button>
       </div> : <>
-        {!privacy && trash.status.path && <p className="break-all">{trash.status.path}</p>}
         {trash.status.items.length === 0 && <p role="status">垃圾库为空。</p>}
         <ul className="grid gap-2">
           {trash.status.items.map(item => (

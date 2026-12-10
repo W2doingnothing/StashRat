@@ -16,10 +16,10 @@ const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     return response.end("<title>合成视频</title>");
   }
-  if (name === "fixture.webm" || name === "broken.webm") {
+  if (name === "fixture.webm" || name === "broken.webm" || /^warm-[0-6]\.webm$/.test(name)) {
     fetched.push(name);
     response.setHeader("Content-Type", "video/webm");
-    return response.end(name === "fixture.webm" ? clip : "invalid video");
+    return response.end(name !== "broken.webm" ? clip : "invalid video");
   }
   if (!/^(|theme-boot\.js|assets\/[\w-]+\.(js|css))$/.test(name)) {
     return response.writeHead(404).end();
@@ -48,9 +48,18 @@ try {
     const broken = params.has("broken");
     const skip = params.has("skip");
     const ratings = params.has("ratings");
+    const warm = params.has("warm");
     const marks = [null, null];
-    const privacy = !broken && !skip && !ratings;
-    const count = privacy ? 3 : 2;
+    const privacy = !broken && !skip && !ratings && !warm;
+    const count = warm ? 7 : privacy ? 3 : 2;
+    const nativeCreate = document.createElement.bind(document);
+    const elements = (window.warmedVideoElements = []);
+    if (warm) document.createElement = (...args) => {
+      const element = nativeCreate(...args);
+      if (args[0] === "video") elements.push(element);
+      return element;
+    };
+    const warmTicket = (n) => ({token:"warm-"+n, url:location.origin+"/warm-"+n+".webm"});
     const calls = (window.feedCalls = []);
     window.pywebview = { api: { async call(action, payload) {
       calls.push({ action, payload });
@@ -79,7 +88,11 @@ try {
         return ok({ revision: String(++revision), index, count, canPrevious: index > 0, privacy, rating:marks[index],
           title: ["竖屏样本", "第二个样本", "第三个样本"][index], library: "合成媒体库" });
       }
+      if (action === "random_feed_preload" && warm) {
+        return ok(Array.from({length:4}, (_,offset)=>warmTicket((index+offset+1)%count)));
+      }
       if (action === "random_feed_play") {
+        if (warm) return ok(warmTicket(index));
         const token = "clip-" + payload.revision;
         if (index === 1 && privacy) await new Promise((resolve) => { window.releaseFixture = resolve; });
         return ok({ token, url: `${location.origin}/${broken || (skip && index === 0) ? "broken" : "fixture"}.webm` });
@@ -126,6 +139,7 @@ try {
   assert.equal(await video.count(), 0);
   assert.equal(fetched.length, 0);
   assert.deepEqual(await calls("random_feed_play"), []);
+  assert.deepEqual(await calls("random_feed_preload"), []);
   assert.equal(await page.getByText("竖屏样本", { exact: true }).count(), 0);
   await reveal.click();
   await playing();
@@ -206,6 +220,28 @@ try {
   await page.getByRole("button", {name:"撤销",exact:true}).click();
   await page.waitForFunction(() => window.feedCalls.some(call=>call.action === "random_feed_restore"));
   assert.equal(await page.getByRole("group", {name:"视频评分"}).count(), 0);
+  await page.goto(origin + "/?desktop=1&view=random-feed&warm=1");
+  await playing();
+  await page.waitForFunction(() => {
+    const warmed = window.warmedVideoElements;
+    return warmed.length === 4 && warmed[0].readyState >= 3;
+  });
+  assert.equal(await page.evaluate(() => window.warmedVideoElements.filter(v=>v.preload==="auto").length),1);
+  const rail = page.locator(".random-feed-rating");
+  const [zero,one] = await rail.locator(":scope > button").all();
+  const railBounds = await rail.boundingBox();
+  const stageBounds = await stage.boundingBox();
+  assert.ok(railBounds.x > stageBounds.x+stageBounds.width/2, "rating rail is on the right");
+  assert.ok((await one.boundingBox()).y>(await zero.boundingBox()).y, "score buttons are vertical");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => {
+    const current = document.querySelector(".random-feed-stage video");
+    return current===window.warmedVideoElements[0] && !current.paused && current.currentTime>0;
+  });
+  await page.waitForFunction(() => window.warmedVideoElements.length === 5);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.feedCalls.some(call=>call.action==="random_feed_close"));
+  assert.ok(await page.evaluate(() => window.warmedVideoElements.every(video=>!video.hasAttribute("src"))));
   assert.deepEqual(errors, []);
   console.log("PASS random feed privacy, navigation, decoder errors, rating persistence, recoverable trash and undo");
 } finally {
