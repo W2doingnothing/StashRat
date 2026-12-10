@@ -17,13 +17,13 @@ StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
 
 在「媒体工具 → 重复文件」选择一个或多个库再开始检查，可暂停、继续或取消。结果只匹配内容完全相同的文件，区分独立磁盘副本和多个引用共用的文件，并列出跳过项。不会删除或移动文件，也不会修改原有媒体记录。可节省容量是估算，外部引用不计入可清理空间。
 
-## 开发版：局域网媒体库
+## 局域网媒体库
 
-电脑端在「设置 → 媒体库与文件 → 局域网共享」手动开启后，同一 Wi-Fi 下的手机可通过网页看图、播视频和搜索。只共享选中的库，默认不启动。[查看设置和排查步骤](docs/lan-sharing.md)。
+电脑端在「设置 → 媒体库与文件 → 局域网共享」手动开启后，同一 Wi-Fi 下的手机可通过网页看图、播视频和搜索。只共享选中的库，默认不启动。勾选 HTTPS 后由自己电脑生成证书，手机只需信任公开证书。[设置和排查](docs/lan-sharing.md) · [HTTPS 安装与回退](docs/lan-https.md)。
 
 ## Windows 安装
 
-1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载 `StashRat-0.8.0-windows-x64.zip`。
+1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载 `StashRat-0.9.0-windows-x64.zip`。
 2. 完整解压到本地文件夹，保留 `StashRat.exe` 旁边的运行目录。
 3. 双击 `StashRat.exe`。如果系统提示缺少 WebView2，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 

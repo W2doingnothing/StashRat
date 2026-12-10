@@ -46,7 +46,7 @@ def main():
         for entry in entries:archive.write(cache/entry['file'],entry['file'])
     # Installed wheel license texts, preserving all notices in each license directory.
     for name in ('pywebview','pythonnet','clr_loader','cffi','proxy_tools','bottle','typing_extensions','pycparser',
-                 'telethon','cryptg','python-socks','pyaes','rsa','pyasn1','qrcode','colorama'):
+                 'telethon','cryptg','cryptography','python-socks','pyaes','rsa','pyasn1','qrcode','colorama'):
         dist=distribution(name);found=False
         for file in dist.files:
             if 'licenses/' in str(file).lower() or re.search(r'(?:^|/)(?:license|copying|notice)(?:\.[^/]*)?$',str(file),re.I):
@@ -63,12 +63,15 @@ def main():
                 import proxy_tools
                 header=Path(proxy_tools.__file__).read_text(encoding='utf8').split('import sys')[0]
                 (ROOT/'third-party-licenses/proxy_tools-UPSTREAM-NOTICE.txt').write_text('proxy_tools 0.1.0: package metadata declares MIT; source header declares BSD and credits Werkzeug. The distribution omits its referenced LICENSE file. Original source header follows; corresponding Werkzeug BSD license is supplied separately.\n\n'+header,encoding='utf8')
-                with urllib.request.urlopen('https://raw.githubusercontent.com/pallets/werkzeug/0.9.6/LICENSE',timeout=60) as response:
-                    (ROOT/'third-party-licenses/proxy_tools-Werkzeug-BSD.txt').write_bytes(response.read())
+                werkzeug_license=ROOT/'third-party-licenses/proxy_tools-Werkzeug-BSD.txt'
+                if not werkzeug_license.is_file():
+                    with urllib.request.urlopen('https://raw.githubusercontent.com/pallets/werkzeug/0.9.6/LICENSE',timeout=60) as response:
+                        werkzeug_license.write_bytes(response.read())
                 found=True
             if not found:raise ValueError('Missing license text: '+name)
-    with urllib.request.urlopen('https://raw.githubusercontent.com/shadcn-ui/ui/main/LICENSE.md',timeout=60) as response:
-        (licenses/'shadcn-ui-LICENSE.txt').write_bytes(response.read())
+    # The copied components ship with this checked-in notice, not a moving branch.
+    if not (licenses/'shadcn-ui-LICENSE.txt').is_file():
+        raise ValueError('Missing checked-in shadcn/ui license')
     # WebView2 SDK assemblies shipped by pywebview (system Edge runtime is separate).
     url='https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3856.49/microsoft.web.webview2.1.0.3856.49.nupkg'
     target=cache/'webview2-sdk.nupkg'

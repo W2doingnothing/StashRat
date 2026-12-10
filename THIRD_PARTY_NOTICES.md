@@ -8,7 +8,7 @@ X2LT 自有代码与几何 XL 图标由 W2doingnothing 于 2026 年发布，采�
 | --- | --- | --- |
 | gallery-dl | 1.32.20 | GPL-2.0-only，媒体信息提取 |
 | Pillow | 13.0.0 | MIT-CMU，图片解码和缩略图；Pillow-LICENSE.txt 同时包含该 wheel 自带的第三方编解码组件声明 |
-| requests | 2.32.5 | Apache-2.0，HTTP |
+| requests | 2.33.1 | Apache-2.0，HTTP |
 | PySocks | 1.7.1 | BSD，SOCKS 代理 |
 | certifi | 2026.10.23 | MPL-2.0，CA 证书 |
 | charset-normalizer | 3.5.2 | MIT，字符编码 |
@@ -22,12 +22,12 @@ X2LT 自有代码与几何 XL 图标由 W2doingnothing 于 2026 年发布，采�
 | pefile | 2024.8.26 | MIT，构建 |
 | pywin32-ctypes | 0.2.3 | BSD-3-Clause，构建 |
 | Telethon | 1.46.0 | MIT，Telegram MTProto 客户端 |
-| cryptography | 51.0.1 | BSD-3-Clause 或 Apache-2.0，局域网 HTTPS 证书生成 |
+| cryptography | 51.0.1 | BSD-3-Clause 或 Apache-2.0，局域网 HTTPS 证书生成，Windows wheel 含 [OpenSSL 4.1.1](https://github.com/openssl/openssl/tree/openssl-4.1.1) 及随附许可 |
 | cryptg | 0.6.1 | CC0-1.0，Telegram AES-IGE 加速，所用 Rust 依赖各保留上游许可 |
 | python-socks | 2.8.1 | Apache-2.0，Telegram 代理 |
 | pyaes | 1.6.1 | MIT，Telethon 依赖 |
 | rsa | 4.9.1 | Apache-2.0，Telethon 依赖 |
-| pyasn1 | 0.6.3 | BSD-2-Clause，rsa 依赖 |
+| pyasn1 | 0.6.5 | BSD-2-Clause，rsa 依赖 |
 | qrcode | 8.2 | BSD-3-Clause，本地生成登录二维码 |
 | colorama | 0.4.6 | BSD-3-Clause，qrcode 的 Windows 依赖 |
 
@@ -45,11 +45,11 @@ pywebview 分发的 Microsoft WebView2 SDK 1.0.3856.49 绑定 DLL 许可单独�
 
 ## 解释器和本机运行库
 
-Windows 包带有 CPython 3.14.3 x64、Tcl/Tk 8.6.15 和 Python 发行版所附本机依赖。Python-LICENSE.txt 包含 Python 许可及 OpenSSL、libffi 等随附组件声明；Tcl/Tk 许可证另附。
+Windows 包带有 CPython 3.14.11 x64、Tcl/Tk 9.0.5 和 Python 发行版所附本机依赖。Python-LICENSE.txt 包含 Python 许可及 OpenSSL、libffi 等随附组件声明；Tcl/Tk 许可证另附。
 
 Python 包还包含 Microsoft Distributable Code（Visual C++/Universal CRT 运行库），该部分按 Python-LICENSE.txt 中的再分发条件提供，仅适用于 Microsoft 平台。不要移除、修改这些组件的版权/商标声明，不得将它们用于恶意、欺骗性或非法软件，也不得暗示 Microsoft 为本项目背书。这些限制适用于相应 Microsoft 组件，不改变 X2LT 自有源码的 GPL 许可。
 
-解释器对应源码：[CPython v3.14.3](https://github.com/python/cpython/tree/v3.14.3)；[Tcl 8.6.15](https://github.com/tcltk/tcl/tree/core-8-6-15)；[Tk 8.6.15](https://github.com/tcltk/tk/tree/core-8-6-15)。运行库未作本地修改。
+解释器对应源码：[CPython v3.14.11](https://github.com/python/cpython/tree/v3.14.11)；[Tcl 9.0.5](https://github.com/tcltk/tcl/tree/core-9-0-5)；[Tk 9.0.5](https://github.com/tcltk/tk/tree/core-9-0-5)。运行库未作本地修改。
 
 ## 获取发布对应源码
 
