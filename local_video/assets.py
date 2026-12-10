@@ -23,9 +23,13 @@ def validate_avatar_url(url):
     return url
 
 
-def _data_url(image):
+def _jpeg(image):
     buf=BytesIO();image.save(buf,format='JPEG',quality=85)
-    return 'data:image/jpeg;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')
+    return buf.getvalue()
+
+
+def _data_url(image):
+    return 'data:image/jpeg;base64,'+base64.b64encode(_jpeg(image)).decode('ascii')
 
 
 class LibraryAssets:
@@ -57,6 +61,10 @@ class LibraryAssets:
         return {'kind':'image','value':key}
 
     def cover(self,cover):
+        data=self.cover_jpeg(cover)
+        return 'data:image/jpeg;base64,'+base64.b64encode(data).decode('ascii') if data else None
+
+    def cover_jpeg(self,cover):
         self._root_check()
         if not isinstance(cover,dict) or cover.get('kind')!='image':return None
         key=cover.get('value','')
@@ -65,7 +73,7 @@ class LibraryAssets:
         if is_alias(path):raise ValueError('封面文件不能为链接')
         if not path.exists():return None
         image=read_image(path,size=(900,600))
-        try:return _data_url(image)
+        try:return _jpeg(image)
         finally:image.close()
 
     def avatar(self,url,proxy,cancel):

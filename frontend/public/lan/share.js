@@ -7,11 +7,10 @@ function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
 function locked(){
-  revision++; overviewRequest++; signedIn=false; libraryList=[];resetPagination();
+  revision++; signedIn=false; resetPagination();
   grid.replaceChildren(); library.replaceChildren();
   $('search').value='';$('kind').value='all';$('pages').hidden=true;$('retry-list').hidden=true;
-  $('recent').replaceChildren();$('libraries').replaceChildren();$('stats').replaceChildren();
-  $('views').hidden=true;overview.hidden=true;
+  $('libraries').replaceChildren();overview.hidden=true;
   if(feed.open)feed.close();if(comic.open)comic.close();
   if(viewer.open){clearPreview();viewer.close();}
   gallery.hidden=true; gate.hidden=false; $('logout').hidden=true;
@@ -109,11 +108,11 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
   finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
 }
 async function begin(){
-  const r=await request('/api/libraries');
+  const r=await request('/api/libraries?view=cards');
   if(!r.ok)throw Error('无法读取共享的媒体库。');
   const libs=await r.json();
   library.replaceChildren(...libs.map(lib=>new Option(lib.name,lib.id)));
-  signedIn=true;libraryList=libs;resetPagination();gate.hidden=true;$('views').hidden=false;$('logout').hidden=false;showView('overview');
+  signedIn=true;resetPagination();gate.hidden=true;$('logout').hidden=false;renderLibraries(libs);showHome();
 }
 $('login').onsubmit=async e=>{
   e.preventDefault();
@@ -128,7 +127,8 @@ $('login').onsubmit=async e=>{
 $('logout').onclick=async()=>{try{const r=await request('/api/logout',{method:'POST',body:''});if(!r.ok)throw Error();}
   catch{message('无法确认已退出，请在电脑端停止共享。');return;}locked();message('已退出。');};
 $('filters').onsubmit=e=>{e.preventDefault();resetPagination();void load();};
-[library,$('kind')].forEach(el=>el.onchange=()=>{resetPagination();void load();});
+library.onchange=()=>{updateLibraryTitle();resetPagination();void load();};
+$('kind').onchange=()=>{resetPagination();void load();};
 $('prev').onclick=()=>{if(pageHistory.length)void load(true,pageHistory.at(-1),pageHistory.slice(0,-1));};
 $('next').onclick=()=>{if(nextOffset!==null)void load(true,nextOffset,[...pageHistory,offset]);};
 $('retry-list').onclick=()=>retryLoad?.();
@@ -137,58 +137,69 @@ viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
 const overview=$('overview'), feed=$('feed'), video=$('feed-video'), comic=$('comic');
 const feedStage=$('feed-stage'), seek=$('feed-seek'), comicStage=$('comic-stage');
-let view='overview', libraryList=[], signedIn=false, overviewRequest=0;
-const typeNames={image:'图片',video:'视频',comic:'漫画'};
+let signedIn=false;
+const countFormat=new Intl.NumberFormat('zh-CN');
 function formatError(e){
   return e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message;
 }
-function empty(text){
-  const p=document.createElement('p');p.textContent=text;return p;
-}
-function showView(name){
+function showHome(returning=false){
   if(!signedIn)return;
-  view=name;
   revision++;
-  overview.hidden=name!=='overview';
-  gallery.hidden=name!=='gallery';
-  for(const key of ['overview','gallery']){
-    const button=$('show-'+key);
-    if(key===name)button.setAttribute('aria-current','page');
-    else button.removeAttribute('aria-current');
-  }
-  message('');
-  if(name==='overview')void loadOverview();
-  else void load();
+  overview.hidden=false;
+  gallery.hidden=true;
+  message($('libraries').childElementCount?'':'没有共享的媒体库。');
+  if(returning)$('overview-title').focus();
 }
-async function loadOverview(){
-  const id=++overviewRequest;
-  const libraries=$('libraries');
-  libraries.replaceChildren(...(libraryList.length?libraryList.map(lib=>{
-    const b=document.createElement('button');
-    b.className='quiet';b.textContent=lib.name;
-    b.onclick=()=>{library.value=lib.id;$('kind').value='all';$('search').value='';resetPagination();showView('gallery');};
-    return b;
-  }):[empty('没有正在共享的媒体库。')]));
-  try{
-    const r=await request('/api/overview');
-    if(!r.ok)throw Error('暂时无法加载总览，可切到媒体库浏览。');
-    const data=await r.json();
-    if(id!==overviewRequest||view!=='overview'||!signedIn)return;
-    $('recent').replaceChildren(...(data.recent.length?data.recent.map(tile):[empty('还没有可查看的媒体。')]));
-    $('stats').replaceChildren(...Object.keys(typeNames).map(kind=>{
-      const cell=document.createElement('div');
-      const label=document.createElement('dt');
-      const count=document.createElement('dd');
-      label.textContent=typeNames[kind];
-      count.textContent=Number(data.stats[kind+'_count']||0).toLocaleString('zh-CN');
-      cell.append(label,count);return cell;
-    }));
-  }catch(e){
-    if(id===overviewRequest&&view==='overview'&&signedIn)message(formatError(e));
-  }
+function updateLibraryTitle(){
+  $('title').textContent=library.selectedOptions[0]?.textContent||'媒体库';
 }
-$('show-overview').onclick=()=>showView('overview');
-$('show-gallery').onclick=()=>showView('gallery');
+function openLibrary(id){
+  library.value=id;
+  $('kind').value='all';
+  $('search').value='';
+  resetPagination();
+  updateLibraryTitle();
+  overview.hidden=true;
+  gallery.hidden=false;
+  $('title').focus();
+  void load();
+}
+function renderLibraries(libs){
+  $('libraries').replaceChildren(...libs.map(lib=>{
+    const card=document.createElement('button');
+    card.type='button';
+    card.className='quiet library-card';
+    card.setAttribute('aria-label',lib.name);
+    if(lib.cover){
+      const cover=new Image();
+      cover.alt='';cover.loading='lazy';cover.src=lib.cover;
+      cover.addEventListener('error',()=>cover.remove(),{once:true});
+      card.append(cover);
+    }
+    const caption=document.createElement('span');
+    caption.className='library-caption';
+    const title=document.createElement('span');
+    title.className='library-name';
+    const icon=document.createElement('span');
+    icon.setAttribute('aria-hidden','true');
+    icon.textContent=lib.emoji||'📁';
+    title.append(icon,document.createTextNode(lib.name));
+    caption.append(title);
+    const counts=[['video_count','个视频'],['image_count','张图片'],['comic_count','本漫画']]
+      .filter(([key])=>Number.isFinite(lib.counts?.[key])&&lib.counts[key]>0)
+      .map(([key,label])=>countFormat.format(lib.counts[key])+' '+label);
+    if(counts.length){
+      const meta=document.createElement('span');
+      meta.className='library-counts';
+      meta.textContent=counts.join(' · ');
+      caption.append(meta);
+    }
+    card.append(caption);
+    card.onclick=()=>openLibrary(lib.id);
+    return card;
+  }));
+}
+$('back-to-libraries').onclick=()=>showHome(true);
 
 let playlist=[], current=-1, busyFeed=false, feedGeneration=0, muted=true;
 const seen=new Set();

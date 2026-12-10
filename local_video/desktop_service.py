@@ -66,11 +66,13 @@ class DesktopService:
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
             self._playback = PlaybackService(self._store,self._libraries,self._local.collection)
+            cache = PreviewCache(self._data/'previews')
+            assets = LibraryAssets(self._data/'covers', cache)
             self._lan_share = LanShare(
                 ShareCatalog(self._store, self._libraries, self._local.collection,
                              comic_covers=self._local.cover_directory,
                              preview_cache=self._local.local_preview_cache,
-                             cancel=self._runtime.cancel),
+                             cancel=self._runtime.cancel, library_assets=assets),
                 password_path=self._data / 'lan-share-password.json',
             )
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
@@ -79,9 +81,8 @@ class DesktopService:
                                          self._groups)
             self._downloads = DownloadService(self._store, self._settings_service, self._library_service, self._runtime)
             self._tools = MediaToolsService(self._store, self._settings_service, self._library_service, self._runtime, self._native)
-            cache = PreviewCache(self._data/'previews')
             self._media = MediaService(self._store, self._settings_service, self._library_service, self._runtime,
-                                       self._native, cache, LibraryAssets(self._data/'covers', cache))
+                                       self._native, cache, assets)
             self._telegram = TelegramService(
                 self._data, self._store, self._libraries, self._local.collection, self._groups,
                 self._native, self._settings_service,

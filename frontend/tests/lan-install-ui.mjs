@@ -47,10 +47,10 @@ try {
       if(path==="/api/login"){signedIn=true;return route.fulfill({status:204});}
       if(!signedIn)return route.fulfill({status:401});
       if(path==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});
-      if(path==="/api/overview")return route.fulfill({json:{recent:[
+      if(path==="/api/items")return route.fulfill({json:{items:[
         {id:"picture",title:"Fixture picture",kind:"image",url:"/icon-192.png"},
         {id:"book",title:"Fixture book",kind:"comic",url:"/comic/fixture"},
-      ],stats:{}}});
+      ],offset:0,next_offset:null}});
       if(path==="/comic/fixture")return route.fulfill({json:{id:"book",title:"Fixture book",pages:[{url:"/icon-192.png"}]}});
       if(path==="/api/random-videos")return route.fulfill({json:{items:[]}});
       return route.fulfill({status:404});
@@ -74,12 +74,14 @@ try {
   await ios.locator("#feed").waitFor({state:"hidden"});
   assert.equal(await ios.locator("#overview").isVisible(), true);
   assert.equal(new URL(ios.url()).pathname, "/");
+  await ios.getByRole("button",{name:"Fixture",exact:true}).tap();
+  await ios.locator("#gallery").waitFor();
   for(const [name, id] of [["Fixture picture","viewer"],["Fixture book","comic"]]){
     await ios.getByRole("button",{name:new RegExp(name)}).tap();
     await ios.locator("#"+id).waitFor();
     await ios.evaluate(()=>history.back());
     await ios.locator("#"+id).waitFor({state:"hidden"});
-    assert.equal(await ios.locator("#overview").isVisible(),true);
+    assert.equal(await ios.locator("#gallery").isVisible(),true);
     assert.equal(new URL(ios.url()).pathname,"/");
   }
   await ios.setViewportSize({width:844,height:390});
