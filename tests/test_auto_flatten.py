@@ -2,7 +2,6 @@ from hashlib import sha256
 from pathlib import Path
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -145,9 +144,11 @@ class AutoFlattenTests(unittest.TestCase):
                     group_id='', title='示例', body='原来正文', url='https://t.me/channel/7',
                     kind='video', extension='.mp4', size=8, width=0, height=0, name='example.mp4')
         self.assertEqual(queue.add([item], self.library['id']), 1)
-        deadline = time.monotonic() + 4
-        while queue.busy() and time.monotonic() < deadline:
-            time.sleep(.01)
+        # Completion is published before the optional storage move. Wait for
+        # the worker to finish that move even on a slow Windows runner.
+        with queue.condition:
+            self.assertTrue(queue.condition.wait_for(lambda: not queue.busy(), timeout=20),
+                            'Telegram worker did not finish archive placement')
         self.assertEqual(queue.list()[0]['state'], 'completed')
         saved = collection.one('SELECT * FROM telegram_saved')
         location = collection.one('SELECT * FROM local_locations WHERE id=?', (saved['local_location'],))
