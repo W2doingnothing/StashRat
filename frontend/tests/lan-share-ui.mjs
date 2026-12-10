@@ -110,6 +110,7 @@ finally:
   await recentVideo.locator("img").evaluate(img=>img.decode());
 
   const book = recent.getByRole("button",{name:/Fixture book/});
+  await page.route("**/comic/*/1", route => route.fulfill({status:503}), {times:1});
   await book.click();
   await page.waitForFunction(()=>document.querySelector("#comic-stage img")?.naturalWidth>0);
   assert.equal(await page.locator("#comic-count").textContent(),"1 / 2");
@@ -117,6 +118,9 @@ finally:
   await page.locator("#comic-next").tap();
   await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="2 / 2");
   assert.equal(await page.locator("#comic-next").isDisabled(),true);
+  await page.getByRole("button",{name:"重试此页"}).tap();
+  await page.waitForFunction(()=>document.querySelector("#comic-stage img")?.naturalWidth>0);
+  assert.equal(await page.locator("#comic-retry").isVisible(),false);
   await page.locator("#comic-toggle").tap();
   assert.equal(await page.locator("#comic-tools").isVisible(),false);
   await page.locator("#comic-toggle").tap();
@@ -150,8 +154,13 @@ finally:
   await page.getByRole("button",{name:/Fixture photo/}).click();
   await page.waitForFunction(() => document.querySelector("#media img")?.naturalWidth > 0);
   await page.getByRole("button",{name:"关闭预览"}).click();
+  await page.route("**/api/items?**", route => route.fulfill({status:503}), {times:1});
   await page.locator("#search").fill("clip");
   await page.getByRole("button",{name:"搜索",exact:true}).click();
+  await page.locator("#retry-list").waitFor();
+  assert.equal(await page.locator("#grid .tile").count(),0);
+  assert.equal(await page.locator("#pages").isVisible(),false);
+  await page.locator("#retry-list").click();
   const gallery = page.locator("#gallery");
   await gallery.getByRole("button",{name:/Fixture photo/}).waitFor({state:"detached"});
   await page.locator('#grid[aria-busy="false"]').waitFor();
@@ -161,11 +170,8 @@ finally:
   await page.waitForFunction(() => document.querySelector("#media video")?.videoWidth > 0);
   await rangeRequest;
   const video = page.locator("#media video");
-  await video.evaluate(async (e) => {
-    await e.play();
-    await new Promise(resolve => setTimeout(resolve, 280));
-    e.pause();
-  });
+  await page.waitForFunction(() => document.querySelector("#media video")?.currentTime > 0);
+  await video.evaluate(e => e.pause());
   assert.ok(await video.evaluate((e)=>e.currentTime)>0);
   await page.getByRole("button",{name:"关闭预览"}).click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -1033,6 +1033,29 @@ h1 {
   line-height: 1.8;
   margin-top: 10px;
 }
+.lan-settings { display: grid; gap: 12px; }
+.lan-settings p { margin: 0; }
+.lan-settings form { display: grid; gap: 14px; max-width: 44rem; }
+.lan-settings label { display: grid; gap: 6px; min-width: 0; }
+.lan-settings .lan-network-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 8rem) auto;
+  align-items: end;
+  gap: 12px;
+}
+.lan-settings input:not([type="checkbox"]), .lan-settings select {
+  width: 100%; min-width: 0; min-height: 40px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text);
+}
+.lan-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.lan-settings fieldset label { display: inline-flex; align-items: center; overflow-wrap: anywhere; }
+.lan-settings fieldset input { flex-shrink: 0; }
+.lan-settings button { justify-self: start; }
+@media (max-width: 720px) {
+  .lan-settings .lan-network-fields { grid-template-columns: minmax(0, 1fr) 6rem; }
+  .lan-settings .lan-network-fields button { grid-column: 1 / -1; }
+}
+
 .x-likes-accounts {
   display: grid;
   gap: 6px;

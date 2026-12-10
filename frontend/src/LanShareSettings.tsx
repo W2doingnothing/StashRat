@@ -11,6 +11,7 @@ export type LanShareStatus = {
   password_saved: boolean;
   saved_config?: { address: string; port: number; library_ids: string[] } | null;
   quick_start_ready?: boolean;
+  changed_library_ids?: string[];
 };
 
 export function validatedLanStatus(value: LanShareStatus | null): LanShareStatus {
@@ -34,29 +35,51 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const section = useRef<HTMLElement>(null);
+  const initialized = useRef(false);
   const canUseSavedPassword = share?.password_saved === true && password.length === 0;
   const canUseNewPassword = Array.from(password).length >= 10;
   const validLibraryIds = selected.filter((id) => libraries.some((library) => library.id === id));
   const savedAddressMissing = !!share?.saved_config && !share.addresses.includes(share.saved_config.address);
-  const savedLibraryMissing = !!share?.saved_config?.library_ids.some(
+  const savedLibraryMissing = !!share?.changed_library_ids?.length || !!share?.saved_config?.library_ids.some(
     (id) => !libraries.some((library) => library.id === id));
   useEffect(() => {
     if (!share) return;
+    if (initialized.current) {
+      if (share.changed_library_ids?.length) {
+        setSelected(current => current.filter(id => !share.changed_library_ids?.includes(id)));
+      }
+      return;
+    }
+    initialized.current = true;
     const saved = share.saved_config;
     setAddress(saved ? share.addresses.includes(saved.address) ? saved.address : ""
       : share.addresses.length === 1 ? share.addresses[0] : "");
     setPort(String(saved?.port ?? 8080));
-    setSelected(saved?.library_ids ?? (share.running ? share.library_ids : []));
+    setSelected(share.running ? share.library_ids : (saved?.library_ids ?? []).filter(id => !share.changed_library_ids?.includes(id)));
   }, [share]);
   useEffect(() => {
     if (focusRequest) section.current?.scrollIntoView({ block: "nearest" });
   }, [focusRequest]);
   if (!desktop) return null;
+  async function refreshAddresses() {
+    setPending(true);
+    setNotice("");
+    try {
+      const next = validatedLanStatus(await call<LanShareStatus>("lan_share_status"));
+      onChange(next);
+      setAddress(current => next.addresses.includes(current) ? current :
+        (next.addresses.length === 1 && !next.saved_config ? next.addresses[0] : ""));
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "无法读取局域网地址。");
+    } finally { setPending(false); }
+  }
   async function change(enable: boolean) {
     setPending(true); setNotice("");
     try {
-      onChange(validatedLanStatus(await call<LanShareStatus>(enable ? "lan_share_start" : "lan_share_stop", enable
-        ? { address, port: Number(port), password, library_ids: validLibraryIds } : {})));
+      const updated = validatedLanStatus(await call<LanShareStatus>(enable ? "lan_share_start" : "lan_share_stop", enable
+        ? { address, port: Number(port), password, library_ids: validLibraryIds } : {}));
+      initialized.current = false;
+      onChange(updated);
       setPassword("");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "无法更新共享。");
@@ -64,7 +87,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
   }
 
   return (
-    <section className="settings-card" ref={section} aria-label="局域网共享">
+    <section className="settings-card lan-settings" ref={section} aria-label="局域网共享">
       <h2>局域网共享</h2>
       <p>让同一 Wi-Fi 下的设备浏览指定媒体库。仅用于可信网络：网页连接未加密，重启软件后共享不会自动打开。</p>
       {share?.running ? (
@@ -75,14 +98,16 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
         </>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void change(true); }}>
-          <label>本机局域网地址<select required value={address} onChange={(event) => setAddress(event.target.value)}>
-            <option value="">请选择</option>
-            {share?.addresses.map((value) => <option key={value}>{value}</option>)}
-          </select></label>
-          {share && !share.addresses.length && <p>没有发现可用地址。连上 Wi-Fi 后重新打开此页。</p>}
+          <div className="lan-network-fields">
+            <label>本机局域网地址<select required value={address} onChange={(event) => setAddress(event.target.value)}>
+              <option value="">请选择</option>
+              {share?.addresses.map((value) => <option key={value}>{value}</option>)}
+            </select></label>
+            <label>端口<input type="number" value={port} min={1024} max={65535} required onChange={(event) => setPort(event.target.value)} /></label>
+            <Button type="button" variant="outline" disabled={pending} onClick={() => void refreshAddresses()}>刷新地址</Button>
+          </div>
+          {share && !share.addresses.length && <p>未发现局域网地址。连接 Wi-Fi 后可刷新。</p>}
           {savedAddressMissing && <p>上次保存的地址当前不可用，请重新选择。</p>}
-          {savedLibraryMissing && <p>上次共享的部分媒体库已移除，请核对当前选择。</p>}
-          <label>端口<input type="number" value={port} min={1024} max={65535} required onChange={(event) => setPort(event.target.value)} /></label>
           <label>访问密码<input type="password" value={password} minLength={10} maxLength={128}
             required={!share?.password_saved} autoComplete="new-password" aria-describedby="lan-password-help"
             placeholder={share?.password_saved ? "留空沿用上次密码" : undefined}
@@ -92,6 +117,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
             : "至少 10 个字符，成功开启后下次可沿用。"} </p>
           <fieldset>
             <legend>选要共享的媒体库（只读）</legend>
+            {savedLibraryMissing && <p>部分媒体库已移动或移除，需重新勾选要共享的库。</p>}
             {libraries.map((library) => <label key={library.id}><input type="checkbox" aria-label={"共享 " + library.name} checked={selected.includes(library.id)}
               onChange={(event) => setSelected(event.target.checked ? [...selected, library.id] : selected.filter((id) => id !== library.id))} /> {library.name}</label>)}
           </fieldset>

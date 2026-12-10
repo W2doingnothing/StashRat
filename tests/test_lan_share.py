@@ -4,10 +4,20 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
-from local_video.services.lan_share import LanShare, MediaAccess
+from unittest.mock import Mock, patch
+from local_video.services.lan_share import LanShare, MediaAccess, ShareHandler
 
 class LanShareTest(unittest.TestCase):
+    def test_comic_checks_session_after_render(self):
+        handler = object.__new__(ShareHandler)
+        handler.server = Mock()
+        handler.reply = Mock()
+        handler.server.catalog.comic_manifest.return_value = ['first']
+        handler.server.catalog.comic_image.return_value = b'page'
+        handler.session_active = Mock(side_effect=[True, False])
+        handler.serve_comic(('fixture', MediaAccess('book', 'comic', 'Test')), 'fixture', 'ticket', '0', {})
+        handler.reply.assert_called_once_with(404)
+
     def test_running_desktop_keeps_matching_web_bundle_until_restart(self):
         class Catalog:
             def libraries(self):
@@ -71,6 +81,9 @@ class LanShareTest(unittest.TestCase):
             self.assertFalse(share.status()['running'])
             with self.assertRaises(ValueError):
                 share.start({'address':'0.0.0.0','port':0,'library_ids':['public-demo'],'password':'fixture-password'})
+            with self.assertRaisesRegex(ValueError, '端口受浏览器限制'):
+                share.start({'address':'127.0.0.1','port':6000,'library_ids':['public-demo'],
+                             'password':'fixture-password'})
             status = share.start({'address':'127.0.0.1','port':0,'library_ids':['public-demo'],'password':'fixture-password'})
             self.assertTrue(status['running'])
             port = int(status['url'].split(':')[-1].rstrip('/'))

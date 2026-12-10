@@ -26,11 +26,11 @@
   <section id="gallery" hidden aria-labelledby="title">
     <h1 id="title">已共享的媒体库</h1>
     <form id="filters"><label>媒体库<select id="library"></select></label><label>类型<select id="kind"><option value="all">全部</option><option value="image">图片</option><option value="video">视频</option><option value="comic">漫画</option></select></label><label class="search">搜索<input id="search" type="search" maxlength="160" placeholder="搜索标题" enterkeyhint="search"></label><button>搜索</button></form>
-    <div id="grid" class="media-grid"></div><nav id="pages" aria-label="分页" hidden><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></nav>
+    <div id="grid" class="media-grid"></div><button class="quiet" id="retry-list" hidden>重新加载列表</button><nav id="pages" aria-label="分页" hidden><button id="prev" class="quiet">上一页</button><span id="page"></span><button id="next" class="quiet">下一页</button></nav>
   </section>
   <p id="notice" role="status" aria-live="polite"></p>
 </main>
-<dialog id="viewer"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
+<dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
 <dialog id="feed" class="immersive" aria-label="随机视频播放器">
   <button id="feed-stage" aria-label="播放或暂停"><video id="feed-video" playsinline loop preload="metadata"></video><span id="feed-neighbor" aria-hidden="true" hidden><img id="feed-neighbor-image" alt="" hidden><span id="feed-neighbor-title"></span></span></button>
   <div class="immersive-top"><button id="feed-close" class="glass">返回总览</button><span class="feed-tools"><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
@@ -43,6 +43,6 @@
   <div id="comic-stage"></div>
   <div class="comic-zones"><button id="comic-prev" aria-label="上一页"></button><button id="comic-toggle" aria-label="显示或隐藏工具栏"></button><button id="comic-next" aria-label="下一页"></button></div>
   <div id="comic-tools"><div class="immersive-top"><button id="comic-close" class="glass">关闭漫画</button><h2 id="comic-title"></h2></div><div class="immersive-bottom"><p id="comic-count" role="status"></p></div></div>
-  <p id="comic-notice" class="stage-status" role="status"></p>
+  <div class="stage-status comic-message"><p id="comic-notice" role="status"></p><button id="comic-retry" class="glass" hidden>重试此页</button></div>
 </dialog>
 </body></html>

@@ -276,6 +276,14 @@ class ShareCatalog:
             return None
 
 
+# Browser-blocked ports within the allowed user-port range.
+# https://fetch.spec.whatwg.org/#port-blocking
+BLOCKED_HTTP_PORTS = frozenset({
+    1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
+
+
 class LanShare:
     def __init__(self, catalog, addresses=local_addresses, password_path=None):
         self.catalog, self.addresses = catalog, addresses
@@ -294,12 +302,15 @@ class LanShare:
         addresses = self.addresses()
         verifier,saved = self._profile()
         roots = self._roots() if saved else {}
+        changed_libraries = [key for key, root in saved.libraries.items()
+                             if roots.get(key) != root] if saved else []
         ready = bool(verifier and saved and saved.address in addresses and self.web_bundle
-                     and all(roots.get(key) == root for key,root in saved.libraries.items()))
+                     and saved.port not in BLOCKED_HTTP_PORTS and not changed_libraries)
         return {'running': server is not None, 'addresses': addresses,
                 'url': server.origin + '/' if server else '',
                 'password_saved': verifier is not None,
                 'saved_config': saved.public() if saved else None, 'quick_start_ready': ready,
+                'changed_library_ids': changed_libraries,
                 'library_ids': list(server.selected) if server else []}
 
     def start(self, request):
@@ -340,6 +351,8 @@ class LanShare:
             raise ValueError('网页资源未就绪，请重新构建后彻底退出并重开 StashRat')
 
     def _start_saved(self, address, port, selected, verifier, *, remember):
+        if port in BLOCKED_HTTP_PORTS:
+            raise ValueError('此端口受浏览器限制，请选择其他端口，例如 8080')
         try:
             server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle)
         except OSError:
@@ -601,12 +614,12 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self.reply(404)
         root = self.server.selected[grant[0]]
         if comic:
-            return self.serve_comic(grant, root, ticket, comic.group(2))
+            return self.serve_comic(grant, root, ticket, comic.group(2), grants)
         if media.group(2):
             if grant[1].kind != 'video':
                 return self.reply(404)
             data = catalog.video_thumbnail(*grant,root)
-            if not data or self.server.session(self._token(), self.client_address[0]) is not grants:
+            if not data or not self.session_active(grants):
                 return self.reply(404)
             return self.reply(200,data,'image/jpeg')
         file = catalog.file(*grant, root)
@@ -642,11 +655,15 @@ class ShareHandler(BaseHTTPRequestHandler):
                 result.append(item)
         return result
 
-    def serve_comic(self, grant, root, ticket, target):
+    def session_active(self, grants):
+        return (not self.server.stopping.is_set()
+                and self.server.session(self._token(), self.client_address[0]) is grants)
+
+    def serve_comic(self, grant, root, ticket, target, grants):
         catalog = self.server.catalog
         try:
             pages = catalog.comic_manifest(*grant, root)
-            if not pages:
+            if not pages or not self.session_active(grants):
                 return self.reply(404)
             if target is None:
                 return self.json_reply(200,{'id':grant[1].public_id,'title':grant[1].title,
@@ -660,7 +677,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             data = catalog.comic_image(*grant, root, page)
         except (OSError, ValueError, RuntimeError):
             return self.reply(404)
-        if not data or self.server.stopping.is_set():
+        if not data or not self.session_active(grants):
             return self.reply(404)
         self.reply(200,data,'image/jpeg')
 
@@ -693,6 +710,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             else:
                 status, start, end = 200, 0, size-1
             remaining = end-start+1
+            if not self.session_active(grants):
+                return self.reply(404)
             self.reply(status, content_type=mime, size=remaining, extra=headers)
             if self.command == 'HEAD':
                 return

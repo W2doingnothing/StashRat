@@ -6,6 +6,7 @@ let offset=0, pageSize=24, revision=0;
 function locked(){
   revision++; overviewRequest++; signedIn=false; libraryList=[];
   grid.replaceChildren(); library.replaceChildren();
+  $('search').value='';$('kind').value='all';$('pages').hidden=true;$('retry-list').hidden=true;
   $('recent').replaceChildren();$('libraries').replaceChildren();$('stats').replaceChildren();
   $('views').hidden=true;overview.hidden=true;
   if(feed.open)feed.close();if(comic.open)comic.close();
@@ -28,11 +29,14 @@ function openMedia(item){
   if(item.kind==='video'){ media.controls=true; media.playsInline=true; media.preload='metadata'; }
   else media.alt=item.title;
   media.addEventListener('error',()=>{
+    if(media.parentNode!==$('media'))return;
     const hint=document.createElement('p');
     hint.textContent=item.kind==='video'?'视频无法播放。文件可能已移动，或浏览器不支持该格式。':'图片暂不可用。';
     $('media').replaceChildren(hint);
   });
   media.src=item.url; $('media').replaceChildren(media); viewer.showModal();
+  // Keep native controls available when the device requires a second tap.
+  if(item.kind==='video')void media.play().catch(()=>{});
 }
 function tile(item){
   const b=document.createElement('button'); b.type='button'; b.className='tile';
@@ -45,8 +49,11 @@ function tile(item){
   const title=document.createElement('span'); title.className='tile-name';title.textContent=item.title;
   b.append(badge,title);b.onclick=()=>openMedia(item);return b;
 }
-async function load(){
+async function load(scrollToResults=false){
   const requestId=++revision;
+  grid.replaceChildren();
+  $('pages').hidden=true;
+  $('retry-list').hidden=true;
   try{
     if(!library.value){grid.replaceChildren();$('pages').hidden=true;message('没有正在共享的媒体库。');return;}
     grid.setAttribute('aria-busy','true');
@@ -60,7 +67,8 @@ async function load(){
     $('prev').disabled=offset===0;$('next').disabled=offset+pageSize>=data.total;
     $('page').textContent='第 '+(Math.floor(offset/pageSize)+1)+' / '+Math.max(1,Math.ceil(data.total/pageSize))+' 页';
     message(data.items.length?'':'这一页没有可查看的媒体。');
-  }catch(e){if(requestId!==revision)return; message(e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message); }
+    if(scrollToResults)gallery.scrollIntoView({block:'start'});
+  }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
   finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
 }
 async function begin(){
@@ -84,8 +92,9 @@ $('logout').onclick=async()=>{try{const r=await request('/api/logout',{method:'P
   catch{message('无法确认已退出，请在电脑端停止共享。');return;}locked();message('已退出。');};
 $('filters').onsubmit=e=>{e.preventDefault();offset=0;load();};
 [library,$('kind')].forEach(el=>el.onchange=()=>{offset=0;load();});
-$('prev').onclick=()=>{offset=Math.max(0,offset-pageSize);load();};
-$('next').onclick=()=>{offset+=pageSize;load();};
+$('prev').onclick=()=>{offset=Math.max(0,offset-pageSize);load(true);};
+$('next').onclick=()=>{offset+=pageSize;load(true);};
+$('retry-list').onclick=()=>load();
 $('close').onclick=()=>viewer.close();
 viewer.addEventListener('close',()=>$('media').replaceChildren());
 
@@ -120,7 +129,7 @@ async function loadOverview(){
   libraries.replaceChildren(...(libraryList.length?libraryList.map(lib=>{
     const b=document.createElement('button');
     b.className='quiet';b.textContent=lib.name;
-    b.onclick=()=>{library.value=lib.id;offset=0;showView('gallery');};
+    b.onclick=()=>{library.value=lib.id;$('kind').value='all';$('search').value='';offset=0;showView('gallery');};
     return b;
   }):[empty('没有正在共享的媒体库。')]));
   try{
@@ -391,7 +400,10 @@ feed.addEventListener('keydown',e=>{
 });
 let book=null, comicPage=0, comicGeneration=0;
 const comicImages=new Map();
-const comicStatus=text=>{ $('comic-notice').textContent=text; };
+function comicStatus(text, retry=false){
+  $('comic-notice').textContent=text;
+  $('comic-retry').hidden=!retry;
+}
 const progressKey=id=>'stashrat.lan.comic.'+id;
 function savedPage(id){
   try{return Math.max(0,Number.parseInt(localStorage.getItem(progressKey(id)),10)||0);}
@@ -402,7 +414,7 @@ function comicFrame(index){
   const img=new Image();
   img.alt=book.title+' · 第 '+(index+1)+' 页';
   img.addEventListener('error',()=>{
-    if(comic.open&&comicStage.firstElementChild===img)comicStatus('这一页无法加载，可以翻到下一页。');
+    if(comic.open&&comicStage.firstElementChild===img)comicStatus('这一页无法加载。',true);
   });
   img.src=book.pages[index].url;
   comicImages.set(index,img);
@@ -415,7 +427,8 @@ function renderComic(){
   $('comic-count').textContent=(comicPage+1)+' / '+book.pages.length;
   $('comic-prev').disabled=comicPage===0;
   $('comic-next').disabled=comicPage+1===book.pages.length;
-  comicStatus(frame.complete&&!frame.naturalWidth?'这一页无法加载，可以翻到下一页。':'');
+  const failed=frame.complete&&!frame.naturalWidth;
+  comicStatus(failed?'这一页无法加载。':'',failed);
   try{localStorage.setItem(progressKey(book.id),String(comicPage));}catch{}
   for(const pos of [comicPage+1,comicPage-1]){
     if(book.pages[pos])comicFrame(pos);
@@ -446,6 +459,11 @@ async function openComic(item){
     if(comic.open&&generation===comicGeneration)comicStatus(formatError(e));
   }
 }
+$('comic-retry').onclick=()=>{
+  if(!book)return;
+  comicImages.delete(comicPage);
+  renderComic();
+};
 $('comic-prev').onclick=()=>turnComic(-1);
 $('comic-next').onclick=()=>turnComic(1);
 $('comic-toggle').onclick=()=>{$('comic-tools').hidden=!$('comic-tools').hidden;};

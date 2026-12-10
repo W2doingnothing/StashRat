@@ -59,6 +59,7 @@ class LanQuickStartTests(unittest.TestCase):
                 self.assertFalse(s.call('lan_share_quick_start', {})['ok'])
                 s._lan_share.addresses = lambda: ['127.0.0.1']
                 s._libraries.items[0]['path'] = str(root/'moved')
+                self.assertEqual(status(s)['changed_library_ids'], ['demo'])
                 self.assertFalse(status(s)['quick_start_ready'])
                 self.assertFalse(s.call('lan_share_quick_start', {})['ok'])
                 s._libraries.items[0]['path'] = str(root/'original')

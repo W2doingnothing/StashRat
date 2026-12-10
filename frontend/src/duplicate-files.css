@@ -24,5 +24,8 @@
 .duplicate-group small { color: var(--muted); }
 .duplicate-error { color: var(--danger); }
 @media (max-width: 650px) {
+  .duplicate-group summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; }
+  .duplicate-group summary > :nth-child(2) { grid-column: 2; margin: 0; text-align: start; }
+  .duplicate-group li button { flex-shrink: 0; }
   .duplicate-result-heading, .duplicate-group li { align-items: flex-start; flex-wrap: wrap; }
 }

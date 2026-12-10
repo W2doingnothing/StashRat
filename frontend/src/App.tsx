@@ -519,6 +519,7 @@ function Workspace() {
   const [lanShare, setLanShare] = useState<LanShareStatus>();
   const [lanQuickPending, setLanQuickPending] = useState(false);
   const [lanSettingsFocus, setLanSettingsFocus] = useState(0);
+  const viewingLanSettings = page === "settings" && settingsTab === "files";
   useEffect(() => {
     if (!desktop) return;
     let disposed = false;
@@ -526,7 +527,7 @@ function Workspace() {
       if (!disposed) setLanShare(value);
     }).catch(() => {});
     return () => { disposed = true; };
-  }, []);
+  }, [viewingLanSettings]);
   function openLanSettings() {
     navigate("settings");
     setSettingsTab("files");
