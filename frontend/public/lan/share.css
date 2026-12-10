@@ -210,4 +210,5 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
 #feed-ratings button[aria-pressed="true"] { color:var(--ground); background:var(--accent); border-color:var(--accent); }
 :root { --lan-feed-rating-touch-size:44px; --lan-feed-rating-max-height:60dvh; --lan-feed-controls-layer:2; }
 
-#feed.guest-feed.clean #feed-close { display:inline-block; }
+#feed.guest-feed.clean #feed-close,
+#feed.guest-feed.clean #feed-mute { display:inline-block; }
