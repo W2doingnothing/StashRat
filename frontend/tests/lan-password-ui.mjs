@@ -22,7 +22,8 @@ try {
     window.lanCalls = [];
     window.invalidateLanConfig = () => { canStart = false; };
     const status = () => ({
-      running, addresses: ["192.168.1.20"], url: running ? "http://192.168.1.20:"+saved.port+"/" : "",
+      running, addresses: ["192.168.1.20"], url: running ? (saved.https ? "https" : "http") + "://192.168.1.20:"+saved.port+"/" : "",
+      https_trust: running && saved.https ? { iphone: "fixture.mobileconfig", android: "fixture.cer" } : null,
       library_ids: running ? ["fixture"] : [], saved_config:saved, quick_start_ready:canStart, changed_library_ids:canStart ? [] : ["fixture"],
     });
     window.pywebview = { api: { async call(action, p = {}) {
@@ -34,8 +35,8 @@ try {
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
       if (action === "lan_share_start") {
-        window.lanCalls.push(p); running = true;
-        saved = {address:p.address, port:p.port, library_ids:p.library_ids};
+        window.lanCalls.push(p); running = true; canStart = true;
+        saved = {address:p.address, port:p.port, library_ids:p.library_ids, https:p.https};
       }
       if (action === "lan_share_quick_start") {
         if (!canStart) return {ok:false,error:"上次的共享设置不可用，请重新选择。"};
@@ -93,7 +94,23 @@ try {
   await page.waitForFunction(() => !Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="刷新地址")?.disabled);
   assert.ok(await movedLibrary.isChecked(), "refreshing the same status must preserve deliberate re-selection");
   assert.equal(await start.isDisabled(), false);
-  console.log("PASS LAN account-only sharing, quick start, saved setup, active ring and stale setup fallback");
+  const tls = page.getByRole("checkbox", {name:"使用 HTTPS"});
+  await tls.check();
+  await start.click();
+  await page.getByRole("button", {name:"停止共享", exact:true}).waitFor();
+  assert.equal(await page.getByLabel("局域网访问地址").inputValue(),"https://192.168.1.20:8766/");
+  await page.getByText("手机首次连接：信任本机证书", {exact:true}).click();
+  assert.equal(await page.getByLabel("iPhone 配置描述文件").inputValue(),"fixture.mobileconfig");
+  assert.equal(await page.getByLabel("Android CA 证书").inputValue(),"fixture.cer");
+  await page.getByRole("button",{name:"停止共享",exact:true}).click();
+  await tls.waitFor();
+  assert.equal(await tls.isChecked(),true);
+  await tls.uncheck();
+  await start.click();
+  await page.getByRole("button",{name:"停止共享",exact:true}).waitFor();
+  assert.equal(await page.getByLabel("局域网访问地址").inputValue(),"http://192.168.1.20:8766/");
+  assert.equal(await page.getByText("手机首次连接：信任本机证书", {exact:true}).count(),0);
+  console.log("PASS LAN account-only sharing, quick start, HTTPS opt-in and HTTP rollback");
 } finally {
   await browser?.close();
   await server.close();

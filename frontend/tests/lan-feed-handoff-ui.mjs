@@ -1,0 +1,141 @@
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+
+const origin="http://127.0.0.1:31279";
+const lan=new URL("../public/lan/",import.meta.url);
+const assets={"/":["index.html","text/html"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
+const channel=process.env.STASHRAT_PLAYWRIGHT_CHANNEL??"msedge";
+const browser=await chromium.launch({channel:channel==="bundled"?undefined:channel,headless:true});
+function gate(){
+  let release;
+  const promise=new Promise(resolve=>{release=resolve;});
+  return {promise,release};
+}
+const bytes=gate(), rating=gate(), batch=gate();
+try{
+  const generator=await browser.newPage();
+  const data=Buffer.from(await generator.evaluate(async()=>{
+    const canvas=document.createElement("canvas");
+    canvas.width=100; canvas.height=80;
+    const context=canvas.getContext("2d");
+    const stream=canvas.captureStream(24);
+    const recorder=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp8"});
+    const chunks=[];
+    recorder.ondataavailable=event=>chunks.push(event.data);
+    const stopped=new Promise(resolve=>{recorder.onstop=resolve;});
+    recorder.start();
+    for(let index=0;index<40;index++){
+      context.fillStyle=index%2?"#438a71":"#245567";
+      context.fillRect(0,0,100,80);
+      await new Promise(resolve=>setTimeout(resolve,42));
+    }
+    recorder.stop(); await stopped;
+    stream.getTracks().forEach(track=>track.stop());
+    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+  }));
+  await generator.close();
+  let batchCount=0, nextDownload=false, nextCheck=false, refuseSecond=false;
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  page.setDefaultTimeout(8000);
+  function items(ids){
+    return {permission:"view",rating_checks:true,items:ids.map(id=>({id,title:id,kind:"video",url:"/media/"+id}))};
+  }
+  await page.route(origin+"/**",async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(assets[path]){
+      const [file,contentType]=assets[path];
+      return route.fulfill({body:await readFile(new URL(file,lan)),contentType});
+    }
+    if(path==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});
+    if(path==="/api/overview")return route.fulfill({json:{recent:[],stats:{video_count:4}}});
+    if(path==="/api/random-videos"){
+      if(++batchCount===1)return route.fulfill({json:items(["first","second"])});
+      if(batchCount===2){
+        await batch.promise;
+        return route.fulfill({json:items(["broken","third"])});
+      }
+      return route.fulfill({json:items([])});
+    }
+    if(path==="/api/rating"){
+      if(route.request().postDataJSON().ticket==="second"){
+        if(refuseSecond)return route.fulfill({status:503});
+        nextCheck=true;
+        await rating.promise;
+      }
+      return route.fulfill({json:{permission:"view",excluded:false}});
+    }
+    if(path==="/media/second"){nextDownload=true;await bytes.promise;}
+    if(path==="/media/broken")return route.fulfill({body:"not a video",contentType:"video/webm"});
+    if(path.startsWith("/media/")){
+      const headers={"Accept-Ranges":"bytes"};
+      const range=/^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range??"");
+      if(!range)return route.fulfill({body:data,contentType:"video/webm",headers});
+      const start=Number(range[1]), end=Math.min(data.length-1,range[2]?Number(range[2]):data.length-1);
+      if(start>end)return route.fulfill({status:416,headers:{"Content-Range":"bytes */"+data.length}});
+      headers["Content-Range"]="bytes "+start+"-"+end+"/"+data.length;
+      return route.fulfill({status:206,body:data.subarray(start,end+1),contentType:"video/webm",headers});
+    }
+    return route.fulfill({status:404});
+  });
+  await page.goto(origin);
+  await page.locator("#open-feed").tap();
+  const cdp=await page.context().newCDPSession(page);
+  const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
+  const swipe=async(direction=1)=>{
+    await finger("touchStart",170,direction>0?650:420);
+    await finger("touchMove",170,direction>0?420:650);
+    await page.waitForFunction(()=>document.querySelector("#feed-stage").dataset.gesture==="vertical");
+    await finger("touchEnd");
+  };
+  const rendered=()=>page.evaluate(()=>{
+    const video=document.querySelector("#feed-video");
+    return {src:video.getAttribute("src"),paused:video.paused,
+      offset:new DOMMatrix(getComputedStyle(video).transform).m42};
+  });
+  const playing=id=>page.waitForFunction(id=>{
+    const v=document.querySelector("#feed-video");
+    return v.getAttribute("src")==="/media/"+id&&v.readyState>=2&&!v.paused;
+  },id);
+  await playing("first");
+  for(let tick=0;!nextDownload&&tick<80;tick++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(nextDownload,"the next video's network request should start before the swipe");
+  await swipe();
+  await expectCheck();
+  assert.deepEqual(await rendered(),{src:"/media/first",paused:false,offset:-230},
+    "while authorization or media bytes are pending, preserve the previous playing frame at the drag offset");
+  rating.release();
+  // A successful authorization alone must not swap to a clip whose media response is held.
+  await page.waitForTimeout(275);
+  assert.deepEqual(await rendered(),{src:"/media/first",paused:false,offset:-230},
+    "do not expose a black frame after authorization while the next clip still has no media bytes");
+  bytes.release();
+  await playing("second");
+
+  await swipe();
+  await page.waitForTimeout(275);
+  assert.deepEqual(await rendered(),{src:"/media/second",paused:false,offset:-230},
+    "a pending next-batch response must not snap back to the previous clip");
+  batch.release();
+  await playing("third"); // Broken media in between should not hold the feed forever.
+  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  refuseSecond=true;
+  await swipe(-1);
+  await page.waitForFunction(()=>document.querySelector("#feed-notice").textContent.includes("再滑一次重试"));
+  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  assert.equal((await rendered()).src,"/media/third","a temporary access check failure must not switch the current video");
+  refuseSecond=false;
+  await swipe(-1);
+  await playing("second");
+  console.log("PASS LAN feed handoff: slow access check, real video buffering, delayed next batch, corrupt clip, and retry");
+
+  async function expectCheck(){
+    const end=Date.now()+1500;
+    while(!nextCheck&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.ok(nextCheck,"confirm access to the next cached clip before showing it");
+  }
+}finally{
+  bytes.release();rating.release();batch.release();
+  await browser.close();
+}

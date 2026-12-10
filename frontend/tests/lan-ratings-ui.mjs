@@ -13,6 +13,15 @@ try {
   const catalog=new Map([["one",3],["two",null],["three",null]]);
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
   page.setDefaultTimeout(5000);
+  // This suite uses synthetic media URLs; real loading is covered by lan-feed-handoff-ui.
+  await page.addInitScript(()=>{
+    const media=HTMLMediaElement.prototype;
+    Object.defineProperties(media,{
+      readyState:{configurable:true,get(){return this.hasAttribute('src')?HTMLMediaElement.HAVE_FUTURE_DATA:0;}},
+      error:{configurable:true,get(){return null;}},
+    });
+    media.play=function(){return Promise.resolve();};
+  });
   await page.route(origin+"/**",async route=>{
     const {pathname}=new URL(route.request().url());
     if(assets[pathname]){

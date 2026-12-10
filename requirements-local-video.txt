@@ -7,3 +7,4 @@ Telethon==1.46.0
 cryptg==0.6.1
 python-socks[asyncio]==2.8.1
 qrcode==8.2
+cryptography==51.0.1

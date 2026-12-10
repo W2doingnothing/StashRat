@@ -24,12 +24,15 @@ class SavedShare:
     address: str
     port: int
     libraries: dict[str, str]
+    https: bool = False
 
     def public(self) -> dict:
-        return {'address': self.address, 'port': self.port, 'library_ids': list(self.libraries)}
+        return {'address': self.address, 'port': self.port, 'library_ids': list(self.libraries),
+                **({'https': True} if self.https else {})}
 
     def storage(self) -> dict:
-        return {'address': self.address, 'port': self.port, 'libraries': self.libraries}
+        return {'address': self.address, 'port': self.port, 'libraries': self.libraries,
+                **({'https': True} if self.https else {})}
 
 
 def password_digest(password: str, salt: bytes) -> bytes:
@@ -42,7 +45,8 @@ def make_verifier(password: str) -> tuple[bytes, bytes]:
 
 
 def _config(value) -> SavedShare | None:
-    if not isinstance(value, dict) or set(value) != {'address', 'port', 'libraries'}:
+    if (not isinstance(value, dict) or set(value) - {'https'} != {'address', 'port', 'libraries'}
+            or type(value.get('https', False)) is not bool):
         return None
     address, port, libraries = (value[key] for key in ('address','port','libraries'))
     if (not isinstance(address, str) or type(port) is not int or not 1024 <= port <= 65535
@@ -56,7 +60,7 @@ def _config(value) -> SavedShare | None:
     if any(not isinstance(key,str) or not 1 <= len(key) <= 1024 or not isinstance(root,str)
            or not 1 <= len(root) <= 32767 for key,root in libraries.items()):
         return None
-    return SavedShare(address, port, libraries)
+    return SavedShare(address, port, libraries, value.get('https', False))
 
 
 def load_share_profile(path: Path) -> tuple[tuple[bytes, bytes] | None, SavedShare | None]:
