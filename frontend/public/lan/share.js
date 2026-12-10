@@ -67,8 +67,52 @@ function tile(item){
     const img=new Image(); img.loading='lazy';img.alt='';img.src=item.cover||item.url;
     img.addEventListener('error',()=>img.remove()); b.append(img);
   }
-  const title=document.createElement('span'); title.className='tile-name';title.textContent=item.title;
-  b.append(badge,title);b.onclick=()=>openMedia(item);return b;
+  b.setAttribute('aria-label',item.title);
+  b.append(badge);b.onclick=()=>openMedia(item);return b;
+}
+const messageSources={x:'X',telegram:'Telegram',local:'本地'};
+const COMPACT_BODY_LENGTH=90;
+function messageCard(card){
+  const paper=document.createElement('article'); paper.className='message-card';
+  const preview=document.createElement('div'); preview.className='message-preview';
+  let index=0, active=tile(card.media[0]);
+  preview.append(active);
+  if(card.media.length>1){
+    const counter=document.createElement('span'); counter.className='message-count';
+    counter.setAttribute('aria-live','polite');
+    const arrows=[[-1,'‹','上一个媒体'],[1,'›','下一个媒体']];
+    const updateCounter=()=>{counter.textContent=(index+1)+' / '+card.media.length;};
+    for(const [step,icon,label] of arrows){
+      const button=document.createElement('button'); button.type='button';
+      button.className='message-arrow '+(step<0?'message-previous':'message-next');
+      button.textContent=icon; button.setAttribute('aria-label',label);
+      button.onclick=()=>{
+        index=(index+step+card.media.length)%card.media.length;
+        const changed=tile(card.media[index]);
+        active.replaceWith(changed); active=changed; updateCounter();
+      };
+      preview.append(button);
+    }
+    updateCounter(); preview.append(counter);
+  }
+  const copy=document.createElement('div'); copy.className='message-copy';
+  const body=(card.source==='local'?card.media[0].title:card.body)?.trim();
+  if(body){
+    if(body.length>COMPACT_BODY_LENGTH||body.includes('\n')){
+      const details=document.createElement('details');
+      const summary=document.createElement('summary');
+      const bodyText=document.createElement('span');
+      bodyText.textContent=body; summary.append(bodyText); details.append(summary); copy.append(details);
+    }else{
+      const bodyText=document.createElement('p'); bodyText.className='message-body'; bodyText.textContent=body;
+      copy.append(bodyText);
+    }
+  }
+  const source=document.createElement('small'); source.className='message-source';
+  source.textContent=[Object.hasOwn(messageSources,card.source)?messageSources[card.source]:card.source,card.author]
+    .filter(Boolean).join(' · ');
+  if(source.textContent)copy.append(source);
+  paper.append(preview,copy); return paper;
 }
 async function load(scrollToResults=false, target=offset, history=pageHistory){
   const requestId=++revision;
@@ -80,8 +124,8 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     if(!library.value){message('没有正在共享的媒体库。');return;}
     grid.setAttribute('aria-busy','true');
     message('正在读取媒体…');
-    const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value});
-    let cursor=target, data, following;
+    const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,view:'cards'});
+    let cursor=target, data, following, cards;
     do{
       params.set('offset',String(cursor));
       const r=await request('/api/items?'+params);
@@ -93,16 +137,17 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
       following=Object.hasOwn(data,'next_offset')?data.next_offset:
         (data.offset+data.limit<data.total?data.offset+data.limit:null);
       if(!Number.isInteger(following)||following<=cursor)following=null;
-      if(data.items.length||following===null)break;
+      cards=data.cards??data.items.map(item=>({source:'local',media:[item]}));
+      if(cards.length||following===null)break;
       cursor=following;
     }while(true);
     offset=target; nextOffset=following; pageHistory=history;
-    grid.replaceChildren(...data.items.map(tile));
+    grid.replaceChildren(...cards.filter(card=>card.media.length).map(messageCard));
     $('pages').hidden=!pageHistory.length&&nextOffset===null;
     $('prev').disabled=!pageHistory.length;
     $('next').disabled=nextOffset===null;
     $('page').textContent='第 '+(pageHistory.length+1)+' 页';
-    message(data.items.length?'':'没有可查看的媒体。');
+    message(cards.length?'':'没有可查看的媒体。');
     if(scrollToResults)gallery.scrollIntoView({block:'start'});
   }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
   finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
@@ -236,6 +281,7 @@ async function fetchBatch(exclude){
 }
 async function stepFeed(direction){
   if(!feed.open||busyFeed||moving||current+direction<0)return;
+  clearFeedTaps();
   const target=current+direction;
   if(target<playlist.length){await slideFeed(direction,()=>{current=target;playCurrent();});return;}
   const generation=feedGeneration;
@@ -286,6 +332,7 @@ function setCleanFeed(clean){
 }
 $('feed-clean-toggle').onclick=()=>setCleanFeed(!feed.classList.contains('clean'));
 feed.addEventListener('close',()=>{
+  clearFeedTaps();
   feedGeneration++;busyFeed=false;moving=false;finger=null;delete feedStage.dataset.gesture;
   fingerFeedback.hidden=true;activeAnimations.forEach(track=>track.cancel());activeAnimations.clear();clearDrag();
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
@@ -293,10 +340,33 @@ feed.addEventListener('close',()=>{
 $('feed-prev').onclick=()=>stepFeed(-1);
 $('feed-next').onclick=()=>stepFeed(1);
 $('feed-mute').onclick=()=>{muted=!muted;video.muted=muted;syncVideo();};
-feedStage.onclick=()=>{
-  if(performance.now()<ignoreClickUntil||moving||busyFeed)return;
-  if(video.paused){feedStatus('');video.play().catch(()=>{});}
+const FEED_TAP_WINDOW_MS=280;
+const FEED_TAP_SEEK_SECONDS=5;
+let feedTapCount=0, feedTapTimer;
+function toggleFeedPlayback(){
+  if(video.paused){feedStatus('');void video.play().catch(()=>{});}
   else video.pause();
+}
+function clearFeedTaps(){
+  clearTimeout(feedTapTimer); feedTapTimer=undefined; feedTapCount=0;
+}
+function finishFeedTaps(){
+  const taps=feedTapCount;
+  clearFeedTaps();
+  if(!feed.open||moving||busyFeed||current<0)return;
+  if(taps===1){toggleFeedPlayback();return;}
+  const duration=maxSeek();
+  if(duration){
+    const offset=taps===2?FEED_TAP_SEEK_SECONDS:-FEED_TAP_SEEK_SECONDS;
+    video.currentTime=Math.min(duration,Math.max(0,video.currentTime+offset));
+  }
+}
+feedStage.onclick=event=>{
+  if(performance.now()<ignoreClickUntil||moving||busyFeed||current<0)return;
+  if(event.detail===0){clearFeedTaps();toggleFeedPlayback();return;} // Keyboard and assistive activation.
+  clearTimeout(feedTapTimer);
+  if(++feedTapCount===3)finishFeedTaps();
+  else feedTapTimer=setTimeout(finishFeedTaps,FEED_TAP_WINDOW_MS);
 };
 for(const event of ['timeupdate','durationchange','loadedmetadata','progress','play','pause'])video.addEventListener(event,syncVideo);
 video.addEventListener('playing',()=>feedStatus(''));
@@ -394,6 +464,7 @@ function updateFinger(event){
   const dx=event.clientX-finger.x,dy=event.clientY-finger.y;
   finger.axis=finger.axis||lockGesture(dx,dy);
   if(!finger.axis)return {dx,dy};
+  clearFeedTaps();
   feedStage.dataset.gesture=finger.axis;
   if(finger.axis==='seek'){
     const duration=maxSeek();
@@ -417,7 +488,9 @@ function endFinger(event,cancelled=false){
   const delta=cancelled?null:updateFinger(event);
   const state=finger;
   finger=null;delete feedStage.dataset.gesture;fingerFeedback.hidden=true;
-  if(cancelled||state.axis||Math.hypot(delta?.dx||0,delta?.dy||0)>10)ignoreClickUntil=performance.now()+340;
+  if(cancelled||state.axis||Math.hypot(delta?.dx||0,delta?.dy||0)>10){
+    clearFeedTaps();ignoreClickUntil=performance.now()+340;
+  }
   if(!cancelled&&state.axis==='seek'&&state.target!=null&&Math.abs(delta.dx)>=15){
     try{video.currentTime=state.target;}catch{}
   }

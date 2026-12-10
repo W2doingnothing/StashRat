@@ -32,7 +32,7 @@ try {
     recorder.ondataavailable = (event) => chunks.push(event.data);
     const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
     recorder.start();
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 320; i++) {
       context.fillStyle = i % 2 ? "#598c65" : "#86c580";
       context.fillRect(0, 0, 100, 80);
       await new Promise((r) => setTimeout(r, 40));
@@ -50,6 +50,7 @@ try {
   child = spawn(python, ["-u","-c",`
 from local_video.services.lan_share import LanShare, MediaAccess
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 from time import sleep
 
@@ -72,6 +73,15 @@ class Catalog:
             sleep(.24)  # Proves that the test waits for the new search result, not the old list.
         entries = [i for i in entries if (kind=='all' or kind==i.kind) and query.lower() in i.title.lower()]
         return entries,len(entries),0
+    def browse_cards(self, lib, kind, query, offset, scope):
+        entries, _, _ = self.page(lib, kind, query, offset, scope)
+        videos = [item for item in entries if item.kind == 'video']
+        cards = [SimpleNamespace(public_id=str(i), source='local', author='',
+                                 body='', media=[item]) for i,item in enumerate(entries) if item.kind != 'video']
+        if videos:
+            cards.append(SimpleNamespace(public_id='fixture-post', source='x', author='Test author',
+                         body='Two clips, one post', media=videos))
+        return cards, None
     def summary(self, selected):
         return {'image_count':1,'video_count':2,'comic_count':1}
     def video_thumbnail(self, lib, media, scope):
@@ -138,6 +148,24 @@ finally:
   await cards.first().click();
   await page.getByRole("heading",{name:"Zeta fixture",exact:true}).waitFor();
   const recent = page.locator("#grid");
+  await recent.locator(".message-card").first().waitFor({timeout:4000});
+  assert.equal(await recent.locator(".message-card").count(),3);
+  const post = recent.locator(".message-card").filter({hasText:"Two clips, one post"});
+  assert.equal(await post.locator(".message-source").textContent(),"X · Test author");
+  const previousMedia = post.getByRole("button",{name:"上一个媒体"});
+  const nextMedia = post.getByRole("button",{name:"下一个媒体"});
+  const previewBounds = await post.locator(".tile").boundingBox();
+  const leftBounds = await previousMedia.boundingBox();
+  const rightBounds = await nextMedia.boundingBox();
+  assert.ok(leftBounds.x < rightBounds.x && leftBounds.y >= previewBounds.y &&
+            rightBounds.y + rightBounds.height <= previewBounds.y + previewBounds.height);
+  await nextMedia.tap();
+  await post.getByRole("button",{name:/Fixture second video/}).waitFor();
+  assert.equal(await page.locator("#viewer").isVisible(),false);
+  await previousMedia.tap();
+  await post.getByRole("button",{name:/Fixture clip/}).waitFor();
+  assert.equal(await recent.locator(".message-card").filter({hasText:"Fixture book"})
+    .getByRole("button",{name:"下一个媒体"}).count(),0);
   const recentVideo = recent.getByRole("button",{name:/Fixture clip/});
   await recentVideo.locator("img").scrollIntoViewIfNeeded();
   await recentVideo.locator("img").evaluate(img=>img.decode());
@@ -190,6 +218,24 @@ finally:
   const dimensions = await page.locator("#feed").boundingBox();
   assert.equal(dimensions.width,390);
   assert.equal(dimensions.height,844);
+  const feedMedia = page.locator("#feed-video");
+  await page.waitForFunction(() => !document.querySelector("#feed-video").paused);
+  const tapVideo = () => page.touchscreen.tap(190,330);
+  await tapVideo();
+  await page.waitForFunction(() => document.querySelector("#feed-video").paused);
+  await feedMedia.evaluate(video => { video.currentTime=2; });
+  await page.waitForFunction(() => !document.querySelector("#feed-video").seeking);
+  await tapVideo();
+  await tapVideo();
+  await page.waitForFunction(() => Math.abs(document.querySelector("#feed-video").currentTime-7)<.4, null, {timeout:3000});
+  assert.equal(await feedMedia.evaluate(video=>video.paused),true);
+  await tapVideo();
+  await tapVideo();
+  await tapVideo();
+  await page.waitForFunction(() => Math.abs(document.querySelector("#feed-video").currentTime-2)<.4, null, {timeout:3000});
+  assert.equal(await feedMedia.evaluate(video=>video.paused),true);
+  await tapVideo();
+  await page.waitForFunction(() => !document.querySelector("#feed-video").paused);
   const cdp = await page.context().newCDPSession(page);
   const swipe = async (from,to) => {
     await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:190,y:from}]});

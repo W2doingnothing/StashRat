@@ -95,7 +95,7 @@ class Resources:
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
             return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False):
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         scope,args=self._scope(outputs)
@@ -124,8 +124,10 @@ class Resources:
             local_rows = {}
             if libraries:
                 local_sql,params = self._local_candidates(libraries,kind,query,tags,share_titles_only)
-                candidates = ('SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie' + self._base() +
-                              ' WHERE ' + scope + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
+                candidates = (('SELECT 0 local,c.id,MAX(saved.added_at) added,MAX(saved.seq) tie'
+                               if share_cards else 'SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie')
+                              + self._base() + ' WHERE ' + scope + (' GROUP BY c.id' if share_cards else '')
+                              + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
                 roster_args = [*args,*params]
                 total = self.db.execute('SELECT COUNT(*) FROM ('+candidates+')',roster_args).fetchone()[0]
                 if offset >= total: offset = max(0,(total-1)//limit)*limit
@@ -135,34 +137,40 @@ class Resources:
                 local_rows = {r['id']:self._local_resource(r['id'],libraries) for r in roster if r['local']}
                 model_ids = [r['id'] for r in roster if not r['local']]
                 if not model_ids:
-                    return dict(resources=list(local_rows.values()),total=total,offset=offset)
-                scope += ' AND m.id IN (' + ','.join('?' for _ in model_ids) + ')'
+                    rows = list(local_rows.values())
+                    if share_cards:
+                        rows = [dict(key=row['key'], source='local', author='', body='', media=[row]) for row in rows]
+                    return dict(resources=rows,total=total,offset=offset)
+                scope += (' AND c.id IN (' if share_cards else ' AND m.id IN (') + ','.join('?' for _ in model_ids) + ')'
                 args.extend(model_ids)
             else:
                 total=self.db.execute('SELECT COUNT(DISTINCT m.id)'+self._base()+' WHERE '+scope,args).fetchone()[0]
                 if offset>=total:offset=max(0,(total-1)//limit)*limit
+            tail = ' ORDER BY saved.seq' if share_cards else ' ORDER BY saved.seq DESC LIMIT ? OFFSET ?'
+            tail_args = [] if share_cards else [limit, 0 if roster is not None else offset]
             entries=self.db.execute('SELECT DISTINCT m.id,m.native_id media_id,m.media_type,c.id content_id,'
                 'c.native_id message_id,c.text,c.author,s.platform,s.scope,s.label,saved.seq,saved.added_at,'
                 'tm.forward_title'+self._base()+' LEFT JOIN telegram_messages tm ON tm.content=c.id WHERE '+
-                scope+' ORDER BY saved.seq DESC LIMIT ? OFFSET ?',[*args,limit,0 if roster is not None else offset]).fetchall()
+                scope+tail,[*args,*tail_args]).fetchall()
             if not entries:return {'resources':[],'total':total,'offset':offset}
             ids=[r['id'] for r in entries]
             locations_scope,location_args=self._scope(outputs)
             preview_version = 'le.digest' if libraries else 'NULL'
             local_join = ' LEFT JOIN local_entries le ON le.id=ts.entry' if libraries else ''
             rows=self.db.execute('SELECT l.*,v.media_id,v.quality,v.extension,v.width,v.height,'
-                f'{preview_version} preview_version,ts.entry local_entry,ts.local_location,ts.library,ts.url'+self._base()+
+                f'{preview_version} preview_version,ts.entry local_entry,ts.local_location,ts.library,ts.url,ts.message_order'+self._base()+
                 ' LEFT JOIN telegram_saved ts ON ts.model_location=l.id'+local_join+' WHERE '+locations_scope+
                 ' AND m.id IN ('+','.join('?' for _ in ids)+') ORDER BY v.width*v.height DESC,l.bytes DESC,l.id DESC',[*location_args,*ids]).fetchall()
             by_media={}
             for row in rows:by_media.setdefault(row['media_id'],[]).append(row)
             tag_keys=list(dict.fromkeys((r['platform'],r['message_id']) for r in entries if not r['scope']))
             labels_by_content={}
-            if tag_keys:
+            if tag_keys and not share_cards:
                 conditions=' OR '.join('(mt.platform=? AND mt.message_id=?)' for _ in tag_keys)
                 tag_rows=self.db.execute('SELECT mt.platform,mt.message_id,t.name FROM catalog_message_tags mt JOIN catalog_tags t ON t.normalized=mt.tag WHERE '+conditions+' ORDER BY t.normalized',[part for key in tag_keys for part in key])
                 for row in tag_rows:labels_by_content.setdefault((row['platform'],row['message_id']),[]).append(row['name'])
             resources=[]
+            cards = {}
             for entry in entries:
                 locations=[]
                 for r in by_media[entry['id']]:
@@ -183,12 +191,27 @@ class Resources:
                 fallback = {'image': '图片', 'video': '视频'}.get(entry['media_type'], '媒体') if telegram else locations[0]['filename']
                 key=[entry[k] for k in ('platform','message_id','media_type','media_id')]
                 if entry['scope']:key.insert(1,entry['scope'])
-                resources.append(dict(key=json.dumps(key,separators=(',',':')),platform=entry['platform'],
+                resource = dict(key=json.dumps(key,separators=(',',':')),platform=entry['platform'],
                     source_label=(entry['forward_title'] or '') if telegram else entry['label'],
                     message_id=entry['message_id'],media_id=entry['media_id'],media_type=entry['media_type'],
                     added_at=entry['added_at'],title=next((line.strip() for line in entry['text'].splitlines() if line.strip()),fallback),
-                    author='' if telegram else entry['author'] or '',tags=labels,locations=locations))
-            if roster is not None:
+                    author='' if telegram else entry['author'] or '',tags=labels,locations=locations)
+                resources.append(resource)
+                if share_cards:
+                    content = entry['content_id']
+                    card = cards.setdefault(content, dict(key=f'content:{content}', source=entry['platform'],
+                        author=(entry['forward_title'] if telegram else '') or entry['author'] or '',
+                        body=entry['text'], media=[]))
+                    order = next((r['message_order'] for r in by_media[entry['id']]
+                                  if r['message_order'] is not None), entry['seq'])
+                    card['media'].append((order, resource))
+            if share_cards:
+                for card in cards.values():
+                    card['media'] = [resource for _, resource in sorted(card['media'], key=lambda pair: pair[0])]
+                local_cards = {i:dict(key=row['key'], source='local', author='', body='', media=[row])
+                               for i,row in local_rows.items()}
+                resources = [(local_cards if r['local'] else cards)[r['id']] for r in roster]
+            elif roster is not None:
                 modeled = dict(zip(ids, resources))
                 resources = [(local_rows if r['local'] else modeled)[r['id']] for r in roster]
             return {'resources':resources,'total':total,'offset':offset}
