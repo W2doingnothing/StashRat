@@ -2,6 +2,7 @@
 """Composition root and guarded desktop bridge; business logic lives in services."""
 from pathlib import Path
 import threading
+from contextlib import contextmanager
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 
@@ -55,6 +56,7 @@ class DesktopService:
         self._trusted_origin = None
         self._configure_windows_startup = None
         self._next_backfill_attempt = 0
+        self._next_trash_cleanup = 0
         self._native = NativeHost()
         self._runtime = WorkerRuntime()
         self._settings_service = SettingsService(self._data/'settings.json', self._home, Vault(self._data/'credentials.dpapi'))
@@ -62,6 +64,12 @@ class DesktopService:
         try:
             self._store.recover()
             self._libraries = LibraryManager(self._data/'libraries.json')
+            self._video_ratings = self._store.video_ratings
+            self._video_ratings.libraries = self._libraries
+            self._video_ratings.reserved_root = self._data
+            self._video_ratings.guard = self._rating_storage
+            self._video_ratings.authorization_guard = lambda: self._lock
+            self._video_ratings.notify = lambda: self._runtime.emit({'type':'changed'})
             self._library_service = LibraryService(self._libraries, self._store, self._settings_service,
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
@@ -125,6 +133,8 @@ class DesktopService:
             'duplicates_resume': self._duplicates.resume, 'duplicates_open_folder': self._duplicates.open_folder,
             'duplicates_preview': self._duplicates.preview, 'duplicates_play': self._play_duplicate,
             'duplicates_recycle': self._recycle_duplicates,
+            'duplicates_batch_plan': self._duplicates.batch_plan,
+            'duplicates_batch_apply': lambda p: self._recycle_duplicates(p, batch=True),
             'resources': self._queries.resources,
             'resource_overview': lambda p: self._queries.resources(p, overview=True),
             'overview_random': lambda p: random_media(self._store, self._libraries, self._groups,
@@ -140,6 +150,12 @@ class DesktopService:
             'tag_delete': self._queries.delete_tag,
             'library_cover': self._media.set_cover,
             'settings': self._save_settings,
+            'video_trash_status': lambda p: self._video_ratings.status(),
+            'video_trash_choose': self._choose_video_trash,
+            'video_trash_restore': lambda p: self._video_ratings.restore(p['id']),
+            'lan_rating_accounts': lambda p: self._lan_share.rating_accounts(),
+            'lan_rating_account_save': lambda p: self._lan_share.save_rating_account(p),
+            'lan_rating_account_delete': lambda p: self._lan_share.delete_rating_account(p),
             'lan_share_status': self._lan_share.status,
             'lan_share_start': self._lan_share.start,
             'lan_share_quick_start': self._lan_share.quick_start,
@@ -237,6 +253,10 @@ class DesktopService:
 
     def _dispatch(self, action, payload):
         request = validate_request(action, payload)
+        if action in ('library_add','library_update') and request.get('path'):
+            self._video_ratings.check_library_root(request['path'])
+        if action in ('library_migration_plan','library_migration_start'):
+            self._video_ratings.check_library_root(request['path'])
         if action in _STORAGE_WRITES or action == 'settings' and 'output' in request:
             library = None if action == 'start' and request.get('mode') in ('force', 'enrich', 'retry_failed') else request.get('library_id')
             if action == 'x_likes_retry' and self._downloads.manual_likes:
@@ -248,6 +268,18 @@ class DesktopService:
     @staticmethod
     def _cloud_disabled(_):
         raise ValueError('光鸭上传暂已停用')
+
+    @contextmanager
+    def _rating_storage(self):
+        with self._lock:
+            if (self._closed or self._migration.pending() or self._libraries.auto_flatten_pending()
+                    or self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
+                    or self._telegram._queue.busy()):
+                raise ValueError('媒体库正在写入，请等当前任务结束后再移动垃圾库文件')
+            yield
+
+    def _choose_video_trash(self, _):
+        return self._video_ratings.configure(path) if (path := self._native.choose_folder()) else None
 
     def _storage_idle(self):
         with self._local.lock:
@@ -337,6 +369,9 @@ class DesktopService:
             if can_scan and not self._settings['schedule_enabled']:
                 self._telegram._queue.resume_scheduled(background_only=True)
             now = monotonic()
+            if storage_ready and now >= self._next_trash_cleanup and not self._runtime.removing():
+                self._next_trash_cleanup = now + 300
+                self._video_ratings.cleanup()
             if can_scan and now >= self._next_backfill_attempt:
                 self._next_backfill_attempt = now + 60
                 try:
@@ -436,11 +471,11 @@ class DesktopService:
         path, signature = self._duplicates.video_path(p)
         return self._playback.issue_path(path, signature[2], signature[:4], self._window.real_url or '')
 
-    def _recycle_duplicates(self, p):
+    def _recycle_duplicates(self, p, *, batch=False):
         if (self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
                 or self._telegram._queue.busy()):
             raise ValueError('媒体库正在写入，请等当前任务结束后再去重')
-        result = self._duplicates.recycle(p)
+        result = (self._duplicates.batch_apply if batch else self._duplicates.recycle)(p)
         if result['recycled']:
             self._runtime.emit({'type':'changed'})
         return result

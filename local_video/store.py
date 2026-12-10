@@ -74,6 +74,8 @@ class Store:
         self.model = MediaModel(self.db,self.lock)
         from .duplicate_links import DuplicateLinks
         self.duplicate_links = DuplicateLinks(self.db,self.lock)
+        from .video_ratings import VideoRatings
+        self.video_ratings = VideoRatings(self,None)
 
     def _backup_before_catalog(self, path):
         """Snapshot a populated legacy DB before any schema additions.

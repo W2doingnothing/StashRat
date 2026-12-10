@@ -21,6 +21,16 @@ try {
     const ok = data => ({ ok: true, data });
     let running = false;
     let configured = true;
+    let accounts = [{username:"existing",permission:"guest"}];
+    window.ownerSaves = 0;
+    const trashFixture = new URLSearchParams(location.search).has("trash");
+    let trashConfigured = false;
+    let trashed = true;
+    const trashStatus = () => trashFixture ? {
+      configured: trashConfigured, path: "C:/synthetic-trash", items: trashed ? [{
+        id:"synthetic", title:"合成弃用片段", library_id:"1", trashed_at:100, expires_at:9999999999, shared:false
+      }] : [],
+    } : null;
     const settings = { theme: "light", accent: "#397863", interface_style: "studio" };
     window.lanStartupSettings = [];
     window.lanActions = [];
@@ -38,6 +48,26 @@ try {
         tasks: [], counts:{ all:0, completed:0, pending:0, ignored:0 },
         total:0, offset:0, busy:false,
       });
+      if (action === "video_trash_status") return ok(trashStatus());
+      if (action === "video_trash_choose") { trashConfigured = true; return ok(trashStatus()); }
+      if (action === "video_trash_restore") {
+        if (params.id !== "synthetic") throw Error("incorrect item for restore");
+        trashed = false;
+        return ok(trashStatus());
+      }
+      if (action === "lan_rating_accounts") return ok(accounts);
+      if (action === "lan_rating_account_save") {
+        window.ownerSaves++;
+        if (params.username !== "fixture-owner" || (window.ownerSaves === 1
+          ? params.password !== "synthetic-secret-2026" || params.permission !== "rate"
+          : "password" in params || params.permission !== "trash")) throw Error("invalid test payload");
+        accounts = [...accounts.filter(account => account.username !== params.username), {username:params.username,permission:params.permission}];
+        return ok(accounts);
+      }
+      if (action === "lan_rating_account_delete") {
+        accounts = accounts.filter(account => account.username !== params.username);
+        return ok(accounts);
+      }
       if (action === "settings") {
         window.lanStartupSettings.push(params.lan_share_on_start);
         Object.assign(settings, params);
@@ -95,6 +125,36 @@ try {
   assert.equal(await settings.count(), 0, "a completed keyboard hold must not navigate");
   await shortcut.click(); // A short click while sharing still opens status/settings.
   await settings.waitFor();
+  const account = page.getByRole("button", {name:"管理访问账号", exact:true});
+  await account.click();
+  const ownerDialog = page.getByRole("dialog", {name:"局域网访问账号"});
+  await ownerDialog.getByText("existing", {exact:true}).waitFor();
+  const ownerUser = ownerDialog.getByLabel("用户名");
+  const ownerPass = ownerDialog.getByLabel("账号密码");
+  const permission = ownerDialog.getByLabel("权限");
+  await ownerDialog.locator("li").getByText("访客：仅随机刷视频（强制清屏）", {exact:true}).waitFor();
+  assert.equal(await permission.locator("option[value=guest]").count(), 1);
+  await ownerUser.fill("fixture-owner");
+  await ownerPass.fill("synthetic-secret-2026");
+  await permission.selectOption("rate");
+  assert.equal(await page.evaluate(() => window.ownerSaves), 0);
+  await ownerDialog.getByRole("button", {name:"保存账号"}).click();
+  await ownerDialog.getByText("账号已保存。", {exact:true}).waitFor();
+  assert.equal(await ownerPass.inputValue(), "");
+  await ownerDialog.getByRole("button", {name:"编辑 fixture-owner"}).click();
+  assert.equal(await ownerUser.inputValue(), "fixture-owner");
+  assert.equal(await ownerPass.inputValue(), "");
+  assert.equal(await permission.inputValue(), "rate");
+  await permission.selectOption("trash");
+  await ownerDialog.getByRole("button", {name:"保存账号"}).click();
+  await ownerDialog.locator("li").getByText("可打 0–5 分", {exact:true}).waitFor();
+  await ownerDialog.getByRole("button", {name:"删除 fixture-owner"}).click();
+  await ownerDialog.getByRole("button", {name:"确认删除 fixture-owner"}).click();
+  await ownerDialog.getByText("账号已删除。", {exact:true}).waitFor();
+  assert.equal(await ownerDialog.getByText("fixture-owner", {exact:true}).count(), 0);
+  assert.equal(await page.evaluate(() => window.ownerSaves), 2);
+  await ownerDialog.getByRole("button", {name:"关闭弹窗"}).click();
+  assert.equal(await page.getByText("评分设备配对", {exact:true}).count(), 0);
   const autoStart = page.getByRole("checkbox", { name:"启动时自动开启局域网共享" });
   assert.equal(await autoStart.isChecked(), false);
   await autoStart.check();
@@ -115,7 +175,15 @@ try {
   assert.ok(Math.abs(gaps[0] - gaps[1]) < 1, "settings section gaps should use the same measured spacing");
   assert.deepEqual(await page.evaluate(() => window.lanActions),
     ["lan_share_quick_start", "lan_share_stop", "lan_share_quick_start"]);
-  console.log("PASS consistent settings spacing, pointer and keyboard hold, shortcut stop, and short-click fallback");
+  await page.goto("http://127.0.0.1:" + port + "/?desktop=1&trash=1");
+  await page.getByRole("dialog", {name:"设置视频垃圾库"}).waitFor();
+  await page.getByRole("button", {name:"稍后设置"}).click();
+  await page.getByRole("navigation").getByRole("button", {name:"媒体库", exact:true}).click();
+  await page.getByRole("button", {name:"垃圾库", exact:true}).click();
+  await page.getByRole("button", {name:"选择垃圾库文件夹"}).click();
+  await page.getByRole("button", {name:"恢复 合成弃用片段"}).click();
+  await page.getByText("垃圾库为空。", {exact:true}).waitFor();
+  console.log("PASS desktop settings spacing, shortcut and owner account; garbage-library prompt, configuration and restore");
 } finally {
   await browser?.close();
   await server.close();

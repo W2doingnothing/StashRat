@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 import stat
 from threading import Condition, Thread
+from time import monotonic
 
 from ..archive import comparable_path
 from ..images import read_image
@@ -27,6 +28,9 @@ _ACTIVE = frozenset(('running', 'paused', 'canceling'))
 _PARTIAL_SUFFIXES = frozenset(('.part', '.partial', '.joining', '.crdownload', '.tmp'))
 _THUMBNAIL_SIZE = (480, 480)
 _LARGE_IMAGE_SIZE = (1280, 1280)
+_BATCH_TTL = 5 * 60
+_BATCH_MAX_GROUPS = 500
+_BATCH_MAX_COPIES_PER_GROUP = 50
 
 
 class _Cancelled(Exception):
@@ -180,6 +184,7 @@ class DuplicateScan:
         self._gate = Condition()
         self._worker = None
         self._opened_paths = {}
+        self._batch = None
         self._hash_cache = OrderedDict()
         self._snapshot = self._empty('idle')
 
@@ -201,6 +206,7 @@ class DuplicateScan:
             if self._snapshot['state'] in _ACTIVE:
                 raise ValueError('已有重复文件扫描正在进行')
             self._opened_paths.clear()
+            self._batch = None
             self._snapshot = self._empty('running', ids)
             self._snapshot['phase'] = 'inventory'
             self._worker = Thread(target=self._run, args=(libraries,), name='duplicate-scan', daemon=True)
@@ -221,7 +227,9 @@ class DuplicateScan:
         return self._control(('paused',), 'running')
 
     def cancel(self, _request=None):
-        return self._control(('running', 'paused'), 'canceling')
+        with self._gate:
+            self._batch = None
+            return self._control(('running', 'paused'), 'canceling')
 
     def close(self):
         self.cancel()
@@ -426,7 +434,108 @@ class DuplicateScan:
             raise ValueError('请选择视频')
         return path, signature
 
+    def _has_incoming_links(self, paths):
+        if not paths:
+            return False
+        marks = ','.join('?' for _ in paths)
+        with self._store.lock:
+            return self._store.db.execute(
+                f'SELECT 1 FROM duplicate_links WHERE target_path IN ({marks}) LIMIT 1',
+                tuple(map(str, paths)),
+            ).fetchone() is not None
+
+    def _batch_choices(self, group, priority, roots):
+        copies = group['copies']
+        if not 2 <= len(copies) <= _BATCH_MAX_COPIES_PER_GROUP + 1:
+            return None
+        if (any(copy['external'] or len(copy['library_ids']) != 1 for copy in copies)
+                or len({copy['kind'] for copy in copies}) != 1 or copies[0]['kind'] == 'unknown'):
+            return None
+        ids = sorted({owner for copy in copies for owner in copy['library_ids']})
+        if any(owner not in roots for owner in ids):
+            return None
+        cross = len(ids) > 1
+        if cross and priority not in ids:
+            return None
+        try:
+            for copy in copies:
+                path, _ = self._copy_path(copy)
+                if not path.is_relative_to(roots[copy['library_ids'][0]]) or not _no_alias(path):
+                    return None
+        except ValueError:
+            return None
+        protected = [copy for copy in copies if not copy['recyclable']]
+        if len(protected) > 1:
+            return None
+        keepers = protected or copies
+        keepers = sorted((copy for copy in keepers if not cross or copy['library_ids'] == [priority]),
+                         key=lambda copy: (copy['path'].casefold(), copy['path']))
+        for keeper in keepers:
+            chosen = [copy for copy in copies if copy is not keeper]
+            paths = [copy['path'] for copy in chosen]
+            # A prior keeper may still serve cards in additional libraries.
+            # Such chains require the explicit single-group review, never batch.
+            if self._has_incoming_links(paths):
+                continue
+            keep_id = keeper['library_ids'][0]
+            row = dict(id=group['id'], paths=paths, keeper_path=keeper['path'], library_ids=ids,
+                       cross_library_ids=[owner for owner in ids if owner != keep_id],
+                       reclaimable_bytes=group['size_bytes'] * len(chosen), preselected=not cross)
+            return row, (keeper['id'], tuple(copy['id'] for copy in chosen),
+                         {owner:roots[owner] for owner in ids})
+        return None
+
+    def batch_plan(self, request):
+        with self._gate:
+            self._batch = None
+            if self._snapshot['state'] != 'completed':
+                raise ValueError('请先完成本次重复文件扫描')
+            priority = request.get('priority_library_id')
+            with self._libraries.lock:
+                roots = {row['id']:Path(row['path']) for row in self._libraries.items}
+            if priority is not None and (priority not in roots or priority not in self._snapshot['library_ids']):
+                raise ValueError('保留优先库必须在本次扫描范围内')
+            groups, trusted = [], {}
+            for group in self._snapshot['groups']:
+                if len(groups) >= _BATCH_MAX_GROUPS:
+                    break
+                if (choice := self._batch_choices(group, priority, roots)) is not None:
+                    row, operation = choice
+                    groups.append(row)
+                    trusted[row['id']] = operation
+            identifier = secrets.token_hex(24)
+            self._batch = (identifier, monotonic() + _BATCH_TTL, trusted)
+            return dict(plan_id=identifier, groups=groups, skipped=len(self._snapshot['groups']) - len(groups))
+
+    def batch_apply(self, request):
+        with self._gate:
+            batch = self._batch
+            if batch is None or batch[0] != request['plan_id'] or batch[1] <= monotonic():
+                raise ValueError('批量处理计划已失效，请重新生成')
+            ids = request['group_ids']
+            if not ids or len(ids) != len(set(ids)) or any(identifier not in batch[2] for identifier in ids):
+                raise ValueError('只能处理计划中选中的重复组')
+            self._batch = None
+            recycled = failed = skipped = 0
+            for identifier in ids:
+                keeper, chosen, roots = batch[2][identifier]
+                try:
+                    result = self._recycle(dict(group_id=identifier, copy_ids=chosen),
+                                           keeper_id=keeper, expected_roots=roots)
+                except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                    skipped += 1
+                    continue
+                recycled += result['recycled']
+                failed += result['failed']
+            return dict(report=deepcopy(self._snapshot), recycled=recycled, failed=failed, skipped=skipped)
+
     def recycle(self, request):
+        with self._gate:
+            self._batch = None
+            result = self._recycle(request)
+            return dict(report=deepcopy(self._snapshot), **result)
+
+    def _recycle(self, request, *, keeper_id=None, expected_roots=None):
         with self._gate:
             group = self._group(request['group_id'])
             selected = set(request['copy_ids'])
@@ -446,6 +555,9 @@ class DuplicateScan:
             targets = {self._copy_path(copy)[0]:copy for copy in chosen}
             paths = {Path(copy['path']) for copy in copies.values()}
             roots = {library['id']:Path(library['path']) for library in libraries}
+            if expected_roots is not None and (any(roots.get(owner) != root for owner, root in expected_roots.items())
+                                               or self._has_incoming_links(targets)):
+                raise ValueError('保留位置或已有的文件引用已变化，请重新生成计划')
             owners = defaultdict(list)
             for candidate in _inventory(self._store, libraries):
                 if candidate.path in paths:
@@ -459,12 +571,14 @@ class DuplicateScan:
 
             survivor = None
             for key, copy in copies.items():
-                if key in selected or copy['external'] or any(item['kind'] != copy['kind'] for item in chosen):
+                if ((keeper_id is not None and key != keeper_id) or key in selected or copy['external']
+                        or any(item['kind'] != copy['kind'] for item in chosen)):
                     continue
                 try:
                     path, signature = self._copy_path(copy)
                     root = next((roots[ref.library_id] for ref in owners[path]
-                                 if not ref.external and path.is_relative_to(roots[ref.library_id])), None)
+                                 if not ref.external and path.is_relative_to(roots[ref.library_id])
+                                 and (keeper_id is None or copy['library_ids'] == [ref.library_id])), None)
                     if root is not None and _no_alias(path) and _read_hash(path, signature, lambda: None) == group['sha256']:
                         survivor, survivor_root = copy, root
                         break
@@ -495,6 +609,8 @@ class DuplicateScan:
 
                     recycle_verified(path, group['size_bytes'], group['sha256'], guarded_recycle)
                 except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                    if keeper_id is not None:
+                        break
                     continue
                 removed.append(copy['id'])
                 self._opened_paths.pop(copy['path'], None)
@@ -507,7 +623,7 @@ class DuplicateScan:
             if group['physical_copies'] == 1 and not group['copies'][0]['alias_count']:
                 groups.remove(group)
             self._snapshot['reclaimable_bytes'] = sum(row['reclaimable_bytes'] for row in groups)
-            return dict(report=deepcopy(self._snapshot), recycled=len(removed), failed=len(chosen)-len(removed))
+            return dict(recycled=len(removed), failed=len(chosen)-len(removed))
 
     def open_folder(self, request):
         path = Path(request['path'])

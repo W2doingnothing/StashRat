@@ -366,7 +366,9 @@ class LocalCollection:
 
     def page(self, library, query, tags, untagged, offset, limit):
         filters, args = self.filters(query, tags, untagged)
-        base = ' FROM local_entries e JOIN local_memberships m ON m.entry=e.id WHERE m.library=?' + filters
+        base = """ FROM local_entries e JOIN local_memberships m ON m.entry=e.id WHERE m.library=?
+                  AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
+                   AND hidden.source='local' AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring'))""" + filters
         args = [library, *args]
         total = self.one('SELECT COUNT(*) n' + base, args)['n']
         limit = min(60, max(1, limit))

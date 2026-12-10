@@ -197,3 +197,11 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
   overflow: hidden;
 }
 .message-source { color: var(--muted); font-size: var(--message-source-size); }
+
+/* Rating controls are separate from the gesture stage. */
+#feed-ratings { display:flex; flex-wrap:wrap; justify-content:center; gap:var(--lan-shell-gap); }
+#feed-ratings button { min-width:var(--lan-feed-rating-touch-size); padding-inline:var(--lan-shell-gap); }
+#feed-ratings button[aria-pressed="true"] { color:var(--ground); background:var(--accent); border-color:var(--accent); }
+:root { --lan-feed-rating-touch-size:44px; }
+
+#feed.guest-feed.clean #feed-close { display:inline-block; }

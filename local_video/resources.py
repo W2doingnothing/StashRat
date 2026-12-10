@@ -30,12 +30,16 @@ class Resources:
     def _scope(self, outputs):
         paths=list(dict.fromkeys(str(Path(p).resolve()) for p in outputs))
         if not paths:return '0',[]
-        return "l.state='completed' AND l.output IN ("+','.join('?' for _ in paths)+')',paths
+        return "l.state='completed' AND ratings_hidden.model_location IS NULL AND l.output IN ("+','.join('?' for _ in paths)+')',paths
 
     def _base(self):
         return """ FROM model_locations l JOIN model_variants v ON v.id=l.variant_id
             JOIN model_media m ON m.id=v.media_id JOIN model_contents c ON c.id=m.content_id
-            JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id """
+            JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id
+            LEFT JOIN (SELECT st.model_location FROM telegram_saved st JOIN model_variants tv ON tv.id=st.variant
+                JOIN video_trash hidden ON hidden.library=st.library AND hidden.media_id=tv.media_id
+                WHERE hidden.source='telegram' AND hidden.phase IN ('active','expired','restoring','expiring')) ratings_hidden
+            ON ratings_hidden.model_location=l.id """
 
     @staticmethod
     def _cross_social(content, output):
@@ -75,6 +79,8 @@ class Resources:
         marks = ','.join('?' for _ in libraries)
         sql = f"""SELECT DISTINCT e.id,e.kind,e.added FROM local_entries e
             JOIN local_memberships lm ON lm.entry=e.id WHERE lm.library IN ({marks})
+            AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=lm.library
+              AND hidden.entry_id=e.id AND hidden.source='local' AND hidden.phase IN ('active','expired','restoring','expiring'))
             AND NOT EXISTS (SELECT 1 FROM telegram_saved ts JOIN model_locations ml ON ml.id=ts.model_location
                 WHERE ts.entry=e.id AND ml.state='completed' AND ts.library IN ({marks}))"""
         args = [*libraries, *libraries]

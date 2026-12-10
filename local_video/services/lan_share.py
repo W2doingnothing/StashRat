@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Isolated, opt-in media sharing. This server never imports the desktop bridge."""
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address, ip_network
@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from ..archive import original_path
 from ..images import read_image
 from ..local_import_files import read_page, selected_path
+from ..security import atomic_json
 from ..transfer import Paused
 from ..windows_thumbnail import windows_thumbnail
 from .lan_password import SavedShare, load_share_profile, make_verifier, password_digest, save_share_profile
@@ -45,10 +46,17 @@ ASSETS = CORE_ASSETS | HOME_SCREEN_ASSETS
 COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
+FEED_CANDIDATES_PER_LIBRARY = 96
 MAX_BROWSE_OFFSET = 1_000_000
 CARD_BODY_LIMIT = 4096
 HOURS = 12 * 3600
-API_ROUTES = frozenset(('/api/libraries','/api/library-cover','/api/items','/api/overview','/api/random-videos'))
+RATING_MAX_ACCOUNTS = 32
+RATING_ACCOUNT_FILE_LIMIT = 16 * 1024
+RATING_USERNAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}')
+RATING_PERMISSIONS = frozenset(('guest','view','rate','trash'))
+RATING_POST_ROUTE = '/api/rating'
+RATING_SESSION_ROUTE = '/api/rating-session'
+API_ROUTES = frozenset(('/api/libraries','/api/library-cover','/api/items','/api/overview','/api/random-videos',RATING_SESSION_ROUTE))
 MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})(/thumb)?')
 COMIC_ROUTE = re.compile(r'/comic/([a-f0-9]{48})(?:/(cover|[0-9]{1,5}))?')
 
@@ -94,6 +102,7 @@ class MediaAccess:
     key: str = ''
     added_at: float = 0
     content_id: int | None = None
+    feed: bool = False
 
     @property
     def public_id(self):
@@ -153,6 +162,15 @@ class ShareCatalog:
         self.store.catalog.ensure_ready()
         return self.store.resources.summary(list(selected.values()), libraries=selected, share_titles_only=True)
 
+    def describe_rating(self, library, access):
+        ratings = getattr(self.store, 'video_ratings', None)
+        return ratings.describe(library, *access.identity, content_id=access.content_id) if ratings is not None else {}
+
+    def set_rating(self, library, access, score, *, authorize=None):
+        ratings = getattr(self.store, 'video_ratings', None)
+        return ratings.set_score(library, *access.identity, score, content_id=access.content_id,
+                                 authorize=authorize) if ratings is not None else {}
+
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
 
@@ -162,7 +180,7 @@ class ShareCatalog:
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
         return self.store.resources.page([root], kind=kind, query=query, offset=offset,
-                                         limit=PAGE_SIZE, libraries={library:root},
+                                         limit=FEED_CANDIDATES_PER_LIBRARY if shuffle else PAGE_SIZE, libraries={library:root},
                                          share_titles_only=True, share_random=shuffle, share_cards=cards)
 
     def _playable_entry(self, library, entry, root):
@@ -399,10 +417,113 @@ BLOCKED_HTTP_PORTS = frozenset({
 })
 
 
+@dataclass(frozen=True)
+class RatingAccount:
+    username: str
+    permission: str
+    verifier: tuple
+
+
+class RatingAccounts:
+    def __init__(self, path):
+        self.path, self.lock = path, threading.RLock()
+        self.records = self._load() if path else {}
+
+    def _load(self):
+        try:
+            info = self.path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_size > RATING_ACCOUNT_FILE_LIMIT
+                    or getattr(info,'st_file_attributes',0) & getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0)):
+                return {}
+            with self.path.open('rb') as handle:
+                raw = handle.read(RATING_ACCOUNT_FILE_LIMIT+1)
+            if len(raw) > RATING_ACCOUNT_FILE_LIMIT:
+                return {}
+            data = json.loads(raw)
+            if (not isinstance(data, dict) or set(data) != {'version','accounts'}
+                    or data['version'] != 1 or not isinstance(data['accounts'], list)
+                    or len(data['accounts']) > RATING_MAX_ACCOUNTS):
+                return {}
+            records = {}
+            for row in data['accounts']:
+                if not isinstance(row,dict) or set(row) != {'username','permission','salt','digest'}:
+                    return {}
+                name,permission,salt,digest = (row[key] for key in ('username','permission','salt','digest'))
+                if (not isinstance(name,str) or not RATING_USERNAME.fullmatch(name) or name != name.casefold()
+                        or name in records or not isinstance(permission,str) or permission not in RATING_PERMISSIONS
+                        or not isinstance(salt,str) or not re.fullmatch('[0-9a-f]{32}',salt)
+                        or not isinstance(digest,str) or not re.fullmatch('[0-9a-f]{64}',digest)):
+                    return {}
+                records[name] = RatingAccount(name, permission, (bytes.fromhex(salt),bytes.fromhex(digest)))
+            return records
+        except (OSError, ValueError, RecursionError):
+            return {}
+
+    def _save(self, records):
+        if self.path:
+            data = {'version':1,'accounts':[
+                {'username':item.username, 'permission':item.permission,
+                 'salt':item.verifier[0].hex(), 'digest':item.verifier[1].hex()}
+                for item in records.values()]}
+            try:
+                atomic_json(self.path,data)
+            except OSError:
+                raise ValueError('无法保存局域网账号，请检查数据目录的写入权限') from None
+        self.records = records
+
+    @staticmethod
+    def normalize(value):
+        if not isinstance(value,str) or not RATING_USERNAME.fullmatch(value.strip()):
+            raise ValueError('用户名需为 1 至 32 位字母、数字、下划线、点或短横线')
+        return value.strip().casefold()
+
+    def get(self, name):
+        with self.lock:
+            return self.records.get(name)
+
+    def public(self):
+        with self.lock:
+            return [{'username':item.username,'permission':item.permission}
+                    for item in sorted(self.records.values(), key=lambda row:row.username)]
+
+    def save(self, payload, guest_verifier):
+        name = self.normalize(payload['username'])
+        permission, password = payload['permission'], payload.get('password')
+        if permission not in RATING_PERMISSIONS:
+            raise ValueError('请选择有效的局域网权限')
+        with self.lock:
+            old = self.records.get(name)
+            if password is None:
+                if old is None:
+                    raise ValueError('创建账号时必须设置密码')
+                verifier = old.verifier
+            else:
+                if not isinstance(password,str) or not 10 <= len(password) <= 128:
+                    raise ValueError('账号密码须为 10 至 128 个字符')
+                password.encode('utf-8')
+                if guest_verifier and hmac.compare_digest(password_digest(password,guest_verifier[0]),guest_verifier[1]):
+                    raise ValueError('账号密码不能和游客共享密码相同')
+                verifier = make_verifier(password)
+            if old is None and len(self.records) >= RATING_MAX_ACCOUNTS:
+                raise ValueError('局域网账号数量已达上限')
+            self._save({**self.records,name:RatingAccount(name,permission,verifier)})
+            return self.public()
+
+    def delete(self, payload):
+        name = self.normalize(payload['username'])
+        with self.lock:
+            if name not in self.records:
+                raise ValueError('找不到此局域网账号')
+            self._save({key:item for key,item in self.records.items() if key != name})
+            return self.public()
+
+
 class LanShare:
     def __init__(self, catalog, addresses=local_addresses, password_path=None):
         self.catalog, self.addresses = catalog, addresses
         self.password_path = password_path
+        self.accounts = RatingAccounts(Path(password_path).with_name('lan-share-rating-accounts.json')
+                                       if password_path else None)
         self.web_bundle = load_web_bundle()
         self.server = None
 
@@ -469,7 +590,7 @@ class LanShare:
         if port in BLOCKED_HTTP_PORTS:
             raise ValueError('此端口受浏览器限制，请选择其他端口，例如 8080')
         try:
-            server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle)
+            server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle, self.accounts)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
         worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.1},
@@ -489,6 +610,16 @@ class LanShare:
         self.server = server
         return self.status()
 
+    def rating_accounts(self, _=None):
+        return self.accounts.public()
+
+    def save_rating_account(self, request):
+        verifier = self.server and (self.server.salt,self.server.password_hash) or self._profile()[0]
+        return self.accounts.save(request,verifier)
+
+    def delete_rating_account(self, request):
+        return self.accounts.delete(request)
+
     @staticmethod
     def _close_server(server):
         server.stopping.set()
@@ -506,13 +637,14 @@ class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, catalog, address, port, selected, verifier, web_bundle):
+    def __init__(self, catalog, address, port, selected, verifier, web_bundle, accounts):
         self.web_bundle = web_bundle
         self.catalog, self.selected = catalog, selected
         self.slots = threading.BoundedSemaphore(16)
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.sessions, self.attempts = OrderedDict(), OrderedDict()
+        self.accounts = accounts
         self.salt, self.password_hash = verifier
         # Host and Origin are pinned to this specific bound IPv4 endpoint.
         super().__init__((address, port), ShareHandler)
@@ -540,7 +672,7 @@ class ShareServer(ThreadingHTTPServer):
         finally:
             self.slots.release()
 
-    def login(self, peer, password):
+    def login(self, peer, password, username=None):
         now = time.monotonic()
         with self.lock:
             recent = [stamp for stamp in self.attempts.get(peer, []) if now-stamp < 30]
@@ -550,24 +682,49 @@ class ShareServer(ThreadingHTTPServer):
             self.attempts.move_to_end(peer)
             while len(self.attempts) > 256:
                 self.attempts.popitem(last=False)
-        if not hmac.compare_digest(password_digest(password, self.salt), self.password_hash):
+        account = self.accounts.get(username) if username else None
+        salt,digest = account.verifier if account else (self.salt,self.password_hash)
+        verified = hmac.compare_digest(password_digest(password,salt),digest)
+        if not verified or username and account is None:
             return None, 401
         token = secrets.token_hex(32)
         with self.lock:
             while len(self.sessions) >= 16:
                 self.sessions.popitem(last=False)
-            self.sessions[token] = (now + HOURS, peer, OrderedDict())
+            self.sessions[token] = (now + HOURS, peer, OrderedDict(), account)
         return token, 204
+
+    def _session(self, token, peer):
+        if self.stopping.is_set():
+            return None
+        entry = self.sessions.get(token)
+        if entry and (entry[0] <= time.monotonic()
+                      or entry[3] is not None and self.accounts.get(entry[3].username) is not entry[3]):
+            self.sessions.pop(token)
+            return None
+        if entry and entry[1] == peer:
+            return entry
+        return None
 
     def session(self, token, peer):
         with self.lock:
-            entry = self.sessions.get(token)
-            if entry and entry[0] <= time.monotonic():
-                self.sessions.pop(token)
-                return None
-            if entry and entry[1] == peer:
-                return entry[2]
-        return None
+            entry = self._session(token, peer)
+            return entry[2] if entry is not None else None
+
+    def forget(self, token):
+        with self.lock:
+            self.sessions.pop(token, None)
+
+    def authorization(self, token, peer):
+        with self.lock:
+            entry = self._session(token, peer)
+            if entry is None:
+                return None, 'view'
+            account = entry[3]
+            return entry[2], account.permission if account is not None else 'view'
+
+    def rating_permission(self, token, peer):
+        return self.authorization(token, peer)[1]
 
 
 class ShareHandler(BaseHTTPRequestHandler):
@@ -612,28 +769,89 @@ class ShareHandler(BaseHTTPRequestHandler):
         if not self._valid_host() or self.headers.get_all('Origin') != [self.server.origin]:
             return self.reply(403)
         if self.path == '/api/logout':
-            with self.server.lock:
-                self.server.sessions.pop(self._token(), None)
+            self.server.forget(self._token())
             return self.reply(204, extra={'Set-Cookie': f'{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict'})
-        if self.path != '/api/login':
+        if self.path not in ('/api/login', RATING_POST_ROUTE):
             return self.reply(404)
         try:
             size = int(self.headers.get('Content-Length','0'))
             if not 0 < size <= 2048 or self.headers.get_content_type() != 'application/json':
                 raise ValueError
             payload = json.loads(self.rfile.read(size))
-            password = payload.get('password') if isinstance(payload, dict) else None
-            if not isinstance(password,str) or not 1 <= len(password) <= 128:
+            if not isinstance(payload, dict):
+                raise ValueError
+            if self.path != '/api/login':
+                return self.post_rating(payload)
+            password = payload.get('password')
+            supplied_name = payload.get('username','')
+            username = self.server.accounts.normalize(supplied_name) if supplied_name else None
+            if not isinstance(supplied_name,str) or not isinstance(password,str) or not 1 <= len(password) <= 128:
                 raise ValueError
             password.encode('utf-8')
         except (ValueError, OSError):
             return self.reply(400)
-        token, status = self.server.login(self.client_address[0], password)
+        token, status = self.server.login(self.client_address[0], password, username)
         if not token:
             return self.reply(status)
-        with self.server.lock:
-            self.server.sessions.pop(self._token(), None)
+        self.server.forget(self._token())
         self.reply(204, extra={'Set-Cookie': f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict'})
+
+    def post_rating(self, payload):
+        token, peer = self._token(), self.client_address[0]
+        grants,permission = self.server.authorization(token, peer)
+        if grants is None:
+            return self.reply(401)
+        ticket = payload.get('ticket')
+        writing = 'score' in payload
+        if permission == 'guest':
+            return self.reply(403)
+        score = payload.get('score')
+        if writing and (permission in ('view','guest') or type(score) is int and score == 0 and permission != 'trash'):
+            return self.reply(403)
+        if (not isinstance(ticket, str) or not re.fullmatch('[a-f0-9]{48}', ticket)
+                or writing and (type(score) is not int or not 0 <= score <= 5)):
+            return self.reply(400)
+        with self.server.lock:
+            grant = grants.get(ticket)
+        if not grant or not grant[1].feed or grant[1].kind != 'video':
+            return self.reply(404)
+        library, access = grant
+        root = self.server.selected.get(library)
+        catalog = self.server.catalog
+        try:
+            if root is None or not self.grant_visible(library, access, root):
+                return self.reply(404)
+            available = catalog.file(library, access, root)
+            if writing and not available:
+                return self.reply(404)
+            current = self.rating_description(library, access)
+            # Authorize immediately before the action, but do not hold the
+            # LAN lock across the desktop storage guard (stop/revoke may be
+            # called by the desktop while its own lock is held).
+            permission = self.server.rating_permission(token, peer)
+            allowed = permission in ('rate','trash') and (score != 0 or permission == 'trash')
+            if writing and allowed and current and current.get('rating') != 0:
+                def authorize():
+                    live = self.server.rating_permission(token, peer)
+                    return live in ('rate','trash') and (score != 0 or live == 'trash')
+                if isinstance(catalog, ShareCatalog):
+                    current = catalog.set_rating(library, access, score, authorize=authorize)
+                else:
+                    current = catalog.set_rating(library, access, score)
+        except PermissionError:
+            return self.reply(403)
+        except (OSError, ValueError, KeyError):
+            return self.reply(404)
+        if not writing:
+            status = {'permission':permission, 'excluded':not available or current.get('rating') == 0}
+            if allowed and current:
+                status['rating'] = current.get('rating')
+            return self.json_reply(200, status)
+        if not allowed:
+            return self.reply(403)
+        if not current or current.get('rating') == 0 and score != 0:
+            return self.reply(404)
+        return self.json_reply(200, {'rating':current.get('rating')})
 
     def do_HEAD(self):
         self.do_GET()
@@ -660,9 +878,13 @@ class ShareHandler(BaseHTTPRequestHandler):
         comic = COMIC_ROUTE.fullmatch(parts.path)
         if parts.path not in API_ROUTES and not media and not comic:
             return self.reply(404)
-        grants = self.server.session(self._token(), self.client_address[0])
+        grants,permission = self.server.authorization(self._token(), self.client_address[0])
         if grants is None:
             return self.reply(401)
+        if parts.path == RATING_SESSION_ROUTE:
+            return self.json_reply(200, {'permission':permission})
+        if permission == 'guest' and parts.path != '/api/random-videos' and not (media and not media.group(2)):
+            return self.reply(403)
         catalog = self.server.catalog
         active = {lib['id']:lib for lib in catalog.libraries()
                   if lib['id'] in self.server.selected and lib.get('root') == self.server.selected[lib['id']]}
@@ -715,7 +937,8 @@ class ShareHandler(BaseHTTPRequestHandler):
                 params = parse_qs(parts.query,max_num_fields=64)
             except ValueError:
                 return self.reply(400)
-            excluded = set(params.get('exclude',[]))
+            recent_ids = params.get('exclude',[])
+            excluded = set(recent_ids)
             batch = []
             for key, lib in active.items():
                 try:
@@ -724,11 +947,46 @@ class ShareHandler(BaseHTTPRequestHandler):
                     else:  # Minimal in-memory catalogs in tests.
                         entries,_,_ = catalog.page(key,'video','',0,lib.get('root'))
                     batch.extend((key, item) for item in entries
-                                 if item.kind == 'video' and item.public_id not in excluded)
+                                 if item.kind == 'video')
                 except (ValueError, OSError):
                     continue
-            random.shuffle(batch)
-            return self.json_reply(200,{'items':self.grant_items(grants,self.dedup(batch)[:12])})
+            from ..video_ratings import weighted_order
+            candidates = []
+            for key, item in self.dedup(batch):
+                data = self.rating_description(key, item)
+                if data.get('rating') != 0:
+                    candidates.append((key, replace(item, feed=True), data))
+            if any(candidate[2].get('rating') is not None for candidate in candidates):
+                # A complete in-order sweep would give a 1 and a 5 identical
+                # long-run frequency in a tiny library. Draw again each time;
+                # softly discount the two latest videos instead of banning them.
+                def feed_weight(candidate):
+                    score = candidate[2].get('rating')
+                    weight = 2 if score is None else score
+                    item_id = candidate[1].public_id
+                    if recent_ids and item_id == recent_ids[-1]:
+                        return weight * .55
+                    if len(recent_ids)>1 and item_id == recent_ids[-2]:
+                        return weight * .8
+                    return weight
+                selected = weighted_order(candidates, feed_weight, random)[:1]
+            else:
+                selected = weighted_order((c for c in candidates if c[1].public_id not in excluded),
+                                          lambda candidate: candidate[2].get('rating'), random)[:12]
+            items = self.grant_items(grants, ((key, item) for key, item, _ in selected))
+            if not self.session_active(grants):
+                return self.reply(401)
+            if permission in ('rate','trash'):
+                ratings = {item.public_id:data.get('rating') for _, item, data in selected if data}
+                for item in items:
+                    if item['id'] in ratings:
+                        item['rating'] = ratings[item['id']]
+            if permission == 'guest':
+                for item in items:
+                    item.pop('cover',None)
+                    item['title'] = '视频'
+            return self.json_reply(200,{'items':items, 'permission':permission,
+                                        'rating_checks':hasattr(catalog,'describe_rating')})
         if parts.path == '/api/items':
             try:
                 params = parse_qs(parts.query,max_num_fields=10)
@@ -776,8 +1034,11 @@ class ShareHandler(BaseHTTPRequestHandler):
             grant = grants.get(ticket)
         if not grant or grant[0] not in active or (grant[1].kind == 'comic') != bool(comic):
             return self.reply(404)
+        if permission == 'guest' and not grant[1].feed:
+            return self.reply(403)
         root = self.server.selected[grant[0]]
-        if not self.grant_visible(*grant, root):
+        if not self.grant_visible(*grant, root) or (grant[1].kind == 'video'
+                and self.rating_description(*grant).get('rating') == 0):
             return self.reply(404)
         if comic:
             return self.serve_comic(grant, root, ticket, comic.group(2), grants)
@@ -792,6 +1053,15 @@ class ShareHandler(BaseHTTPRequestHandler):
         if not file:
             return self.reply(404)
         self.stream(*file, grants, grant=grant)
+
+    def rating_description(self, library, access):
+        catalog = self.server.catalog
+        if not hasattr(catalog, 'describe_rating'):
+            return {}
+        try:
+            return catalog.describe_rating(library, access) or {}
+        except (OSError, ValueError, KeyError):
+            return {}
 
     @staticmethod
     def dedup(entries):
@@ -813,7 +1083,8 @@ class ShareHandler(BaseHTTPRequestHandler):
         # Read visibility outside the session lock. Never mint a usable ticket
         # for a card recycled between catalog projection and serialization.
         available = [(library, access) for library, access in entries
-                     if self.grant_visible(library, access, self.server.selected[library])]
+                     if self.grant_visible(library, access, self.server.selected[library])
+                     and (access.kind != 'video' or self.rating_description(library, access).get('rating') != 0)]
         with self.server.lock:
             for library, access in available:
                 ticket = secrets.token_hex(24)

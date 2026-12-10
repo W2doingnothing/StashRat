@@ -101,3 +101,21 @@
 @media (max-width: 650px) {
   .duplicate-result-heading { align-items: flex-start; flex-wrap: wrap; }
 }
+
+.duplicate-batch-field, .duplicate-batch-choice {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.duplicate-batch-field select { max-width: 100%; }
+.duplicate-batch-list .duplicate-batch-warning { color: var(--danger-text); }
+.duplicate-batch-paths {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+}
+.duplicate-batch-paths dt { color: var(--muted); }
+.duplicate-batch-paths dd { margin: 0; overflow-wrap: anywhere; }
+.duplicate-batch-paths ul { margin: 0; padding: 0; list-style: none; }

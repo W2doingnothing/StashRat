@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+
+const origin = "http://127.0.0.1:31785";
+const lan = new URL("../public/lan/", import.meta.url);
+const assets = {"/":["index.html","text/html; charset=utf-8"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
+const channel = process.env.STASHRAT_PLAYWRIGHT_CHANNEL ?? "msedge";
+const browser = await chromium.launch({channel:channel==="bundled"?undefined:channel,headless:true});
+try {
+  let signedIn=false, permission="view";
+  const attempts=[];
+  const catalog=new Map([["one",3],["two",null],["three",null]]);
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
+  page.setDefaultTimeout(5000);
+  await page.route(origin+"/**",async route=>{
+    const {pathname}=new URL(route.request().url());
+    if(assets[pathname]){
+      const [file,contentType]=assets[pathname];
+      return route.fulfill({body:await readFile(new URL(file,lan)),contentType});
+    }
+    if(pathname==="/api/login"){
+      signedIn=true;
+      permission={desktop:"trash",friend:"rate",restricted:"guest"}[route.request().postDataJSON().username]||"view";
+      return route.fulfill({status:204});
+    }
+    if(pathname==="/api/logout"){signedIn=false;return route.fulfill({status:204});}
+    if(!signedIn)return route.fulfill({status:401});
+    if(pathname==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});
+    if(pathname==="/api/rating-session")return route.fulfill({json:{permission}});
+    if(pathname==="/api/random-videos"){
+      return route.fulfill({json:{permission,rating_checks:true,items:[...catalog].filter(([,rating])=>rating!==0)
+        .map(([id,rating])=>({id,title:id,kind:"video",url:"/media/"+id,...(["rate","trash"].includes(permission)?{rating}:{})}))}});
+    }
+    if(pathname==="/api/rating"){
+      const {ticket,score}=route.request().postDataJSON();
+      if(score!==undefined){
+        attempts.push({ticket,score});
+        if(!["rate","trash"].includes(permission)||score===0&&permission!=="trash")return route.fulfill({status:403});
+        catalog.set(ticket,score);
+        return route.fulfill({json:{rating:score}});
+      }
+      const rating=catalog.get(ticket);
+      return route.fulfill({json:{permission,excluded:rating===0,...(["rate","trash"].includes(permission)?{rating}:{})}});
+    }
+    return route.fulfill({status:404});
+  });
+  await page.goto(origin);
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#open-feed").tap();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/one");
+  assert.equal(await page.locator("#feed-ratings").isVisible(),false);
+  await page.locator("#feed-close").tap();
+  await page.locator("#logout").tap();
+  await page.locator("#username").fill("desktop");
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#open-feed").tap();
+  await page.locator('#feed-ratings [data-score="3"][aria-pressed="true"]').waitFor();
+  await page.locator('#feed-ratings [data-score="5"]').tap();
+  await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
+  await page.locator("#feed-next").tap();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/two");
+  await page.locator("#feed-prev").tap();
+  await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
+  catalog.set("two",0);  // Another owner device removed a video already in this queue.
+  await page.locator("#feed-next").tap();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+  await page.locator("#feed-prev").tap(); // The skipped video has been removed from history too.
+  await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
+  await page.locator('#feed-ratings [data-score="0"]').tap();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+  assert.deepEqual(attempts,[{ticket:"one",score:5},{ticket:"one",score:0}]);
+  permission='view';
+  await page.locator('#feed-ratings [data-score="4"]').tap();
+  await page.locator("#feed-ratings").waitFor({state:"hidden"});
+  assert.equal(catalog.get("three"),null);
+  await page.locator("#feed-close").tap();
+  await page.locator("#logout").tap();
+  await page.locator("#username").fill("friend");
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#open-feed").tap();
+  await page.locator('#feed-ratings [data-score="5"]').waitFor();
+  assert.equal(await page.locator('#feed-ratings [data-score="0"]').isVisible(),false);
+  await page.locator("#feed-close").tap();
+  await page.locator("#logout").tap();
+  await page.locator("#username").fill("restricted");
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#feed.guest-feed.clean").waitFor();
+  assert.equal(await page.locator("#feed-clean-toggle").isVisible(),false);
+  assert.equal(await page.locator("#feed-ratings").isVisible(),false);
+  await page.locator("#feed-close").tap();
+  await page.locator("#guest-home").waitFor();
+  assert.equal(await page.locator("#overview").isVisible(),false);
+  assert.equal(await page.locator("#gallery").isVisible(),false);
+  console.log("LAN account permissions, persisted scores, stale queue exclusion and restricted clean feed passed");
+} finally {
+  await browser.close();
+}

@@ -66,6 +66,8 @@ class RandomFeedBridge:
             item = self._feed.step(request['direction'])
             if request['direction'] != 'current':
                 self._revoke()
+            if item is None:
+                return None
             return {**item, 'privacy': self._privacy or bool(self._audio and self._audio.playback_audio()['private'])}
         if action == 'random_feed_play':
             ticket = self._feed.play(request['revision'], lambda candidate: self._playback.issue(candidate, self._url))
@@ -73,6 +75,12 @@ class RandomFeedBridge:
             self._token = ticket['token']
             audio = self._audio.playback_audio() if self._audio else {}
             return {**ticket, **audio, 'private': self._privacy or bool(audio.get('private'))}
+        if action == 'random_feed_rate':
+            if request['score']==0:
+                self._revoke()
+            return self._feed.rate(request['revision'],request['score'])
+        if action == 'random_feed_restore':
+            return self._feed.restore(request['id'])
         if action == 'video_volume':
             return bool(self._audio and not self._privacy and self._audio.save_playback_volume(request['volume']))
         if request['token'] == self._token:

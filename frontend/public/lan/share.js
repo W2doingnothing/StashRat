@@ -7,7 +7,8 @@ function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
 function locked(){
-  revision++; signedIn=false; resetPagination();
+  revision++; signedIn=false; guestMode=false; $('guest-home').hidden=true;resetPagination();
+  setRatingPermission('view');
   grid.replaceChildren(); library.replaceChildren();
   $('search').value='';$('kind').value='all';$('pages').hidden=true;$('retry-list').hidden=true;
   $('libraries').replaceChildren();overview.hidden=true;
@@ -153,6 +154,17 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
   finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
 }
 async function begin(){
+  const access=await fetch('/api/rating-session',{cache:'no-store'});
+  if(access.ok){
+    const {permission}=await access.json();
+    if(permission==='guest'){
+      guestMode=true;signedIn=true;gate.hidden=true;gallery.hidden=true;overview.hidden=true;
+      $('logout').hidden=false;$('guest-home').hidden=false;
+      openFeed();
+      return;
+    }
+  }
+  guestMode=false;$('guest-home').hidden=true;
   const r=await request('/api/libraries?view=cards');
   if(!r.ok)throw Error('无法读取共享的媒体库。');
   const libs=await r.json();
@@ -163,7 +175,8 @@ $('login').onsubmit=async e=>{
   e.preventDefault();
   const b=e.currentTarget.querySelector('button');b.disabled=true;
   try{
-    const r=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});
+    const username=$('username').value.trim();
+    const r=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(username?{username}:{}),password:$('password').value})});
     if(!r.ok)throw Error(r.status===429?'尝试次数过多，稍等半分钟再试。':'无法登录，请核对访问密码。');
     $('password').value='';await begin();
   }catch(e){message(e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message);}
@@ -182,7 +195,7 @@ viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
 const overview=$('overview'), feed=$('feed'), video=$('feed-video'), comic=$('comic');
 const feedStage=$('feed-stage'), seek=$('feed-seek'), comicStage=$('comic-stage');
-let signedIn=false;
+let signedIn=false, guestMode=false;
 const countFormat=new Intl.NumberFormat('zh-CN');
 function formatError(e){
   return e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message;
@@ -247,6 +260,87 @@ function renderLibraries(libs){
 $('back-to-libraries').onclick=()=>showHome(true);
 
 let playlist=[], current=-1, busyFeed=false, feedGeneration=0, muted=true;
+let ratingPermission='view', ratingBusy=false, ratingChecks=false, ratingRevision=0;
+const ratingButtons=[...$('feed-ratings').querySelectorAll('button')];
+const ratingTicket=item=>item.url.split('/').at(-1);
+function postRating(url, payload){
+  return request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+}
+function setRatingPermission(permission){
+  ratingPermission=permission==='trash'||permission==='rate'?permission:'view';
+  updateRatingButtons();
+}
+function updateRatingButtons(){
+  const item=playlist[current];
+  $('feed-ratings').hidden=ratingPermission==='view'||!item||!Object.hasOwn(item,'rating');
+  for(const button of ratingButtons){
+    button.hidden=Number(button.dataset.score)===0&&ratingPermission!=='trash';
+    button.disabled=busyFeed||moving||ratingBusy;
+    button.setAttribute('aria-pressed',String(item?.rating===Number(button.dataset.score)));
+  }
+}
+function discardRatedVideo(item){
+  const originalIndex=current;
+  playlist=playlist.filter(entry=>entry.id!==item.id);
+  video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
+  if(playlist[originalIndex]){current=originalIndex;playCurrent();return;}
+  playlist=[];current=-1;
+  $('feed-title').textContent='';syncVideo();
+  if(!busyFeed&&!moving)void stepFeed(1);
+}
+async function refreshRating(item){
+  if(!ratingChecks||guestMode)return false;
+  const generation=feedGeneration, revision=ratingRevision;
+  const stillCurrent=()=>feed.open&&generation===feedGeneration&&item===playlist[current]&&revision===ratingRevision;
+  try{
+    const r=await postRating('/api/rating',{ticket:ratingTicket(item)});
+    if(!stillCurrent())return false;
+    if(r.status===404){discardRatedVideo(item);return true;}
+    if(!r.ok)return false;
+    const data=await r.json();
+    if(!stillCurrent())return false;
+    if(Object.hasOwn(data,'rating'))item.rating=data.rating;
+    setRatingPermission(data.permission);
+    if(data.excluded){discardRatedVideo(item);return true;}
+    return false;
+  }catch{return false;}
+}
+$('feed-ratings').onclick=async event=>{
+  const button=event.target.closest('button[data-score]');
+  const item=playlist[current];
+  if(!button||!item||ratingPermission==='view'||ratingBusy||moving||busyFeed)return;
+  clearFeedTaps();
+  const score=Number(button.dataset.score), generation=feedGeneration;
+  const resumeAt=video.currentTime, wasPlaying=!video.paused;
+  if(score===0)releasePreview(video);
+  ratingRevision++;ratingBusy=true;syncVideo();
+  let discarded=false;
+  try{
+    const r=await postRating('/api/rating',{ticket:ratingTicket(item),score});
+    if(generation!==feedGeneration)return;
+    if(r.status===403){setRatingPermission('view');throw Error('账号权限已变更，请重新登录。');}
+    if(!r.ok)throw Error(score===0?'没能移入垃圾库，请检查电脑端的垃圾库设置。':'这条视频暂时无法评分，请切换视频后再试。');
+    const data=await r.json();
+    if(generation!==feedGeneration)return;
+    for(const entry of playlist)if(entry.id===item.id)entry.rating=data.rating;
+    discarded=data.rating===0;
+  }catch(e){if(generation===feedGeneration)feedStatus(formatError(e));}
+  finally{
+    if(generation===feedGeneration){
+      ratingBusy=false;
+      if(discarded)discardRatedVideo(item);
+      else if(score===0&&item===playlist[current]){
+        video.addEventListener('loadedmetadata',()=>{
+          if(feed.open&&item===playlist[current]&&generation===feedGeneration&&Number.isFinite(resumeAt))
+            video.currentTime=Math.min(resumeAt,video.duration);
+        },{once:true});
+        video.src=item.url;
+        if(wasPlaying)void video.play().catch(()=>{});
+        syncVideo();
+      }else syncVideo();
+    }
+  }
+};
 const seen=new Set();
 const feedStatus=text=>{ $('feed-notice').textContent=text; };
 function syncVideo(){
@@ -258,15 +352,21 @@ function syncVideo(){
   seek.disabled=!Number.isFinite(video.duration)||video.duration<=0||!video.seekable.length;
   if(finger?.axis!=='seek')seek.value=seek.disabled?'0':String(Math.round(video.currentTime/video.duration*1000));
 }
-function playCurrent(){
+async function playCurrent(){
   const item=playlist[current];
   if(!item)return;
+  const generation=feedGeneration;
   $('feed-title').textContent=item.title;
   feedStatus('');
+  if(ratingChecks){
+    video.pause();
+    if(await refreshRating(item))return;
+    if(!feed.open||generation!==feedGeneration||playlist[current]!==item)return;
+  }
   video.muted=muted;
   video.poster=item.cover||'';
   video.src=item.url;
-  seen.add(item.id);
+  seen.delete(item.id);seen.add(item.id);
   video.play().catch(e=>{
     if(feed.open&&e.name==='NotAllowedError'&&video.currentSrc.endsWith(item.url))feedStatus('点一下播放');
   });
@@ -277,10 +377,13 @@ async function fetchBatch(exclude){
   for(const id of exclude)params.append('exclude',id);
   const r=await request('/api/random-videos'+(params.size?'?'+params:''));
   if(!r.ok)throw Error('无法获取随机视频。');
-  return (await r.json()).items;
+  const data=await r.json();
+  ratingChecks=data.rating_checks===true;
+  if(typeof data.permission==='string')setRatingPermission(data.permission);
+  return data.items;
 }
 async function stepFeed(direction){
-  if(!feed.open||busyFeed||moving||current+direction<0)return;
+  if(!feed.open||busyFeed||moving||ratingBusy||current+direction<0)return;
   clearFeedTaps();
   const target=current+direction;
   if(target<playlist.length){await slideFeed(direction,()=>{current=target;playCurrent();});return;}
@@ -319,13 +422,18 @@ async function stepFeed(direction){
     if(generation===feedGeneration){busyFeed=false;syncVideo();}
   }
 }
-$('open-feed').onclick=()=>{
-  feedGeneration++;playlist=[];current=-1;busyFeed=false;seen.clear();
-  $('feed-title').textContent='';setCleanFeed(false);syncVideo();feed.showModal();
+function openFeed(){
+  feedGeneration++;playlist=[];current=-1;busyFeed=false;ratingBusy=false;seen.clear();
+  feed.classList.toggle('guest-feed',guestMode);
+  $('feed-clean-toggle').hidden=guestMode;
+  $('feed-title').textContent='';setCleanFeed(guestMode);syncVideo();feed.showModal();
   void stepFeed(1);
-};
+}
+$('open-feed').onclick=openFeed;
+$('guest-open-feed').onclick=openFeed;
 $('feed-close').onclick=()=>feed.close();
 function setCleanFeed(clean){
+  clean=guestMode||clean;
   feed.classList.toggle('clean',clean);
   $('feed-clean-toggle').textContent=clean?'恢复界面':'清屏';
   $('feed-clean-toggle').setAttribute('aria-pressed',String(clean));
@@ -333,7 +441,7 @@ function setCleanFeed(clean){
 $('feed-clean-toggle').onclick=()=>setCleanFeed(!feed.classList.contains('clean'));
 feed.addEventListener('close',()=>{
   clearFeedTaps();
-  feedGeneration++;busyFeed=false;moving=false;finger=null;delete feedStage.dataset.gesture;
+  feedGeneration++;busyFeed=false;ratingBusy=false;moving=false;finger=null;delete feedStage.dataset.gesture;
   fingerFeedback.hidden=true;activeAnimations.forEach(track=>track.cancel());activeAnimations.clear();clearDrag();
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
 });
@@ -385,8 +493,9 @@ const activeAnimations=new Set();
 
 function updateControls(){
   for(const action of ['feed-prev','feed-next']){
-    $(action).disabled=moving||busyFeed||(action==='feed-prev'&&current<=0);
+    $(action).disabled=moving||busyFeed||ratingBusy||(action==='feed-prev'&&current<=0);
   }
+  updateRatingButtons();
 }
 function maxSeek(){
   return Number.isFinite(video.duration)&&video.duration>0&&video.seekable.length?video.duration:0;

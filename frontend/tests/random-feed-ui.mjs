@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 
-const files = new URL("../../local_video/web/", import.meta.url);
+const files = process.env.STASHRAT_TEST_WEB_ROOT
+  ? pathToFileURL(process.env.STASHRAT_TEST_WEB_ROOT + sep)
+  : new URL("../../local_video/web/", import.meta.url);
 let clip;
 const fetched = [];
 const server = createServer((request, response) => {
@@ -43,16 +47,36 @@ try {
     const params = new URLSearchParams(location.search);
     const broken = params.has("broken");
     const skip = params.has("skip");
-    const privacy = !broken && !skip;
+    const ratings = params.has("ratings");
+    const marks = [null, null];
+    const privacy = !broken && !skip && !ratings;
     const count = privacy ? 3 : 2;
     const calls = (window.feedCalls = []);
     window.pywebview = { api: { async call(action, payload) {
       calls.push({ action, payload });
       const ok = (data) => ({ ok: true, data });
+      if (action === "random_feed_rate") {
+        if (payload.revision !== String(revision)) throw Error("stale rating revision");
+        if (payload.score === 0 && document.querySelector(".random-feed-stage video")) {
+          throw Error("test expected the video element to be released before the trash request");
+        }
+        if (payload.score === 0 && window.failFixtureTrash) {
+          window.failFixtureTrash = false;
+          return {ok:false, error:"文件仍在使用"};
+        }
+        marks[index] = payload.score;
+        return ok({ rating: payload.score, trash_id: payload.score === 0 ? String(index) : undefined });
+      }
+      if (action === "random_feed_restore") {
+        marks[Number(payload.id)] = null;
+        return ok(true);
+      }
       if (action === "random_feed_step") {
         if (payload.direction === "next") index = (index + 1) % count;
         if (payload.direction === "previous") index = Math.max(0, index - 1);
-        return ok({ revision: String(++revision), index, count, canPrevious: index > 0, privacy,
+        if (ratings && marks.every(mark => mark === 0)) return ok(null);
+        if (ratings && marks[index] === 0) index = 1-index;
+        return ok({ revision: String(++revision), index, count, canPrevious: index > 0, privacy, rating:marks[index],
           title: ["竖屏样本", "第二个样本", "第三个样本"][index], library: "合成媒体库" });
       }
       if (action === "random_feed_play") {
@@ -153,8 +177,37 @@ try {
   assert.equal((await calls("random_feed_play")).length, 2);
   assert.equal((await calls("video_close")).length, 2);
   assert.equal(await video.count(), 0);
+
+  await page.goto(origin + "/?desktop=1&view=random-feed&ratings=1");
+  await playing();
+  const five = page.getByRole("button", { name:"5 分", exact:true });
+  assert.equal(await five.getAttribute("aria-pressed"), "false");
+  await five.click();
+  await page.waitForFunction(() => document.querySelector('button[aria-label="5 分"]')?.getAttribute("aria-pressed") === "true");
+  await page.getByRole("button", { name:"下一个视频" }).click();
+  await page.getByText("第二个样本", {exact:true}).waitFor();
+  await page.getByRole("button", { name:"上一个视频" }).click();
+  await page.getByText("竖屏样本", {exact:true}).waitFor();
+  assert.equal(await five.getAttribute("aria-pressed"), "true");
+  const trashNext = async () => {
+    await page.getByRole("button", { name:"0 分：移入垃圾库" }).click();
+    await page.getByRole("button", { name:"移入垃圾库", exact:true }).click();
+  };
+  await page.evaluate(() => { window.failFixtureTrash = true; });
+  await trashNext();
+  await page.getByRole("alert").filter({hasText:"文件仍在使用"}).waitFor();
+  await playing();
+  assert.equal(await five.getAttribute("aria-pressed"), "true", "a failed move must reopen the same rated video");
+  await trashNext();
+  await page.getByText("第二个样本", {exact:true}).waitFor();
+  await trashNext();
+  await page.getByText("没有可播放的视频", {exact:true}).waitFor();
+  assert.equal(await video.count(), 0);
+  await page.getByRole("button", {name:"撤销",exact:true}).click();
+  await page.waitForFunction(() => window.feedCalls.some(call=>call.action === "random_feed_restore"));
+  assert.equal(await page.getByRole("group", {name:"视频评分"}).count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS random feed privacy, looping, navigation, stale tickets, fullscreen and decoder failure");
+  console.log("PASS random feed privacy, navigation, decoder errors, rating persistence, recoverable trash and undo");
 } finally {
   await browser?.close();
   server.close();

@@ -94,7 +94,7 @@ class RandomFeedTests(unittest.TestCase):
 
         self.assertEqual(current['count'], 1)
         self.assertEqual(feed.play(current['revision'], issue),
-                         {'token': 'test', 'library': self.second['name']})
+                         {'token': 'test', 'library': self.second['name'], 'rating': None})
         self.assertEqual(self.service.call('random_feed_launch', {'library_ids': [self.other['id']]}),
                          {'ok': True, 'data': {'opened': False}})
         opened.show.assert_called_once()
