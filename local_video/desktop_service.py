@@ -82,6 +82,7 @@ class DesktopService:
                              preview_cache=self._local.local_preview_cache,
                              cancel=self._runtime.cancel, library_assets=assets),
                 password_path=self._data / 'lan-share-password.json',
+                access_log_path=self._data / 'lan-access.log',
             )
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)

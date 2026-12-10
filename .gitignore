@@ -39,6 +39,7 @@ logs/
 *.db
 *.db-*
 *.log
+lan-access.log.1
 instance.lock
 # Local-only material
 /audit/
