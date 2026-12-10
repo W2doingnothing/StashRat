@@ -12,7 +12,8 @@ export type LanShareStatus = {
   addresses: string[];
   url: string;
   library_ids: string[];
-  saved_config?: { address: string; port: number; library_ids: string[] } | null;
+  saved_config?: { address: string; port: number; library_ids: string[]; https?: boolean } | null;
+  https_trust?: { iphone: string; android: string } | null;
   quick_start_ready?: boolean;
   changed_library_ids?: string[];
 };
@@ -212,6 +213,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
 }) {
   const [address, setAddress] = useState("");
   const [port, setPort] = useState("8080");
+  const [https, setHttps] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -240,6 +242,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
     setAddress(saved ? share.addresses.includes(saved.address) ? saved.address : ""
       : share.addresses.length === 1 ? share.addresses[0] : "");
     setPort(String(saved?.port ?? 8080));
+    setHttps(saved?.https === true);
     setSelected(share.running ? share.library_ids : (saved?.library_ids ?? []).filter(id => !share.changed_library_ids?.includes(id)));
   }, [share]);
   useEffect(() => {
@@ -262,7 +265,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
     setPending(true); setNotice("");
     try {
       const updated = validatedLanStatus(await call<LanShareStatus>(enable ? "lan_share_start" : "lan_share_stop", enable
-        ? { address, port: Number(port), library_ids: validLibraryIds } : {}));
+        ? { address, port: Number(port), library_ids: validLibraryIds, ...(https ? { https } : {}) } : {}));
       initialized.current = false;
       onChange(updated);
     } catch (error) {
@@ -273,7 +276,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   return (
     <section className="settings-card lan-settings" ref={section} aria-label="局域网共享">
       <h2>局域网共享</h2>
-      <p>让同一 Wi-Fi 下的设备浏览指定媒体库。网页连接未加密，仅用于可信网络。</p>
+      <p>让同一局域网的设备浏览指定媒体库。</p>
       <div className="flex items-center gap-2">
         <input id="lan-launch-on-start" type="checkbox" checked={launchOnStart} disabled={settingsPending || pending}
           aria-describedby="lan-launch-on-start-help"
@@ -283,8 +286,14 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
       <p id="lan-launch-on-start-help">仅尝试沿用上次成功开启的地址、端口和媒体库。配置缺失或已变化时不会自动开启。</p>
       {share?.running ? (
         <>
-          <p role="status">共享中 · {share.library_ids.length} 个媒体库</p>
+          <p role="status">共享中 · {share.library_ids.length} 个媒体库 · {share.https_trust ? "HTTPS" : "HTTP（未加密）"}</p>
           <label>手机浏览器打开<input aria-label="局域网访问地址" value={share.url} readOnly onFocus={(event) => event.currentTarget.select()} /></label>
+          {share.https_trust && <details>
+            <summary>手机首次连接：信任本机证书</summary>
+            <p>只发送下方的公开证书文件。手机安装并信任后，再打开上面的 HTTPS 地址；看到证书警告时不要登录。</p>
+            <label>iPhone 配置描述文件<input value={share.https_trust.iphone} readOnly onFocus={(event) => event.currentTarget.select()} /></label>
+            <label>Android CA 证书<input value={share.https_trust.android} readOnly onFocus={(event) => event.currentTarget.select()} /></label>
+          </details>}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={pending} onClick={() => void change(false)}>停止共享</Button>
           </div>
@@ -301,6 +310,12 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
           </div>
           {share && !share.addresses.length && <p>未发现局域网地址。连接 Wi-Fi 后可刷新。</p>}
           {savedAddressMissing && <p>上次保存的地址当前不可用，请重新选择。</p>}
+          <div className="flex items-center gap-2">
+            <input id="lan-https" type="checkbox" checked={https} disabled={pending}
+              aria-describedby="lan-https-help" onChange={event => setHttps(event.currentTarget.checked)} />
+            <label htmlFor="lan-https">使用 HTTPS</label>
+          </div>
+          <p id="lan-https-help">{https ? "手机只需信任一次本机证书，不需要安装客户端。" : "HTTP 不加密账号和媒体，仅用于可信网络。"}</p>
           <fieldset>
             <legend>选要共享的媒体库</legend>
             {savedLibraryMissing && <p>部分媒体库已移动或移除，需重新勾选要共享的库。</p>}

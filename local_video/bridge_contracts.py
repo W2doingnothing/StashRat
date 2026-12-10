@@ -92,7 +92,7 @@ ACTIONS={
     'video_trash_status':{}, 'video_trash_choose':{}, 'video_trash_restore':dict(id=ID),
     'video_trash_cover':dict(kind=ID,value=S,emoji=S),
     'lan_share_start':dict(address=ID, port=JOB, library_ids=IDS,
-                           password=Field(str,max_length=128)),
+                           password=Field(str,max_length=128), https=B),
     'credentials':dict(auth_token=S,ct0=S,proxy=S),'import_legacy':{},'choose_folder':{},
     'x_account_save':dict(id=OPT,username=ID,auth_token=S,ct0=S),
     'x_account_select':dict(id=ID),'x_account_remove':dict(id=ID),

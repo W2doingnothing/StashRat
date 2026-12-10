@@ -18,6 +18,7 @@ import re
 import secrets
 import socket
 import stat
+import subprocess
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -28,6 +29,7 @@ from ..local_import_files import read_page, selected_path
 from ..security import atomic_json
 from ..transfer import Paused
 from ..windows_thumbnail import windows_thumbnail
+from .lan_https import prepare_https
 from .lan_password import SavedShare, load_share_profile, make_verifier, password_digest, save_share_profile
 from .playback import parse_range, signature, VIDEO_TYPES
 
@@ -46,6 +48,7 @@ HOME_SCREEN_ASSETS = {
 }
 ASSETS = CORE_ASSETS | HOME_SCREEN_ASSETS
 COOKIE = 'stashrat_lan_session'
+HTTPS_COOKIE = '__Host-stashrat_lan_session'
 ACCESS_LOG_MAX_BYTES = 256 * 1024
 ACCESS_LOG_MAX_ROWS = 100
 _LOGGER = logging.getLogger(__name__)
@@ -634,7 +637,8 @@ class LanShare:
                 'password_saved': verifier is not None,
                 'saved_config': saved.public() if saved else None, 'quick_start_ready': ready,
                 'changed_library_ids': changed_libraries,
-                'library_ids': list(server.selected) if server else []}
+                'library_ids': list(server.selected) if server else [],
+                'https_trust': server.https_trust if server else None}
 
     def start(self, request):
         self._check_start()
@@ -654,7 +658,7 @@ class LanShare:
             # random value for that field and for unknown-account timing.
             verifier = make_verifier(secrets.token_urlsafe(32))
         return self._start_saved(address, port, {key:known[key] for key in selection}, verifier,
-                                 remember=bool(self.password_path))
+                                 remember=bool(self.password_path), https=request.get('https', False))
 
     def quick_start(self, _=None):
         if self.server:
@@ -668,7 +672,7 @@ class LanShare:
         roots = self._roots()
         if any(roots.get(key) != root for key,root in saved.libraries.items()):
             raise ValueError('上次共享的媒体库已移除或位置已变化，请在设置中重新选择')
-        return self._start_saved(saved.address, saved.port, saved.libraries, verifier, remember=False)
+        return self._start_saved(saved.address, saved.port, saved.libraries, verifier, remember=False, https=saved.https)
 
     def _check_start(self):
         if self.server:
@@ -676,12 +680,20 @@ class LanShare:
         if not self.web_bundle:
             raise ValueError('网页资源未就绪，请重新构建后彻底退出并重开 StashRat')
 
-    def _start_saved(self, address, port, selected, verifier, *, remember):
+    def _start_saved(self, address, port, selected, verifier, *, remember, https=False):
         if port in BLOCKED_HTTP_PORTS:
             raise ValueError('此端口受浏览器限制，请选择其他端口，例如 8080')
+        tls, trust = None, None
+        if https:
+            if self.password_path is None:
+                raise ValueError('无法开启 HTTPS：没有本机配置目录')
+            try:
+                tls, trust = prepare_https(Path(self.password_path).parent, address)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise ValueError('无法准备 HTTPS 证书；共享未开启，也没有改用 HTTP') from exc
         try:
             server = ShareServer(self.catalog, address, port, selected, verifier, self.web_bundle,
-                                 self.accounts, self._record_home_visit)
+                                 self.accounts, self._record_home_visit, tls=tls, trust=trust)
         except OSError:
             raise ValueError('无法开启共享：地址不可用或端口被占用') from None
         worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':.1},
@@ -694,7 +706,7 @@ class LanShare:
         try:
             if remember:
                 save_share_profile(self.password_path, verifier,
-                                   SavedShare(address, server.server_port, selected))
+                                   SavedShare(address, server.server_port, selected, https))
         except (OSError, ValueError):
             self._close_server(server)
             raise
@@ -729,7 +741,10 @@ class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, catalog, address, port, selected, verifier, web_bundle, accounts, record_home_visit):
+    def __init__(self, catalog, address, port, selected, verifier, web_bundle, accounts, record_home_visit,
+                 *, tls=None, trust=None):
+        self.tls, self.https_trust = tls, trust
+        self.cookie_name = HTTPS_COOKIE if tls else COOKIE
         self.web_bundle = web_bundle
         self.record_home_visit = record_home_visit
         self.catalog, self.selected = catalog, selected
@@ -749,7 +764,7 @@ class ShareServer(ThreadingHTTPServer):
         # Host and Origin are pinned to this specific bound IPv4 endpoint.
         super().__init__((address, port), ShareHandler)
         self.host = f'{address}:{self.server_port}'
-        self.origin = 'http://' + self.host
+        self.origin = ('https://' if tls else 'http://') + self.host
 
     def warm_feed(self):
         # The HTTP server may already be serving from an older pool. Refresh
@@ -833,6 +848,14 @@ class ShareServer(ThreadingHTTPServer):
 
     def process_request_thread(self, request, address):
         try:
+            if self.tls is not None:
+                # Do not block accept() on a handshake; the existing slot and
+                # socket timeout also bound unauthenticated TLS clients.
+                try:
+                    request = self.tls.wrap_socket(request, server_side=True)
+                except OSError:
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, address)
         finally:
             self.slots.release()
@@ -925,17 +948,22 @@ class ShareHandler(BaseHTTPRequestHandler):
         try:
             c = cookies.SimpleCookie()
             c.load(self.headers.get('Cookie',''))
-            item = c.get(COOKIE)
+            item = c.get(self.server.cookie_name)
             return item.value if item and re.fullmatch('[a-f0-9]{64}', item.value) else ''
         except cookies.CookieError:
             return ''
+
+    def _session_cookie(self, value, *, expire=False):
+        age = '; Max-Age=0' if expire else ''
+        secure = '; Secure' if self.server.tls else ''
+        return f'{self.server.cookie_name}={value}{age}; Path=/; HttpOnly; SameSite=Strict{secure}'
 
     def do_POST(self):
         if not self._valid_host() or self.headers.get_all('Origin') != [self.server.origin]:
             return self.reply(403)
         if self.path == '/api/logout':
             self.server.forget(self._token())
-            return self.reply(204, extra={'Set-Cookie': f'{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict'})
+            return self.reply(204, extra={'Set-Cookie': self._session_cookie('', expire=True)})
         if self.path not in ('/api/login', RATING_POST_ROUTE):
             return self.reply(404)
         try:
@@ -959,7 +987,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         if not token:
             return self.reply(status)
         self.server.forget(self._token())
-        self.reply(204, extra={'Set-Cookie': f'{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict'})
+        self.reply(204, extra={'Set-Cookie': self._session_cookie(token)})
 
     def post_rating(self, payload):
         token, peer = self._token(), self.client_address[0]

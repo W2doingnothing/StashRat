@@ -25,6 +25,7 @@ try {
     };
     Object.defineProperties(video,{
       duration:{get(){return 120;},configurable:true},
+      readyState:{get(){return this.hasAttribute('src')?HTMLMediaElement.HAVE_FUTURE_DATA:0;},configurable:true},
       seekable:{get(){return {length:1,start:()=>0,end:()=>120};},configurable:true},
       paused:{get(){return state(this).paused;},configurable:true},
       currentTime:{get(){return state(this).time;},set(t){state(this).time=t;},configurable:true},

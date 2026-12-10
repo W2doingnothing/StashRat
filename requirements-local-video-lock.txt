@@ -19,6 +19,7 @@ proxy_tools==0.1.0
 bottle==0.13.4
 typing_extensions==4.16.0
 clr_loader==0.3.1
+cryptography==51.0.1
 cffi==2.1.1
 pycparser==3.12
 Telethon==1.46.0

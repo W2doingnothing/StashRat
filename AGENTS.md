@@ -16,7 +16,7 @@
 | 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
 | 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求、本地播放地址校验 `loopbackUrl`）；不要另外造同义的 `utils/` |
 | 局域网手机网页 | `frontend/public/lan/`：沿用该页面的静态布局和样式，不引入桌面桥接 |
-| Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py` |
+| Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
 | 去重后的桌面媒体引用 | `local_video/duplicate_links.py`；仅在明确读取媒体时解析，不得用于原文件删除或跨库局域网授权 |
 | 评分与垃圾库 | `local_video/video_ratings.py`：两端共享持久评分，只有已登记且独占的文件才可移动；使用签名和目录身份验证回收、恢复 |
 | 测试和开发说明 | `tests/`（Python）、`frontend/tests/`（单元与浏览器回归）、`docs/` |
