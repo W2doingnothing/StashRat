@@ -3,10 +3,21 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="page-type" content="software"><meta name="site-kind" content="software">
-<title>StashRat · 局域网媒体库</title><link rel="stylesheet" href="/share.css"><script defer src="/share.js"></script>
+<title>StashRat · 局域网媒体库</title>
+<meta name="theme-color" content="#141816">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="StashRat">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+<link rel="stylesheet" href="/share.css">
+<script defer src="/share.js"></script><script defer src="/install.js"></script>
 </head>
 <body>
-<header><div><span class="brand">StashRat</span><span class="label">局域网媒体库</span></div><button id="logout" class="quiet" hidden>退出</button></header>
+<header><div><span class="brand">StashRat</span><span class="label">局域网媒体库</span></div><div class="lan-header-actions">
+  <button id="install" type="button" class="quiet" aria-haspopup="dialog" hidden>添加到主屏幕</button>
+  <button id="logout" class="quiet" hidden>退出</button>
+</div></header>
 <main>
   <section id="gate">
     <h1>打开媒体库</h1><p>输入在电脑端开启共享时设置的访问密码。</p>
@@ -44,5 +55,10 @@
   <div class="comic-zones"><button id="comic-prev" aria-label="上一页"></button><button id="comic-toggle" aria-label="显示或隐藏工具栏"></button><button id="comic-next" aria-label="下一页"></button></div>
   <div id="comic-tools"><div class="immersive-top"><button id="comic-close" class="glass">关闭漫画</button><h2 id="comic-title"></h2></div><div class="immersive-bottom"><p id="comic-count" role="status"></p></div></div>
   <div class="stage-status comic-message"><p id="comic-notice" role="status"></p><button id="comic-retry" class="glass" hidden>重试此页</button></div>
+</dialog>
+<dialog id="install-help" aria-labelledby="install-title">
+  <div class="viewer-head"><h2 id="install-title">添加到主屏幕</h2></div>
+  <p id="install-instructions"></p>
+  <button id="install-close" type="button" class="quiet">知道了</button>
 </dialog>
 </body></html>

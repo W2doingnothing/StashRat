@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const server = await createServer({
+  root: fileURLToPath(new URL("../", import.meta.url)),
+  server: { host: "127.0.0.1", port: 0 },
+});
+await server.listen();
+let browser;
+try {
+  browser = await chromium.launch({ channel: "msedge", headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(() => {
+    const libraries = [1, 2, 3].map(id => ({
+      id: String(id), name: "Fixture " + id, online: true, default: id === 1,
+      path: "C:/test/" + id, quota_bytes: 0,
+    }));
+    const ok = data => ({ ok: true, data });
+    let running = false;
+    let configured = true;
+    window.lanActions = [];
+    window.clearLanConfig = () => { configured = false; };
+    const status = () => ({
+      running, addresses: ["192.168.1.20"], url: running ? "http://192.168.1.20:8765/" : "",
+      library_ids: running ? ["1"] : [], password_saved: configured,
+      saved_config: configured ? { address: "192.168.1.20", port: 8765, library_ids: ["1"] } : null,
+      quick_start_ready: configured,
+    });
+    window.pywebview = { api: { async call(action) {
+      if (action === "bootstrap" || action === "snapshot") return ok({
+        version: "fixture", settings: { theme: "light", accent: "#397863", interface_style:"studio" },
+        libraries, default_library:"1", has_credentials:false, credential_error:"",
+        tasks: [], counts:{ all:0, completed:0, pending:0, ignored:0 },
+        total:0, offset:0, busy:false,
+      });
+      if (action === "poll") return ok({ events: [], busy: false });
+      if (action === "filters") return ok({ items: [], total:0, all_total:0, offset:0 });
+      if (action === "lan_share_quick_start" && !configured) return { ok:false, error:"未配置" };
+      if (action === "lan_share_quick_start" || action === "lan_share_stop") {
+        window.lanActions.push(action);
+        running = action === "lan_share_quick_start";
+      }
+      return ok(action.startsWith("lan_share_") ? status() : null);
+    } } };
+  });
+  const port = server.httpServer.address().port;
+  await page.goto("http://127.0.0.1:" + port + "/?desktop=1");
+  const icon = page.getByRole("button", { name:"快捷开启局域网共享" });
+  const shortcut = page.locator(".lan-share-brand");
+  await icon.waitFor();
+  const position = async () => {
+    const { x, y, width, height } = await shortcut.boundingBox();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const hold = async expected => {
+    const { x, y } = await position();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.locator(".lan-share-brand[data-holding=true]").waitFor();
+    await page.waitForFunction(value => document.querySelector(".lan-share-brand").getAttribute("aria-pressed") === value, expected);
+    await page.mouse.up();
+  };
+  const settings = page.locator(".settings-files-sections");
+  await hold("true");
+  assert.equal(await settings.count(), 0, "finished hold must not navigate via its following click");
+  assert.equal(await shortcut.evaluate(el => getComputedStyle(el).boxShadow !== "none"), true);
+  await hold("false");
+  assert.equal(await settings.count(), 0, "long stop must stay on the current page");
+  assert.deepEqual(await page.evaluate(() => window.lanActions), ["lan_share_quick_start", "lan_share_stop"]);
+
+  const { x, y } = await position();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y);
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.lanActions), ["lan_share_quick_start", "lan_share_stop"],
+    "moving a press should cancel rather than start sharing");
+
+  await shortcut.focus();
+  await page.keyboard.down("Space");
+  await page.locator(".lan-share-brand[data-holding=true]").waitFor();
+  await page.waitForFunction(() => document.querySelector(".lan-share-brand").getAttribute("aria-pressed") === "true");
+  await page.keyboard.up("Space");
+  assert.equal(await settings.count(), 0, "a completed keyboard hold must not navigate");
+  await shortcut.click(); // A short click while sharing still opens status/settings.
+  await settings.waitFor();
+  const gaps = await settings.evaluate(section => {
+    const previous = section.querySelector(".library-grid");
+    const sharing = section.querySelector(".lan-settings");
+    const next = sharing.nextElementSibling;
+    const gap = (a,b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+    return [gap(previous, sharing), gap(sharing, next)];
+  });
+  assert.ok(gaps[0] >= 12);
+  assert.ok(Math.abs(gaps[0] - gaps[1]) < 1, "settings section gaps should use the same measured spacing");
+  assert.deepEqual(await page.evaluate(() => window.lanActions),
+    ["lan_share_quick_start", "lan_share_stop", "lan_share_quick_start"]);
+  console.log("PASS consistent settings spacing, pointer and keyboard hold, shortcut stop, and short-click fallback");
+} finally {
+  await browser?.close();
+  await server.close();
+}

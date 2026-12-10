@@ -2,15 +2,18 @@
 const $ = id => document.getElementById(id);
 const gate=$('gate'), gallery=$('gallery'), library=$('library'), grid=$('grid'), viewer=$('viewer');
 const message=text=>{ $('notice').textContent=text; };
-let offset=0, pageSize=24, revision=0;
+let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
+function resetPagination(){
+  offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
+}
 function locked(){
-  revision++; overviewRequest++; signedIn=false; libraryList=[];
+  revision++; overviewRequest++; signedIn=false; libraryList=[];resetPagination();
   grid.replaceChildren(); library.replaceChildren();
   $('search').value='';$('kind').value='all';$('pages').hidden=true;$('retry-list').hidden=true;
   $('recent').replaceChildren();$('libraries').replaceChildren();$('stats').replaceChildren();
   $('views').hidden=true;overview.hidden=true;
   if(feed.open)feed.close();if(comic.open)comic.close();
-  if(viewer.open) viewer.close();
+  if(viewer.open){clearPreview();viewer.close();}
   gallery.hidden=true; gate.hidden=false; $('logout').hidden=true;
 }
 async function request(url, options){
@@ -22,21 +25,40 @@ async function request(url, options){
   }
   return r;
 }
+function releasePreview(media){
+  if(media instanceof HTMLVideoElement){
+    media.pause();
+    media.controls=false;
+    media.removeAttribute('src');
+    media.load();
+  }
+}
+function clearPreview(){
+  const panel=$('media');
+  if(panel.firstElementChild)releasePreview(panel.firstElementChild);
+  panel.replaceChildren();
+}
 function openMedia(item){
   if(item.kind==='comic'){void openComic(item);return;}
   $('viewer-title').textContent=item.title;
   const media=document.createElement(item.kind==='video'?'video':'img');
   if(item.kind==='video'){ media.controls=true; media.playsInline=true; media.preload='metadata'; }
   else media.alt=item.title;
-  media.addEventListener('error',()=>{
+  const failed=()=>{
     if(media.parentNode!==$('media'))return;
     const hint=document.createElement('p');
+    hint.setAttribute('role','status');
     hint.textContent=item.kind==='video'?'视频无法播放。文件可能已移动，或浏览器不支持该格式。':'图片暂不可用。';
-    $('media').replaceChildren(hint);
-  });
+    clearPreview();
+    $('media').append(hint);
+  };
+  media.addEventListener('error',failed,{once:true});
+  clearPreview();
   media.src=item.url; $('media').replaceChildren(media); viewer.showModal();
   // Keep native controls available when the device requires a second tap.
-  if(item.kind==='video')void media.play().catch(()=>{});
+  if(item.kind==='video')void media.play().catch(error=>{
+    if(error.name==='NotSupportedError')failed();
+  });
 }
 function tile(item){
   const b=document.createElement('button'); b.type='button'; b.className='tile';
@@ -49,24 +71,39 @@ function tile(item){
   const title=document.createElement('span'); title.className='tile-name';title.textContent=item.title;
   b.append(badge,title);b.onclick=()=>openMedia(item);return b;
 }
-async function load(scrollToResults=false){
+async function load(scrollToResults=false, target=offset, history=pageHistory){
   const requestId=++revision;
+  retryLoad=()=>load(scrollToResults, target, history);
   grid.replaceChildren();
   $('pages').hidden=true;
   $('retry-list').hidden=true;
   try{
-    if(!library.value){grid.replaceChildren();$('pages').hidden=true;message('没有正在共享的媒体库。');return;}
+    if(!library.value){message('没有正在共享的媒体库。');return;}
     grid.setAttribute('aria-busy','true');
     message('正在读取媒体…');
-    const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,offset:String(offset)});
-    const r=await request('/api/items?'+params);
-    if(!r.ok) throw Error('无法读取这个媒体库。');
-    const data=await r.json();if(requestId!==revision)return;
-    offset=data.offset;pageSize=data.limit;grid.replaceChildren(...data.items.map(tile));
-    $('pages').hidden=data.total<=pageSize;
-    $('prev').disabled=offset===0;$('next').disabled=offset+pageSize>=data.total;
-    $('page').textContent='第 '+(Math.floor(offset/pageSize)+1)+' / '+Math.max(1,Math.ceil(data.total/pageSize))+' 页';
-    message(data.items.length?'':'这一页没有可查看的媒体。');
+    const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value});
+    let cursor=target, data, following;
+    do{
+      params.set('offset',String(cursor));
+      const r=await request('/api/items?'+params);
+      if(requestId!==revision)return;
+      if(!r.ok)throw Error('无法读取这个媒体库。');
+      data=await r.json();
+      if(requestId!==revision)return;
+      // Leave room for older LAN bundles/test servers which report a raw total.
+      following=Object.hasOwn(data,'next_offset')?data.next_offset:
+        (data.offset+data.limit<data.total?data.offset+data.limit:null);
+      if(!Number.isInteger(following)||following<=cursor)following=null;
+      if(data.items.length||following===null)break;
+      cursor=following;
+    }while(true);
+    offset=target; nextOffset=following; pageHistory=history;
+    grid.replaceChildren(...data.items.map(tile));
+    $('pages').hidden=!pageHistory.length&&nextOffset===null;
+    $('prev').disabled=!pageHistory.length;
+    $('next').disabled=nextOffset===null;
+    $('page').textContent='第 '+(pageHistory.length+1)+' 页';
+    message(data.items.length?'':'没有可查看的媒体。');
     if(scrollToResults)gallery.scrollIntoView({block:'start'});
   }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
   finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
@@ -76,7 +113,7 @@ async function begin(){
   if(!r.ok)throw Error('无法读取共享的媒体库。');
   const libs=await r.json();
   library.replaceChildren(...libs.map(lib=>new Option(lib.name,lib.id)));
-  signedIn=true;libraryList=libs;offset=0;gate.hidden=true;$('views').hidden=false;$('logout').hidden=false;showView('overview');
+  signedIn=true;libraryList=libs;resetPagination();gate.hidden=true;$('views').hidden=false;$('logout').hidden=false;showView('overview');
 }
 $('login').onsubmit=async e=>{
   e.preventDefault();
@@ -90,13 +127,13 @@ $('login').onsubmit=async e=>{
 };
 $('logout').onclick=async()=>{try{const r=await request('/api/logout',{method:'POST',body:''});if(!r.ok)throw Error();}
   catch{message('无法确认已退出，请在电脑端停止共享。');return;}locked();message('已退出。');};
-$('filters').onsubmit=e=>{e.preventDefault();offset=0;load();};
-[library,$('kind')].forEach(el=>el.onchange=()=>{offset=0;load();});
-$('prev').onclick=()=>{offset=Math.max(0,offset-pageSize);load(true);};
-$('next').onclick=()=>{offset+=pageSize;load(true);};
-$('retry-list').onclick=()=>load();
-$('close').onclick=()=>viewer.close();
-viewer.addEventListener('close',()=>$('media').replaceChildren());
+$('filters').onsubmit=e=>{e.preventDefault();resetPagination();void load();};
+[library,$('kind')].forEach(el=>el.onchange=()=>{resetPagination();void load();});
+$('prev').onclick=()=>{if(pageHistory.length)void load(true,pageHistory.at(-1),pageHistory.slice(0,-1));};
+$('next').onclick=()=>{if(nextOffset!==null)void load(true,nextOffset,[...pageHistory,offset]);};
+$('retry-list').onclick=()=>retryLoad?.();
+$('close').onclick=()=>{clearPreview();viewer.close();};
+viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
 const overview=$('overview'), feed=$('feed'), video=$('feed-video'), comic=$('comic');
 const feedStage=$('feed-stage'), seek=$('feed-seek'), comicStage=$('comic-stage');
@@ -129,7 +166,7 @@ async function loadOverview(){
   libraries.replaceChildren(...(libraryList.length?libraryList.map(lib=>{
     const b=document.createElement('button');
     b.className='quiet';b.textContent=lib.name;
-    b.onclick=()=>{library.value=lib.id;$('kind').value='all';$('search').value='';offset=0;showView('gallery');};
+    b.onclick=()=>{library.value=lib.id;$('kind').value='all';$('search').value='';resetPagination();showView('gallery');};
     return b;
   }):[empty('没有正在共享的媒体库。')]));
   try{

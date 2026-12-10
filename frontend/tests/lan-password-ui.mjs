@@ -92,6 +92,12 @@ try {
   await page.getByText("上次的共享设置不可用，请重新选择。", {exact:true}).waitFor();
   assert.equal(await page.getByRole("checkbox",{name:"共享 密码测试库"}).isChecked(),false);
   assert.ok(await start.isDisabled());
+  const movedLibrary = page.getByRole("checkbox", {name:"共享 密码测试库"});
+  await movedLibrary.check();
+  await page.getByRole("button", {name:"刷新地址"}).click();
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="刷新地址")?.disabled);
+  assert.ok(await movedLibrary.isChecked(), "refreshing the same status must preserve deliberate re-selection");
+  assert.equal(await start.isDisabled(), false);
   console.log("PASS LAN quick start, saved setup, active ring and stale setup fallback");
 } finally {
   await browser?.close();

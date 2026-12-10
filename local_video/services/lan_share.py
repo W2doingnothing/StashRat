@@ -34,10 +34,18 @@ MEDIA_TYPES = {**VIDEO_TYPES, '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web' / 'lan'
 if not WEB_ROOT.is_dir():
     WEB_ROOT = Path(__file__).resolve().parents[2] / 'frontend' / 'public' / 'lan'
-ASSETS = {'/': ('index.html', 'text/html'), '/share.css': ('share.css', 'text/css'),
-          '/share.js': ('share.js', 'text/javascript')}
+CORE_ASSETS = {'/': ('index.html', 'text/html'), '/share.css': ('share.css', 'text/css'),
+               '/share.js': ('share.js', 'text/javascript')}
+HOME_SCREEN_ASSETS = {
+    '/install.js': ('install.js', 'text/javascript'),
+    '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'),
+    **{f'/icon-{size}.png': (f'icon-{size}.png', 'image/png') for size in (180, 192, 512)},
+}
+ASSETS = CORE_ASSETS | HOME_SCREEN_ASSETS
 COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
+MAX_BROWSE_BATCHES = 12
+MAX_BROWSE_OFFSET = 1_000_000
 HOURS = 12 * 3600
 API_ROUTES = frozenset(('/api/libraries','/api/items','/api/overview','/api/random-videos'))
 MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})(/thumb)?')
@@ -62,11 +70,19 @@ def local_addresses():
 def load_web_bundle():
     # Pin all LAN assets when DesktopService starts. The source checkout
     # can be rebuilt while its older Python process is still running.
+    def read(assets):
+        return {route: ((WEB_ROOT/name).read_bytes(), mime if mime == 'image/png' else mime+'; charset=utf-8')
+                for route,(name,mime) in assets.items()}
     try:
-        return {route: ((WEB_ROOT/name).read_bytes(), mime+'; charset=utf-8')
-                for route,(name,mime) in ASSETS.items()}
+        bundle = read(CORE_ASSETS)
     except OSError:
         return {}
+    try:
+        bundle.update(read(HOME_SCREEN_ASSETS))
+    except OSError:
+        # An older or partially replaced bundle may still serve the media page.
+        pass
+    return bundle
 
 
 @dataclass(frozen=True)
@@ -106,25 +122,52 @@ class ShareCatalog:
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
 
-    def page(self, library, kind, query, offset, root, *, shuffle=False):
+    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False):
         if self.manager.get(library)['path'] != root:
             raise ValueError('Library was moved')
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
-        page = self.store.resources.page([root], kind=kind, query=query, offset=offset,
+        return self.store.resources.page([root], kind=kind, query=query, offset=offset,
                                          limit=PAGE_SIZE, libraries={library:root},
                                          share_titles_only=True, share_random=shuffle)
-        available = []
-        for entry in page['resources']:
-            for loc in entry['locations']:
-                access = MediaAccess((loc['id'], loc.get('local_entry'), loc.get('local_location')),
-                                     entry['media_type'], entry['title'][:220], entry['key'], entry['added_at'] or 0)
-                accessible = (self.comic_source(library, access, root) if access.kind == 'comic'
-                              else self.file(library, access, root))
-                if accessible is not None:
-                    available.append(access)
-                    break
+
+    def _playable_entry(self, library, entry, root):
+        for loc in entry['locations']:
+            access = MediaAccess((loc['id'], loc.get('local_entry'), loc.get('local_location')),
+                                 entry['media_type'], entry['title'][:220], entry['key'], entry['added_at'] or 0)
+            accessible = (self.comic_source(library, access, root) if access.kind == 'comic'
+                          else self.file(library, access, root))
+            if accessible is not None:
+                return access
+        return None
+
+    def page(self, library, kind, query, offset, root, *, shuffle=False):
+        page = self._candidate_page(library, kind, query, offset, root, shuffle=shuffle)
+        available = [item for entry in page['resources']
+                     if (item := self._playable_entry(library, entry, root)) is not None]
         return available, page['total'], page['offset']
+
+    def browse_page(self, library, kind, query, offset, root):
+        # Fill from readable entries, not from raw database rows. Bound the work
+        # for one request; an empty continuation is not the end of the library.
+        available = []
+        for _ in range(MAX_BROWSE_BATCHES):
+            page = self._candidate_page(library, kind, query, offset, root)
+            entries = page['resources']
+            if offset >= page['total'] or not entries:
+                return available, None
+            for index, entry in enumerate(entries, start=offset):
+                item = self._playable_entry(library, entry, root)
+                if item is None:
+                    continue
+                if len(available) == PAGE_SIZE:
+                    return available, index if index <= MAX_BROWSE_OFFSET else None
+                available.append(item)
+            # Advance through the roster even if one indexed row vanished while hydrating it.
+            offset += PAGE_SIZE
+            if offset >= page['total'] or offset > MAX_BROWSE_OFFSET:
+                return available, None
+        return available, offset
 
     def comic_source(self, library, access, expected_root):
         _, entry_id, location = access.identity
@@ -469,7 +512,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         for key,value in (extra or {}).items():
             self.send_header(key,value)
         self.end_headers()
@@ -592,18 +635,26 @@ class ShareHandler(BaseHTTPRequestHandler):
                 kind = params.get('kind',['all'])[0]
                 q = params.get('q',[''])[0][:160]
                 offset = int(params.get('offset',['0'])[0])
-                if kind not in ('all','image','video','comic') or not 0 <= offset <= 1_000_000:
+                if kind not in ('all','image','video','comic') or not 0 <= offset <= MAX_BROWSE_OFFSET:
                     raise ValueError
             except ValueError:
                 return self.reply(400)
             if library not in {lib['id'] for lib in libs}:
                 return self.reply(404)
             try:
-                entries,total,offset = self.server.catalog.page(library,kind,q,offset,self.server.selected[library])
+                catalog = self.server.catalog
+                root = self.server.selected[library]
+                if hasattr(catalog, 'browse_page'):
+                    entries, next_offset = catalog.browse_page(library, kind, q, offset, root)
+                    pagination = {'next_offset':next_offset}
+                else:  # Simple catalogs used by integration fixtures.
+                    entries, total, offset = catalog.page(library, kind, q, offset, root)
+                    pagination = {'next_offset':offset+PAGE_SIZE if offset+PAGE_SIZE < total else None,
+                                  'total':total}
             except (ValueError,OSError):
                 return self.reply(404)
             result = self.grant_items(grants,((library,item) for item in entries))
-            return self.json_reply(200, {'items':result,'total':total,'offset':offset,'limit':PAGE_SIZE})
+            return self.json_reply(200, {'items':result,'offset':offset,'limit':PAGE_SIZE,**pagination})
         if parts.query:
             return self.reply(404)
         match = comic or media
