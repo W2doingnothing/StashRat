@@ -1,5 +1,44 @@
 # StashRat 开发约定
 
+## 开工前：项目工程规则
+
+本节三条优先于本文件其余开发约定；仍须遵守用户当前指示和安全要求。开始改动前先读本文件，并检查当前分支和未提交改动。
+
+1. **复用优先。** 先查下方索引及同类页面。已有组件优先扩展 props、变体或组合；已有工具在保持调用方兼容的前提下改进，不复制一份只换名。
+2. **禁止含义不明的硬编码。** 新增或修改的颜色、字号、行高、间距、圆角和图层使用对应体系的 CSS 变量或既有语义工具类；业务分页、超时、轮询和手势阈值用命名常量，适当标单位。字面就有明确含义的值（例如 `0`、`100%`、初始下标）不必硬抽。主题变量定义和合成测试数据可直接写实际值；不要为了清理旧值顺手改无关页面。
+3. **以仓库根目录的 `AGENTS.md` 为入口。** 新增公共组件、公共方法、设计规范或测试命令时更新这里的索引；规范的实际定义只保留一份。
+
+### 目录和复用索引
+
+| 找什么 | 在哪里 |
+| --- | --- |
+| 桌面界面、导航、设置与桥接 | `frontend/src/`；先看 `App.tsx` 和 `api.ts` |
+| 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
+| 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求）；不要另外造同义的 `utils/` |
+| 局域网手机网页 | `frontend/public/lan/`：沿用该页面的静态布局和样式，不引入桌面桥接 |
+| Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py` |
+| 测试和开发说明 | `tests/`（Python）、`frontend/tests/`（单元与浏览器回归）、`docs/` |
+
+### 前端设计值
+
+桌面主题以 `frontend/src/style.css` 的变量为准，手机共享页以 `frontend/public/lan/share.css` 的变量为准；不要在各组件重新写一套。
+
+| 类别 | 复用约定 |
+| --- | --- |
+| 色板 | 使用 `--bg`、`--surface`、`--text`、`--text-muted`、`--border`、`--accent` 和已有状态色，而不是直接填色值 |
+| 字号和行高 | 桌面使用已有 `text-xs`（12px）、`text-sm`（14px）、`text-base`（16px）、`text-lg`（18px）、`text-xl`（20px）、`text-2xl`（24px）等标准档位及配套行高；没有可复用值时先定义变量再用 |
+| 间距 | 同类控件 8px（`--space-2`），表单小分组 12px（`--space-3`），同级设置卡片 16px（`--settings-section-gap`），较松分组 20px（`--space-5`） |
+| 层级和布局 | 卡片外间距由父布局的 `gap` 管，卡片只管内部留白；窄屏可以换列，不临时加一套同级间距 |
+
+### 常用命令
+
+- 依赖：`npm ci --prefix frontend`，以及 `python -m pip install -r requirements-local-video.txt`。
+- 前端：`npm test --prefix frontend`、`npm run build --prefix frontend`、`npm run test:ui --prefix frontend`。
+- 后端：`python -m unittest discover -s tests -v`；也可用 `-p test_lan_share.py` 仅复查共享。
+- 仅使用合成媒体、临时目录及本机回环服务；发布流程见 `CONTRIBUTING.md`。
+
+## 项目特殊约定
+
 - 后续开发使用 `develop`；`main` 保持发布分支。开始修改前检查当前分支与未提交内容。若当前在 main，先切到 develop，不直接在 main 开发。
 - 需要隔离任务时，从 develop 建立功能分支，完成后合回 develop。合并到 main、打标签或发布新版本需有用户对应指示，不因完成开发自动发版。
 - 用户可见变更同步更新 CHANGELOG.md 的“未发布”；实际发版时统一代码版本、标签、更新记录和下载包名称。

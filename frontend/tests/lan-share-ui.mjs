@@ -109,6 +109,25 @@ finally:
   await recentVideo.locator("img").scrollIntoViewIfNeeded();
   await recentVideo.locator("img").evaluate(img=>img.decode());
 
+  // Keep a reference to the failed element to check its native player is released.
+  await page.evaluate(() => {
+    document.querySelector("#media").addEventListener("error", event => {
+      window.failedPreview = event.target;
+    }, {capture:true, once:true});
+  });
+  await page.route(/\/media\/[a-f0-9]+$/, route => route.fulfill({
+    contentType:"video/mp4", body:Buffer.from("invalid media fixture")
+  }), {times:1});
+  await recentVideo.tap();
+  await page.locator("#viewer #media p").waitFor();
+  assert.equal(await page.evaluate(() => window.failedPreview.hasAttribute("src")), false);
+  assert.equal(await page.evaluate(() => window.failedPreview.controls), false);
+  await page.getByRole("button",{name:"关闭预览"}).tap();
+  await recentVideo.tap();
+  await page.waitForFunction(() => document.querySelector("#media video")?.currentTime > 0);
+  assert.ok(await page.locator("#media video").evaluate(el=>el.controls));
+  await page.getByRole("button",{name:"关闭预览"}).tap();
+
   const book = recent.getByRole("button",{name:/Fixture book/});
   await page.route("**/comic/*/1", route => route.fulfill({status:503}), {times:1});
   await book.click();
@@ -175,6 +194,29 @@ finally:
   assert.ok(await video.evaluate((e)=>e.currentTime)>0);
   await page.getByRole("button",{name:"关闭预览"}).click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const cursors = [];
+  const browsePath = "**/api/items?**";
+  const browseFixture = route => {
+    const cursor = Number(new URL(route.request().url()).searchParams.get("offset"));
+    cursors.push(cursor);
+    const fixtures = {
+      0:{items:[],next_offset:24},
+      24:{items:[{title:"Readable first page",kind:"video",url:"/media/fixture-a"}],next_offset:49},
+      49:{items:[{title:"Readable second page",kind:"video",url:"/media/fixture-b"}],next_offset:null},
+    };
+    return route.fulfill({json:{offset:cursor,limit:24,...fixtures[cursor]}});
+  };
+  await page.route(browsePath,browseFixture);
+  await page.getByRole("button",{name:"搜索",exact:true}).click();
+  await gallery.getByRole("button",{name:/Readable first page/}).waitFor();
+  assert.equal(await page.locator("#page").textContent(),"第 1 页");
+  await page.locator("#next").click();
+  await gallery.getByRole("button",{name:/Readable second page/}).waitFor();
+  assert.ok(await page.locator("#next").isDisabled());
+  await page.locator("#prev").click();
+  await gallery.getByRole("button",{name:/Readable first page/}).waitFor();
+  assert.deepEqual(cursors,[0,24,49,0,24]);
+  await page.unroute(browsePath,browseFixture);
   await page.getByRole("button",{name:"退出",exact:true}).click();
   await page.getByRole("heading",{name:"打开媒体库"}).waitFor();
   assert.deepEqual(errors, []);

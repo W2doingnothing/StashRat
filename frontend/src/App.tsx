@@ -25,7 +25,7 @@ import {
 } from "./Removal";
 import { ContentIdentity } from "./ContentIdentity";
 import { contentPresentation } from "./contentPresentation";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, type CSSProperties } from "react";
 import {
   ArrowDownToLine,
   LayoutDashboard,
@@ -118,6 +118,8 @@ type SettingsGroup = (typeof settingsGroups)[number][0];
 type Page =
   "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings";
 const taskPageSize = 50;
+const LAN_HOLD_MS = 600;
+const LAN_HOLD_MOVE_TOLERANCE_PX = 10;
 const emptyTasks: Tweet[] = [];
 type TaskFeed = {
   scope: string;
@@ -518,6 +520,26 @@ function Workspace() {
   );
   const [lanShare, setLanShare] = useState<LanShareStatus>();
   const [lanQuickPending, setLanQuickPending] = useState(false);
+  const lanQuickBusy = useRef(false);
+  const [lanHolding, setLanHolding] = useState(false);
+  const lanHold = useRef<{ source: number | "Space"; x: number; y: number; timer: number } | null>(null);
+  const suppressLanClick = useRef(false);
+  const cancelLanHold = useCallback((suppress = false) => {
+    const hold = lanHold.current;
+    if (!hold) return;
+    window.clearTimeout(hold.timer);
+    lanHold.current = null;
+    suppressLanClick.current ||= suppress;
+    setLanHolding(false);
+  }, []);
+  useEffect(() => {
+    const cancelOnBlur = () => cancelLanHold(true);
+    window.addEventListener("blur", cancelOnBlur);
+    return () => {
+      window.removeEventListener("blur", cancelOnBlur);
+      if (lanHold.current) window.clearTimeout(lanHold.current.timer);
+    };
+  }, [cancelLanHold]);
   const [lanSettingsFocus, setLanSettingsFocus] = useState(0);
   const viewingLanSettings = page === "settings" && settingsTab === "files";
   useEffect(() => {
@@ -533,24 +555,37 @@ function Workspace() {
     setSettingsTab("files");
     setLanSettingsFocus((value) => value + 1);
   }
-  async function handleLanBrand() {
-    if (lanQuickPending) return;
-    if (lanShare?.running || !lanShare?.quick_start_ready) {
+  async function handleLanBrand(held = false) {
+    if (lanQuickBusy.current) return;
+    const stopping = held && !!lanShare?.running;
+    if (!stopping && (lanShare?.running || !lanShare?.quick_start_ready)) {
       openLanSettings();
       return;
     }
+    lanQuickBusy.current = true;
     setLanQuickPending(true);
     try {
-      const status = validatedLanStatus(await call<LanShareStatus>("lan_share_quick_start"));
+      const status = validatedLanStatus(await call<LanShareStatus>(stopping ? "lan_share_stop" : "lan_share_quick_start"));
       setLanShare(status);
-      notify("局域网共享已开启");
+      notify(stopping ? "局域网共享已关闭" : "局域网共享已开启");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "无法快捷开启局域网共享。");
+      notify(error instanceof Error ? error.message : stopping ? "无法快捷关闭局域网共享。" : "无法快捷开启局域网共享。");
       try { setLanShare(validatedLanStatus(await call<LanShareStatus>("lan_share_status"))); } catch {}
-      openLanSettings();
+      if (!stopping) openLanSettings();
     } finally {
+      lanQuickBusy.current = false;
       setLanQuickPending(false);
     }
+  }
+  function startLanHold(source: number | "Space", x = 0, y = 0) {
+    if (lanQuickBusy.current || lanHold.current) return;
+    suppressLanClick.current = false;
+    const timer = window.setTimeout(() => {
+      cancelLanHold(true);
+      void handleLanBrand(true);
+    }, LAN_HOLD_MS);
+    lanHold.current = { source, x, y, timer };
+    setLanHolding(true);
   }
   const lanBrandLabel = lanShare?.running ? "局域网共享已开启，查看设置"
     : lanShare?.quick_start_ready ? "快捷开启局域网共享" : "配置局域网共享";
@@ -1402,8 +1437,45 @@ function Workspace() {
         <aside className="sidebar">
           <div className="brand">
             {desktop ? <button type="button" className="lan-share-brand" aria-label={lanBrandLabel}
-              title={lanBrandLabel} aria-pressed={!!lanShare?.running} disabled={lanQuickPending}
-              onClick={() => void handleLanBrand()}>
+              title={`${lanBrandLabel}；长按${lanShare?.running ? "关闭" : "开启"}共享`}
+              aria-description={`也可长按鼠标主键或空格键${lanShare?.running ? "关闭" : "开启"}共享`}
+              aria-pressed={!!lanShare?.running} aria-disabled={lanQuickPending} data-holding={lanHolding}
+              style={{ "--lan-hold-time": `${LAN_HOLD_MS}ms` } as CSSProperties}
+              onPointerDown={(event) => {
+                if (event.button !== 0 || !event.isPrimary || lanQuickBusy.current) return;
+                startLanHold(event.pointerId, event.clientX, event.clientY);
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const hold = lanHold.current;
+                if (hold?.source === event.pointerId &&
+                    Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > LAN_HOLD_MOVE_TOLERANCE_PX) cancelLanHold(true);
+              }}
+              onPointerUp={(event) => {
+                if (lanHold.current?.source === event.pointerId) cancelLanHold();
+              }}
+              onPointerCancel={(event) => {
+                if (lanHold.current?.source === event.pointerId) cancelLanHold(true);
+              }}
+              onLostPointerCapture={(event) => {
+                if (lanHold.current?.source === event.pointerId) cancelLanHold(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === " " && !event.repeat) startLanHold("Space");
+                if (event.key === "Enter" && !event.repeat && !lanHold.current) suppressLanClick.current = false;
+              }}
+              onKeyUp={(event) => {
+                if (event.key === " " && lanHold.current?.source === "Space") cancelLanHold();
+              }}
+              onBlur={() => cancelLanHold(true)}
+              onClick={(event) => {
+                if (suppressLanClick.current) {
+                  suppressLanClick.current = false;
+                  event.preventDefault();
+                  return;
+                }
+                void handleLanBrand();
+              }}>
               <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />
             </button> : <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />}
             <a aria-label="StashRat · 总览" href="#" onClick={(e) => {
@@ -2255,8 +2327,8 @@ function Workspace() {
                   </>
                 )}
                 {settingsTab === "files" && (
-                  <>
-                    <LibraryPanel libraries={data.libraries} action={action} />
+                  <div className="settings-files-sections">
+                    <div><LibraryPanel libraries={data.libraries} action={action} /></div>
                     <LanShareSettings libraries={data.libraries} share={lanShare} onChange={setLanShare} focusRequest={lanSettingsFocus} />
                     {data.library_storage && <AutoFlattenSettings
                       libraries={data.libraries}
@@ -2269,7 +2341,7 @@ function Workspace() {
                       }}
                     />}
                     <FiltersPanel confirm={data.settings.confirm_removal !== false} save={save} />
-                  </>
+                  </div>
                 )}
               </>
             )}

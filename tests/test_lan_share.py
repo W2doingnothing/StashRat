@@ -8,6 +8,29 @@ from unittest.mock import Mock, patch
 from local_video.services.lan_share import LanShare, MediaAccess, ShareHandler
 
 class LanShareTest(unittest.TestCase):
+    def test_browse_page_skips_missing_media_without_duplicates(self):
+        from types import SimpleNamespace
+        from local_video.services.lan_share import ShareCatalog
+        data = list(range(51))
+        def resources_page(_roots, *, offset, limit, **_):
+            entries = [dict(locations=[dict(id=i)], media_type='video',
+                            title=str(i), key=str(i), added_at=1)
+                       for i in data[offset:offset+limit]]
+            return dict(resources=entries, total=len(data), offset=offset)
+        catalog = ShareCatalog.__new__(ShareCatalog)
+        catalog.manager = SimpleNamespace(get=lambda _id: {'path':'fixture'})
+        catalog.store = SimpleNamespace(catalog=SimpleNamespace(ensure_ready=lambda: None),
+            resources=SimpleNamespace(page=resources_page))
+        catalog.file = lambda _lib, media, _root: ('available.mp4','video/mp4') if media.identity[0] >= 24 else None
+        items, next_offset = catalog.browse_page('lib', 'video', '', 0, 'fixture')
+        self.assertEqual([item.title for item in items], [str(i) for i in range(24, 48)])
+        self.assertEqual(next_offset, 48)
+        items, next_offset = catalog.browse_page('lib', 'video', '', next_offset, 'fixture')
+        self.assertEqual([item.title for item in items], ['48', '49', '50'])
+        self.assertIsNone(next_offset)
+        catalog.file = lambda *_: None
+        self.assertEqual(catalog.browse_page('lib', 'video', '', 0, 'fixture'), ([], None))
+
     def test_comic_checks_session_after_render(self):
         handler = object.__new__(ShareHandler)
         handler.server = Mock()

@@ -5,6 +5,11 @@
   color-scheme: light;
   color: var(--text);
   background: var(--bg);
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --settings-section-gap: var(--space-4);
   --bg: #effaf5;
   --bg-subtle: #e7f2ee;
   --surface: #f9fffd;
@@ -209,6 +214,7 @@ small {
 }
 /* The app mark is a dedicated LAN shortcut. An inset ring doesn't move the sidebar. */
 .lan-share-brand {
+  position: relative;
   display: inline-grid;
   place-items: center;
   border: 0;
@@ -225,9 +231,25 @@ small {
   outline: 2px solid var(--success-text);
   outline-offset: 4px;
 }
-.lan-share-brand:disabled {
+.lan-share-brand[aria-disabled="true"] {
   cursor: wait;
 }
+.lan-share-brand[data-holding="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 4px 2px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--success-text);
+  box-shadow: 0 0 0 1px var(--surface);
+  transform-origin: left center;
+  animation: lan-brand-hold var(--lan-hold-time) linear both;
+  pointer-events: none;
+}
+.lan-share-brand[aria-pressed="true"][data-holding="true"]::after {
+  background: var(--warning-text);
+}
+@keyframes lan-brand-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .brand strong {
   font-size: 23px;
   letter-spacing: -1px;
@@ -1033,7 +1055,15 @@ h1 {
   line-height: 1.8;
   margin-top: 10px;
 }
-.lan-settings { display: grid; gap: 12px; }
+.settings-files-sections {
+  display: grid;
+  gap: var(--settings-section-gap);
+  min-width: 0;
+}
+[data-interface="studio"] .settings-files-sections > .settings-card + .settings-card {
+  margin-block-start: 0;
+}
+.lan-settings { display: grid; gap: var(--space-3); }
 .lan-settings p { margin: 0; }
 .lan-settings form { display: grid; gap: 14px; max-width: 44rem; }
 .lan-settings label { display: grid; gap: 6px; min-width: 0; }
@@ -2291,7 +2321,7 @@ hr {
 .library-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 17px;
+  gap: var(--settings-section-gap);
 }
 .library-card {
   background: var(--card);

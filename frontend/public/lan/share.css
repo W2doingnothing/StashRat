@@ -70,3 +70,34 @@ dialog{width:min(56rem,calc(100% - 24px));max-height:94vh;background:var(--panel
 #libraries button,.tile-name { max-width:100%; overflow-wrap:anywhere; }
 #filters label { min-width:0; }
 @media(max-width:600px) { #filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Home-screen shell: keep controls inside the safe area on notched phones. */
+:root {
+  --lan-shell-gutter: 1rem;
+  --lan-shell-max-width: 72rem;
+  --lan-shell-gap: .65rem;
+  --lan-shell-header-padding: 1.1rem;
+  --lan-shell-footer-padding: 4rem;
+  --lan-shell-help-padding: 1rem;
+  --lan-shell-help-width: 30rem;
+  --lan-shell-action-font: .85rem;
+  --lan-safe-left: max(var(--lan-shell-gutter), env(safe-area-inset-left));
+  --lan-safe-right: max(var(--lan-shell-gutter), env(safe-area-inset-right));
+}
+header, main {
+  width: auto;
+  max-width: var(--lan-shell-max-width);
+  margin-left: max(var(--lan-safe-left), calc((100% - var(--lan-shell-max-width)) / 2));
+  margin-right: max(var(--lan-safe-right), calc((100% - var(--lan-shell-max-width)) / 2));
+}
+header { gap: var(--lan-shell-gap); padding-top: max(var(--lan-shell-header-padding), env(safe-area-inset-top)); }
+main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inset-bottom)); }
+.lan-header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--lan-shell-gap); }
+#install, #logout { font-size: var(--lan-shell-action-font); }
+#install-help { max-width: var(--lan-shell-help-width); }
+#install-help .viewer-head, #install-help p { margin-bottom: var(--lan-shell-help-padding); }
+#viewer, #install-help {
+  max-width: calc(100% - var(--lan-safe-left) - var(--lan-safe-right));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+@media (max-width:600px) { header .label { display: none; } }

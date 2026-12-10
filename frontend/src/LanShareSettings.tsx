@@ -36,6 +36,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
   const [notice, setNotice] = useState("");
   const section = useRef<HTMLElement>(null);
   const initialized = useRef(false);
+  const reportedChangedLibraries = useRef(new Set<string>());
   const canUseSavedPassword = share?.password_saved === true && password.length === 0;
   const canUseNewPassword = Array.from(password).length >= 10;
   const validLibraryIds = selected.filter((id) => libraries.some((library) => library.id === id));
@@ -44,9 +45,12 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0 
     (id) => !libraries.some((library) => library.id === id));
   useEffect(() => {
     if (!share) return;
+    const changed = new Set(share.changed_library_ids ?? []);
+    const newlyChanged = [...changed].filter(id => !reportedChangedLibraries.current.has(id));
+    reportedChangedLibraries.current = changed;
     if (initialized.current) {
-      if (share.changed_library_ids?.length) {
-        setSelected(current => current.filter(id => !share.changed_library_ids?.includes(id)));
+      if (newlyChanged.length) {
+        setSelected(current => current.filter(id => !newlyChanged.includes(id)));
       }
       return;
     }
