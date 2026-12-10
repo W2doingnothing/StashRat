@@ -180,20 +180,21 @@ def smoke_random_feed(service, library_id):
         player.close()
 
 
-def main(data_dir=None,smoke=False):
+def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=False):
     import webview
     home=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent.parent
     data=private_directory(data_dir or Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'X2TLocalVideo')
     try:
         lock=InstanceLock(data/'instance.lock')
     except InstanceAlreadyRunning:
-        if activate_existing_window(data):
+        if activate_existing_window(data, restart=restart_request):
             return 0
         try:
             lock=InstanceLock(data/'instance.lock')
         except InstanceAlreadyRunning:
             return 0
     service=None
+    restart_after_close=False
     try:
         index=Path(__file__).resolve().parent/'web/index.html'
         if not index.is_file():raise RuntimeError('界面资源缺失，请先在 frontend 目录运行 npm ci 和 npm run build')
@@ -229,7 +230,18 @@ def main(data_dir=None,smoke=False):
         startup_query=urlencode({'desktop':'1','appearance':appearance,'accent':accent,
                                  'interface':service._settings.get('interface_style', 'studio'),
                                  'app-icon':service._settings['app_icon']})
-        start_hidden = not smoke and os.name == 'nt' and service._settings['startup_to_tray']
+        native_windows = not smoke and os.name == 'nt'
+        taskbar_identity = False
+        if native_windows:
+            from .services.windows_integration import (
+                DesktopTray, configure_taskbar_restart, launch_replacement, set_startup, set_taskbar_identity,
+            )
+            try:
+                taskbar_identity = set_taskbar_identity()
+            except OSError:
+                pass
+        start_hidden = (native_windows and not (show_main_window or restart_request)
+                        and service._settings['startup_to_tray'])
         size_path = data / 'window-size.json'
         preferred_size = read_window_size(size_path) if os.name == 'nt' else DEFAULT_SIZE
         window=webview.create_window('StashRat · 本地媒体归档',url=str(index)+'?'+startup_query,
@@ -239,8 +251,7 @@ def main(data_dir=None,smoke=False):
         service._window=window
         service._create_random_player = lambda feed: open_random_player(webview, service, feed, hidden=smoke)
         tray = None
-        if not smoke and os.name == 'nt':
-            from .services.windows_integration import DesktopTray, set_startup
+        if native_windows:
             tray = DesktopTray(window, service, lambda: app_icon_path(service._settings['app_icon']))
             service._configure_windows_startup = set_startup
             window.events.closing += tray.closing
@@ -260,9 +271,10 @@ def main(data_dir=None,smoke=False):
         if os.name == 'nt':
             window.events.before_show += lambda: bind_window_size(window, size_path, preferred_size)
             window.events.before_show += lambda: register_window(
-                window, data, tray.show if tray else activation_requested.set)
+                window, data, tray.show if tray else activation_requested.set, tray.restart if tray else None)
         window.events.before_show += lambda: install_navigation_guard(window, window.real_url, blocked_navigation.append)
         smoke_started=threading.Event()
+        taskbar_configured=threading.Event()
         def loaded():
             if tray is not None:
                 try:
@@ -270,6 +282,13 @@ def main(data_dir=None,smoke=False):
                 except Exception:
                     # A tray failure must never leave a running application inaccessible.
                     window.show()
+                if taskbar_identity and not taskbar_configured.is_set():
+                    taskbar_configured.set()
+                    try:
+                        configure_taskbar_restart(window, home, app_icon_path(service._settings['app_icon']))
+                    except Exception:
+                        # Shell policies or missing WPF assemblies must not block the tray.
+                        pass
             service._trusted_origin=urlsplit(window.get_current_url()).netloc
             if not smoke:return
             if smoke_started.is_set():return
@@ -390,7 +409,12 @@ def main(data_dir=None,smoke=False):
         if smoke:
             report=data/'desktop-smoke.json'
             return 0 if report.exists() and json.loads(report.read_text(encoding='utf8')).get('success') else 1
-        return 0
+        restart_after_close=bool(tray and tray.restart_after_close)
     finally:
-        if service:service._close()
-        lock.close()
+        try:
+            if service:service._close()
+        finally:
+            lock.close()
+    if restart_after_close:
+        launch_replacement(home)
+    return 0

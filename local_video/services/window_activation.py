@@ -16,7 +16,11 @@ def _user32():
     return ctypes.WinDLL('user32', use_last_error=True)
 
 
-def register_window(window, data, restore):
+def _event_name(data, *, restart=False):
+    return 'Local\\' + _window_property(data) + ('.restart' if restart else '')
+
+
+def register_window(window, data, restore, restart=None):
     from System.Windows.Forms import Timer
 
     native = window.native
@@ -32,23 +36,29 @@ def register_window(window, data, restore):
     user32.SetPropW.restype = wintypes.BOOL
     user32.RemovePropW.argtypes = (wintypes.HWND, wintypes.LPCWSTR)
     user32.RemovePropW.restype = wintypes.HANDLE
-    ready = kernel32.CreateEventW(None, False, False, 'Local\\' + name)
+    ready = kernel32.CreateEventW(None, False, False, _event_name(data))
     if not ready:
         return
     if not user32.SetPropW(handle, name, 1):
         kernel32.CloseHandle(ready)
         return
+    restart_event = (kernel32.CreateEventW(None, False, False, _event_name(data, restart=True))
+                     if restart is not None else None)
     timer = Timer()
     timer.Interval = 120
 
     def check(sender, event):
-        if kernel32.WaitForSingleObject(ready, 0) == 0:
+        if restart_event and kernel32.WaitForSingleObject(restart_event, 0) == 0:
+            restart()
+        elif kernel32.WaitForSingleObject(ready, 0) == 0:
             restore()
 
     def close(sender, event):
         timer.Stop()
         timer.Dispose()
         user32.RemovePropW(handle, name)
+        if restart_event:
+            kernel32.CloseHandle(restart_event)
         kernel32.CloseHandle(ready)
 
     timer.Tick += check
@@ -56,7 +66,7 @@ def register_window(window, data, restore):
     timer.Start()
 
 
-def activate_existing_window(data):
+def activate_existing_window(data, *, restart=False):
     user32 = _user32()
     kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel32.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
@@ -84,7 +94,7 @@ def activate_existing_window(data):
     while monotonic() < deadline:
         user32.EnumWindows(find, 0)
         if match:
-            request = kernel32.OpenEventW(0x0002, False, 'Local\\' + name)  # EVENT_MODIFY_STATE
+            request = kernel32.OpenEventW(0x0002, False, _event_name(data, restart=restart))  # EVENT_MODIFY_STATE
             if request:
                 try:
                     pid = wintypes.DWORD()
