@@ -31,6 +31,63 @@ class LanShareTest(unittest.TestCase):
         catalog.file = lambda *_: None
         self.assertEqual(catalog.browse_page('lib', 'video', '', 0, 'fixture'), ([], None))
 
+    def test_message_cards_group_before_pagination_and_keep_library_scope(self):
+        from local_video.desktop_service import DesktopService
+        from local_video.services.lan_share import PAGE_SIZE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shared, private = root / 'shared', root / 'private'
+            for directory in (shared, private):
+                directory.mkdir()
+            service = DesktopService(root / 'data', root)
+            try:
+                service._libraries.items = [dict(id=p.name, name=p.name, path=str(p))
+                                            for p in (shared, private)]
+                model = service._store.model
+
+                def attach(content, name, kind='image', directory=shared, available=True):
+                    extension = 'jpg' if kind == 'image' else 'mp4'
+                    path = directory / f'{name}.{extension}'
+                    if available:
+                        path.write_bytes(b'synthetic')
+                    media = model.media(content, name, kind)
+                    variant = model.variant(media, 'original', extension)
+                    model.location(variant, directory, path)
+
+                tweet = model.content('x', '', '10', 'fixture-author', 'Original post\nSecond line')
+                attach(tweet, 'one')
+                for n in range(PAGE_SIZE):
+                    content = model.content('x', '', str(100+n), 'fixture-author', f'Standalone {n}')
+                    attach(content, f'post-{n}')
+                telegram = model.content('telegram', 'one-peer', 'post:10', 'channel', 'Album message')
+                other = model.content('telegram', 'other-peer', 'post:10', 'other channel', 'Other message')
+                attach(telegram, 'tg-first')
+                attach(telegram, 'tg-second', 'video')
+                attach(other, 'tg-unrelated')
+                attach(tweet, 'broken', available=False)
+                attach(tweet, 'private', directory=private)
+                attach(tweet, 'two', 'video')
+
+                catalog = service._lan_share.catalog
+                cards, following = catalog.browse_cards('shared', 'all', '', 0, str(shared))
+                self.assertEqual(len(cards), PAGE_SIZE)
+                card = cards[0]
+                self.assertEqual((card.source, card.body), ('x', 'Original post\nSecond line'))
+                self.assertEqual([item.kind for item in card.media], ['image', 'video'])
+                self.assertEqual([c.body for c in cards[1:3]], ['Other message', 'Album message'])
+                self.assertEqual([item.kind for item in cards[2].media], ['image', 'video'])
+                later, end = catalog.browse_cards('shared', 'all', '', following, str(shared))
+                self.assertIsNone(end)
+                self.assertEqual(len(cards + later), PAGE_SIZE + 3)
+                self.assertEqual(len({c.public_id for c in cards + later}), PAGE_SIZE + 3)
+                filtered, end = catalog.browse_cards('shared', 'video', 'Second line', 0, str(shared))
+                self.assertIsNone(end)
+                self.assertEqual([c.public_id for c in filtered], [card.public_id])
+                self.assertEqual([item.kind for item in filtered[0].media], ['video'])
+            finally:
+                service._close()
+
     def test_comic_checks_session_after_render(self):
         handler = object.__new__(ShareHandler)
         handler.server = Mock()

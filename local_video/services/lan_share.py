@@ -46,6 +46,7 @@ COOKIE = 'stashrat_lan_session'
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
 MAX_BROWSE_OFFSET = 1_000_000
+CARD_BODY_LIMIT = 4096
 HOURS = 12 * 3600
 API_ROUTES = frozenset(('/api/libraries','/api/library-cover','/api/items','/api/overview','/api/random-videos'))
 MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})(/thumb)?')
@@ -99,6 +100,19 @@ class MediaAccess:
         return hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]
 
 
+@dataclass(frozen=True)
+class ShareCard:
+    key: str
+    source: str
+    author: str
+    body: str
+    media: tuple[MediaAccess, ...]
+
+    @property
+    def public_id(self):
+        return hashlib.sha256(self.key.encode('utf-8')).hexdigest()[:32]
+
+
 class ShareCatalog:
     """Project only catalogued files physically inside the explicitly shared root."""
     def __init__(self, store, libraries, collection, comic_covers=None, preview_cache=None, cancel=None,
@@ -141,14 +155,14 @@ class ShareCatalog:
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
 
-    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False):
+    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False, cards=False):
         if self.manager.get(library)['path'] != root:
             raise ValueError('Library was moved')
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
         return self.store.resources.page([root], kind=kind, query=query, offset=offset,
                                          limit=PAGE_SIZE, libraries={library:root},
-                                         share_titles_only=True, share_random=shuffle)
+                                         share_titles_only=True, share_random=shuffle, share_cards=cards)
 
     def _playable_entry(self, library, entry, root):
         for loc in entry['locations']:
@@ -167,16 +181,31 @@ class ShareCatalog:
         return available, page['total'], page['offset']
 
     def browse_page(self, library, kind, query, offset, root):
+        return self._browse(library, kind, query, offset, root)
+
+    def browse_cards(self, library, kind, query, offset, root):
+        return self._browse(library, kind, query, offset, root, cards=True)
+
+    def _playable_card(self, library, entry, root):
+        media = tuple(item for resource in entry['media']
+                      if (item := self._playable_entry(library, resource, root)) is not None)
+        if media:
+            return ShareCard(entry['key'], entry['source'], entry['author'][:220],
+                             entry['body'][:CARD_BODY_LIMIT], media)
+        return None
+
+    def _browse(self, library, kind, query, offset, root, *, cards=False):
+        project = self._playable_card if cards else self._playable_entry
         # Fill from readable entries, not from raw database rows. Bound the work
         # for one request; an empty continuation is not the end of the library.
         available = []
         for _ in range(MAX_BROWSE_BATCHES):
-            page = self._candidate_page(library, kind, query, offset, root)
+            page = self._candidate_page(library, kind, query, offset, root, cards=cards)
             entries = page['resources']
             if offset >= page['total'] or not entries:
                 return available, None
             for index, entry in enumerate(entries, start=offset):
-                item = self._playable_entry(library, entry, root)
+                item = project(library, entry, root)
                 if item is None:
                     continue
                 if len(available) == PAGE_SIZE:
@@ -692,6 +721,15 @@ class ShareHandler(BaseHTTPRequestHandler):
             try:
                 catalog = self.server.catalog
                 root = self.server.selected[library]
+                if params.get('view') == ['cards'] and hasattr(catalog, 'browse_cards'):
+                    cards, next_offset = catalog.browse_cards(library, kind, q, offset, root)
+                    if not self.session_active(grants):
+                        return self.reply(401)
+                    result = [{'id':card.public_id,'source':card.source,'author':card.author,'body':card.body,
+                               'media':self.grant_items(grants,((library,item) for item in card.media))}
+                              for card in cards]
+                    return self.json_reply(200, {'cards':result,'offset':offset,'limit':PAGE_SIZE,
+                                                 'next_offset':next_offset})
                 if hasattr(catalog, 'browse_page'):
                     entries, next_offset = catalog.browse_page(library, kind, q, offset, root)
                     pagination = {'next_offset':next_offset}
