@@ -18,7 +18,7 @@ import socket
 import stat
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..archive import original_path
 from ..images import read_image
@@ -47,7 +47,7 @@ PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
 MAX_BROWSE_OFFSET = 1_000_000
 HOURS = 12 * 3600
-API_ROUTES = frozenset(('/api/libraries','/api/items','/api/overview','/api/random-videos'))
+API_ROUTES = frozenset(('/api/libraries','/api/library-cover','/api/items','/api/overview','/api/random-videos'))
 MEDIA_ROUTE = re.compile(r'/media/([a-f0-9]{48})(/thumb)?')
 COMIC_ROUTE = re.compile(r'/comic/([a-f0-9]{48})(?:/(cover|[0-9]{1,5}))?')
 
@@ -101,9 +101,11 @@ class MediaAccess:
 
 class ShareCatalog:
     """Project only catalogued files physically inside the explicitly shared root."""
-    def __init__(self, store, libraries, collection, comic_covers=None, preview_cache=None, cancel=None):
+    def __init__(self, store, libraries, collection, comic_covers=None, preview_cache=None, cancel=None,
+                 library_assets=None):
         self.store, self.manager, self.collection = store, libraries, collection
         self.comic_covers = comic_covers
+        self.library_assets = library_assets
         self.preview_cache = preview_cache
         self.cancel = cancel or threading.Event()
         self.thumbnail_slots = threading.BoundedSemaphore(3)
@@ -111,7 +113,24 @@ class ShareCatalog:
 
     def libraries(self):
         with self.manager.lock:
-            return [{'id':lib['id'], 'name':lib['name'], 'root':lib['path']} for lib in self.manager.items]
+            return [{'id':lib['id'], 'name':lib['name'], 'root':lib['path'],
+                     'emoji':lib.get('emoji'), 'cover':lib.get('cover')} for lib in self.manager.items]
+
+    def library_cover(self, library, root):
+        if self.library_assets is None or not self.thumbnail_slots.acquire(blocking=False):
+            return None
+        try:
+            current = self.manager.get(library)
+            if current['path'] != root:
+                return None
+            cover = current.get('cover')
+            data = self.library_assets.cover_jpeg(cover)
+            latest = self.manager.get(library)
+            return data if latest['path'] == root and latest.get('cover') == cover else None
+        except (OSError, ValueError):
+            return None
+        finally:
+            self.thumbnail_slots.release()
 
     def summary(self, selected):
         if not selected:
@@ -596,7 +615,36 @@ class ShareHandler(BaseHTTPRequestHandler):
                   if lib['id'] in self.server.selected and lib.get('root') == self.server.selected[lib['id']]}
         libs = [{'id':lib['id'], 'name':lib['name']} for lib in active.values()]
         if parts.path == '/api/libraries':
+            if parts.query == 'view=cards':
+                for card in libs:
+                    lib = active[card['id']]
+                    root = lib.get('root')
+                    if lib.get('emoji'):
+                        card['emoji'] = lib['emoji']
+                    cover = lib.get('cover')
+                    if isinstance(cover, dict) and cover.get('kind') == 'image':
+                        card['cover'] = '/api/library-cover?' + urlencode({'library':card['id']})
+                    try:
+                        counts = catalog.summary({card['id']:root})
+                    except (OSError, ValueError):
+                        continue
+                    card['counts'] = {key:counts[key] for key in ('video_count','image_count','comic_count')
+                                      if key in counts}
+                if not self.session_active(grants):
+                    return self.reply(401)
             return self.json_reply(200, libs)
+        if parts.path == '/api/library-cover':
+            try:
+                params = parse_qs(parts.query, max_num_fields=1)
+                library = params['library'][0]
+            except (KeyError, ValueError):
+                return self.reply(404)
+            if library not in active or not hasattr(catalog, 'library_cover'):
+                return self.reply(404)
+            data = catalog.library_cover(library, active[library].get('root'))
+            if not data or not self.session_active(grants):
+                return self.reply(404)
+            return self.reply(200, data, 'image/jpeg')
         if parts.path == '/api/overview':
             recent = []
             for key, lib in active.items():

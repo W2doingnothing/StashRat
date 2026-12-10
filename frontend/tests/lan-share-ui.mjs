@@ -56,18 +56,23 @@ from time import sleep
 root = Path(sys.argv[1]).resolve()
 class Catalog:
     def libraries(self):
-        return [{'id':'shared','name':'Fixture collection'}, {'id':'hidden','name':'Not shared'}]
+        return [{'id':'shared','name':'Zeta fixture','emoji':'🎬','cover':{'kind':'image','value':'fixture-cover'}},
+                {'id':'archive','name':'Alpha fixture'},
+                {'id':'hidden','name':'Not shared','cover':{'kind':'image','value':'hidden-cover'}}]
+    def library_cover(self, library, scope):
+        return (root/'page.jpg').read_bytes() if library in ('shared','hidden') else None
     def page(self, lib, kind, query, offset, scope):
         entries = [MediaAccess('photo.png','image','Fixture photo'),
                    MediaAccess('clip.webm','video','Fixture clip'),
                    MediaAccess('clip-two.webm','video','Fixture second video'),
                    MediaAccess('book','comic','Fixture book')]
+        if lib=='archive':
+            entries = [MediaAccess('photo.png','image','Archive picture')]
         if query:
             sleep(.24)  # Proves that the test waits for the new search result, not the old list.
         entries = [i for i in entries if (kind=='all' or kind==i.kind) and query.lower() in i.title.lower()]
         return entries,len(entries),0
     def summary(self, selected):
-        assert list(selected)==['shared']
         return {'image_count':1,'video_count':2,'comic_count':1}
     def video_thumbnail(self, lib, media, scope):
         return (root/'page.jpg').read_bytes()
@@ -80,7 +85,7 @@ class Catalog:
 
 share=LanShare(Catalog(), addresses=lambda:['127.0.0.1'])
 try:
-    print(share.start({'address':'127.0.0.1','port':0,'library_ids':['shared'],'password':'fixture-password'})['url'])
+    print(share.start({'address':'127.0.0.1','port':0,'library_ids':['archive','shared'],'password':'fixture-password'})['url'])
     sys.stdin.read()
 finally:
     share.stop()
@@ -95,16 +100,44 @@ finally:
   page.setDefaultTimeout(8000);
   const errors=[];
   page.on("pageerror", (e) => errors.push(e.message));
+  const overviewRequests = [];
+  page.on("request", request => { if(new URL(request.url()).pathname==="/api/overview")overviewRequests.push(request.url()); });
   await page.goto(origin, {waitUntil:"domcontentloaded"});
   await page.locator("#password").fill("wrong-password");
   await page.locator("#login button").click();
   await page.getByText("无法登录，请核对访问密码。").waitFor();
   await page.locator("#password").fill("fixture-password");
   await page.locator("#login button").click();
-  await page.getByRole("heading",{name:"总览",exact:true}).waitFor();
-  const recent = page.locator("#recent");
-  await recent.getByRole("button",{name:/Fixture book/}).waitFor();
-  assert.equal(await page.locator("#stats dd").nth(1).textContent(),"2");
+  await page.getByRole("heading",{name:"媒体库",exact:true}).waitFor();
+  const home = page.locator("#overview");
+  const cards = home.locator("#libraries .library-card");
+  assert.deepEqual(await cards.allTextContents().then(names=>names.map(s=>s.replace(/\s+/g," ").trim().match(/Zeta fixture|Alpha fixture/)?.[0])), ["Zeta fixture","Alpha fixture"]);
+  assert.equal(await home.getByRole("button",{name:"随机刷视频",exact:true}).count(),1);
+  assert.equal(await home.getByText(/最近添加|媒体统计|从已共享的媒体库随机播放/).count(),0);
+  await page.waitForFunction(()=>document.querySelector("#libraries .library-card img")?.naturalWidth>0);
+  const layout = async () => cards.evaluateAll(items=>items.map(item=>{
+    const {x,y,width,height}=item.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  const phone = await layout();
+  assert.equal(phone[0].x,phone[1].x);
+  assert.ok(phone[0].y < phone[1].y);
+  await page.setViewportSize({width:1271,height:827});
+  const desktop = await layout();
+  assert.equal(desktop[0].y,desktop[1].y);
+  assert.ok(desktop[0].x < desktop[1].x);
+  assert.ok(Math.abs(desktop[0].width/desktop[0].height-16/9)<.03);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.request.get(origin+"api/library-cover?library=hidden").then(r=>r.status()),404);
+  assert.equal(await fetch(origin+"api/library-cover?library=shared").then(r=>r.status),401);
+  await cards.nth(1).click();
+  await page.getByRole("heading",{name:"Alpha fixture",exact:true}).waitFor();
+  await page.locator("#grid").getByRole("button",{name:/Archive picture/}).waitFor();
+  assert.equal(await page.locator("#grid").getByRole("button",{name:/Fixture clip/}).count(),0);
+  await page.getByRole("button",{name:"返回媒体库",exact:true}).click();
+  await cards.first().click();
+  await page.getByRole("heading",{name:"Zeta fixture",exact:true}).waitFor();
+  const recent = page.locator("#grid");
   const recentVideo = recent.getByRole("button",{name:/Fixture clip/});
   await recentVideo.locator("img").scrollIntoViewIfNeeded();
   await recentVideo.locator("img").evaluate(img=>img.decode());
@@ -149,6 +182,7 @@ finally:
   await page.locator("#comic-prev").tap();
   await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="1 / 2");
   await page.locator("#comic-close").click();
+  await page.getByRole("button",{name:"返回媒体库",exact:true}).click();
   await page.locator("#open-feed").click();
   await page.waitForFunction(()=>document.querySelector("#feed-video")?.videoWidth>0);
   const first = await page.locator("#feed-title").textContent();
@@ -167,9 +201,9 @@ finally:
   await page.locator("#feed-prev").click();
   await page.waitForFunction((title)=>document.querySelector("#feed-title").textContent===title,first);
   await page.locator("#feed-close").click();
-  await page.locator("#show-gallery").click();
-  await page.getByRole("heading",{name:"已共享的媒体库"}).waitFor();
-  assert.deepEqual(await page.locator("#library option").allTextContents(), ["Fixture collection"]);
+  await cards.first().click();
+  await page.getByRole("heading",{name:"Zeta fixture",exact:true}).waitFor();
+  assert.deepEqual(await page.locator("#library option").allTextContents(), ["Zeta fixture","Alpha fixture"]);
   await page.getByRole("button",{name:/Fixture photo/}).click();
   await page.waitForFunction(() => document.querySelector("#media img")?.naturalWidth > 0);
   await page.getByRole("button",{name:"关闭预览"}).click();
@@ -220,6 +254,7 @@ finally:
   await page.getByRole("button",{name:"退出",exact:true}).click();
   await page.getByRole("heading",{name:"打开媒体库"}).waitFor();
   assert.deepEqual(errors, []);
+  assert.deepEqual(overviewRequests, []);
   console.log("PASS LAN browser on mobile dimensions: auth, overview, fullscreen aspect and swipe, comic taps and resume, scoped search, video Range, logout");
 } finally {
   if (child && child.exitCode===null) { child.stdin.end(); await once(child,"exit"); }
