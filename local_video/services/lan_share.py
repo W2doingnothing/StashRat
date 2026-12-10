@@ -93,6 +93,7 @@ class MediaAccess:
     title: str
     key: str = ''
     added_at: float = 0
+    content_id: int | None = None
 
     @property
     def public_id(self):
@@ -150,7 +151,7 @@ class ShareCatalog:
         if not selected:
             return {'image_count':0, 'video_count':0, 'comic_count':0}
         self.store.catalog.ensure_ready()
-        return self.store.resources.summary(list(selected.values()), libraries=selected)
+        return self.store.resources.summary(list(selected.values()), libraries=selected, share_titles_only=True)
 
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
@@ -167,7 +168,8 @@ class ShareCatalog:
     def _playable_entry(self, library, entry, root):
         for loc in entry['locations']:
             access = MediaAccess((loc['id'], loc.get('local_entry'), loc.get('local_location')),
-                                 entry['media_type'], entry['title'][:220], entry['key'], entry['added_at'] or 0)
+                                 entry['media_type'], entry['title'][:220], entry['key'],
+                                 entry['added_at'] or 0, entry.get('content_id'))
             accessible = (self.comic_source(library, access, root) if access.kind == 'comic'
                           else self.file(library, access, root))
             if accessible is not None:
@@ -217,13 +219,45 @@ class ShareCatalog:
                 return available, None
         return available, offset
 
+    def grant_visible(self, library, access, root):
+        try:
+            return (self.manager.get(library)['path'] == root
+                    and not self.store.resources.share_hidden(
+                        root, content_id=access.content_id, local_entry=access.identity[1]))
+        except (ValueError, KeyError):
+            return False
+
+    def _shared_location(self, path, root, origin_type, origin_id, *, registered=None):
+        if not path.is_absolute() or not path.is_relative_to(root) or '..' in path.parts:
+            return None
+        if origin_id is not None:
+            links = self.store.duplicate_links
+            link = links.link(origin_type, origin_id, path)
+            if link is not None:
+                if Path(link['source_root']) != root or Path(link['target_root']) != root:
+                    return None
+                path = links.resolve(origin_type, origin_id, path)
+            elif registered is not None and self.collection.state(registered) != 'available':
+                return None
+        if not path.is_absolute() or not path.is_relative_to(root) or selected_path(path) != path:
+            return None
+        return path
+
+    def _shared_local_location(self, entry, location, root, *, allow_directory=False):
+        row = next((row for row in self.collection.location_rows(entry)
+                    if row['id'] == location), None)
+        if row is None or (row['directory'] and not allow_directory):
+            return None
+        return self._shared_location(Path(row['path']), root, 'local', location, registered=row)
+
     def comic_source(self, library, access, expected_root):
         _, entry_id, location = access.identity
         if entry_id is None or location is None:
             return None
         try:
             root = Path(expected_root)
-            if self.manager.get(library)['path'] != expected_root or root.drive.startswith(chr(92)*2):
+            if (not self.grant_visible(library, access, expected_root)
+                    or root.drive.startswith(chr(92)*2) or selected_path(root) != root):
                 return None
             with self.store.lock:
                 member = self.store.db.execute(
@@ -234,14 +268,8 @@ class ShareCatalog:
             entry = self.collection.entry(entry_id)
             if entry['kind'] != 'comic':
                 return None
-            row = self.collection.get_location(entry_id,location)
-            if not row:
-                return None
-            path = Path(row['path'])
-            if (not path.is_absolute() or not path.is_relative_to(root)
-                    or selected_path(root) != root or selected_path(path) != path):
-                return None
-            return path, entry
+            path = self._shared_local_location(entry_id, location, root, allow_directory=True)
+            return (path, entry) if path is not None else None
         except (OSError, ValueError, RuntimeError):
             return None
 
@@ -328,8 +356,7 @@ class ShareCatalog:
     def file(self, library, access, expected_root):
         job, local_entry, location = access.identity
         try:
-            current = self.manager.get(library)
-            if current['path'] != expected_root:
+            if not self.grant_visible(library, access, expected_root):
                 return None
             root = Path(expected_root)
             if root.drive.startswith('\\\\') or selected_path(root) != root:
@@ -341,25 +368,22 @@ class ShareCatalog:
                     registered = self.store.db.execute(
                         'SELECT 1 FROM local_memberships WHERE entry=? AND library=?',
                         (local_entry, library)).fetchone()
-                row = self.collection.get_location(local_entry, location) if registered else None
-                if row is None or row['directory']:
-                    return None
-                path = Path(row['path'])
+                path = self._shared_local_location(local_entry, location, root) if registered else None
             elif job > 0:
                 rows = self.store.get_many([job])
                 if (not rows or rows[0]['state'] != 'completed'
                         or Path(rows[0]['output']) != root):
                     return None
                 row = rows[0]
-                path = Path(row['local_path']) if row.get('local_path') else original_path(row)
+                original = Path(row['local_path']) if row.get('local_path') else original_path(row)
+                path = self._shared_location(original, root, 'x', job)
             else:
                 with self.store.lock:
                     row = self.store.db.execute('SELECT local_path,output,state FROM model_locations WHERE id=?', (-job,)).fetchone()
                 if not row or row['state'] != 'completed' or not row['local_path'] or Path(row['output']) != root:
                     return None
-                path = Path(row['local_path'])
-            if (not path.is_absolute() or not path.is_relative_to(root) or selected_path(path) != path
-                    or not path.is_file()):
+                path = self._shared_location(Path(row['local_path']), root, None, None)
+            if path is None or not path.is_file():
                 return None
             mime = MEDIA_TYPES.get(path.suffix.lower())
             return (path, mime) if mime and mime.startswith(access.kind + '/') else None
@@ -725,9 +749,12 @@ class ShareHandler(BaseHTTPRequestHandler):
                     cards, next_offset = catalog.browse_cards(library, kind, q, offset, root)
                     if not self.session_active(grants):
                         return self.reply(401)
-                    result = [{'id':card.public_id,'source':card.source,'author':card.author,'body':card.body,
-                               'media':self.grant_items(grants,((library,item) for item in card.media))}
-                              for card in cards]
+                    result = []
+                    for card in cards:
+                        media = self.grant_items(grants,((library,item) for item in card.media))
+                        if media:
+                            result.append({'id':card.public_id,'source':card.source,'author':card.author,
+                                           'body':card.body,'media':media})
                     return self.json_reply(200, {'cards':result,'offset':offset,'limit':PAGE_SIZE,
                                                  'next_offset':next_offset})
                 if hasattr(catalog, 'browse_page'):
@@ -750,19 +777,21 @@ class ShareHandler(BaseHTTPRequestHandler):
         if not grant or grant[0] not in active or (grant[1].kind == 'comic') != bool(comic):
             return self.reply(404)
         root = self.server.selected[grant[0]]
+        if not self.grant_visible(*grant, root):
+            return self.reply(404)
         if comic:
             return self.serve_comic(grant, root, ticket, comic.group(2), grants)
         if media.group(2):
             if grant[1].kind != 'video':
                 return self.reply(404)
             data = catalog.video_thumbnail(*grant,root)
-            if not data or not self.session_active(grants):
+            if not data or not self.session_active(grants) or not self.grant_visible(*grant, root):
                 return self.reply(404)
             return self.reply(200,data,'image/jpeg')
         file = catalog.file(*grant, root)
         if not file:
             return self.reply(404)
-        self.stream(*file, grants)
+        self.stream(*file, grants, grant=grant)
 
     @staticmethod
     def dedup(entries):
@@ -774,10 +803,19 @@ class ShareHandler(BaseHTTPRequestHandler):
                 result.append((library, access))
         return result
 
+    def grant_visible(self, library, access, root):
+        # Minimal synthetic HTTP fixtures need no persistent catalog.
+        catalog = self.server.catalog
+        return not hasattr(catalog, 'grant_visible') or catalog.grant_visible(library, access, root)
+
     def grant_items(self, grants, entries):
         result = []
+        # Read visibility outside the session lock. Never mint a usable ticket
+        # for a card recycled between catalog projection and serialization.
+        available = [(library, access) for library, access in entries
+                     if self.grant_visible(library, access, self.server.selected[library])]
         with self.server.lock:
-            for library, access in entries:
+            for library, access in available:
                 ticket = secrets.token_hex(24)
                 grants[ticket] = (library, access)
                 if len(grants) > 2048:
@@ -800,7 +838,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         catalog = self.server.catalog
         try:
             pages = catalog.comic_manifest(*grant, root)
-            if not pages or not self.session_active(grants):
+            if not pages or not self.session_active(grants) or not self.grant_visible(*grant, root):
                 return self.reply(404)
             if target is None:
                 return self.json_reply(200,{'id':grant[1].public_id,'title':grant[1].title,
@@ -814,11 +852,14 @@ class ShareHandler(BaseHTTPRequestHandler):
             data = catalog.comic_image(*grant, root, page)
         except (OSError, ValueError, RuntimeError):
             return self.reply(404)
-        if not data or not self.session_active(grants):
+        if not data or not self.session_active(grants) or not self.grant_visible(*grant, root):
             return self.reply(404)
         self.reply(200,data,'image/jpeg')
 
-    def stream(self, path, mime, grants):
+    def stream(self, path, mime, grants, *, grant=None):
+        def active():
+            return self.session_active(grants) and (grant is None
+                   or self.grant_visible(*grant, self.server.selected[grant[0]]))
         try:
             previous = path.stat()
             file = path.open('rb')
@@ -847,14 +888,14 @@ class ShareHandler(BaseHTTPRequestHandler):
             else:
                 status, start, end = 200, 0, size-1
             remaining = end-start+1
-            if not self.session_active(grants):
+            if not active():
                 return self.reply(404)
             self.reply(status, content_type=mime, size=remaining, extra=headers)
             if self.command == 'HEAD':
                 return
             file.seek(start)
-            while remaining and not self.server.stopping.is_set():
-                if self.server.session(self._token(), self.client_address[0]) is not grants:
+            while remaining:
+                if not active():
                     return
                 block = file.read(min(256 * 1024, remaining))
                 if not block:

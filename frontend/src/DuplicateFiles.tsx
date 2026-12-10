@@ -193,7 +193,7 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
       {step === "confirm" && visiblePaths ? (
         <section className="duplicate-confirm" aria-label="确认回收文件">
           <h3>确认回收选中的 {marked.length} 份文件？</h3>
-          <p>只移动下面列出的副本到系统回收站。原来的某些收藏引用可能失效。</p>
+          <p>桌面收藏会改用保留的文件，再把下面的副本移入回收站。改用其他库文件的卡片不会显示在原库的局域网分享中。</p>
           <ul>{group.copies.filter(copy => marked.includes(copy.id)).map(copy => <li key={copy.id}>{copy.path}</li>)}</ul>
           <div className="duplicate-actions duplicate-dialog-actions">
             <Button variant="outline" disabled={working} onClick={() => { setStep("copies"); setError(""); }}>返回选择</Button>

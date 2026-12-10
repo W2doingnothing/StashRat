@@ -21,6 +21,7 @@ DEFAULTS = dict(confirm_removal=True, privacy_mode=False, theme='light', accent=
                 overview_layout='', overview_group_size=3, random_video_libraries=[],
                 schedule_enabled=False, schedule_start='00:00', schedule_end='05:00',
                 close_to_tray=False, startup_to_tray=False, start_with_windows=False,
+                lan_share_on_start=False,
                 telegram_scan_rules=[], x_scan_on_start=False, x_scan_in_window=False,
                 x_scan_library='', x_scan_interval=60, x_scan_account_ids=[])
 
@@ -69,7 +70,7 @@ class SettingsService:
         except FileNotFoundError: saved = {}
         if not isinstance(saved, dict): raise ValueError('设置文件格式无效')
         self.values = {**DEFAULTS, **saved}
-        for key in ('comic_spread', 'comic_remember_progress', 'telegram_parallel_chunks'):
+        for key in ('comic_spread', 'comic_remember_progress', 'telegram_parallel_chunks', 'lan_share_on_start'):
             if type(self.values[key]) is not bool:
                 self.values[key] = DEFAULTS[key]
         if type(self.values['video_volume']) is not int or not 0 <= self.values['video_volume'] <= 100:
@@ -227,7 +228,7 @@ class SettingsService:
         if not isinstance(patch, dict) or set(patch)-DEFAULTS.keys(): raise ValueError('不支持的设置字段')
         values = {**self.values, **patch}
         for key in ('schedule_enabled', 'close_to_tray', 'startup_to_tray', 'start_with_windows',
-                    'x_scan_on_start', 'x_scan_in_window'):
+                    'lan_share_on_start', 'x_scan_on_start', 'x_scan_in_window'):
             if type(values[key]) is not bool:
                 raise ValueError('自动任务或启动开关无效')
         for key in ('schedule_start', 'schedule_end'):

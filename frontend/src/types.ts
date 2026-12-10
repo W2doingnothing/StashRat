@@ -36,6 +36,7 @@ export type Settings = {
   close_to_tray?: boolean;
   startup_to_tray?: boolean;
   start_with_windows?: boolean;
+  lan_share_on_start?: boolean;
   telegram_scan_rules?: TelegramScanRule[];
   x_scan_on_start?: boolean;
   x_scan_in_window?: boolean;

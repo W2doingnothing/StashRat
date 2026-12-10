@@ -21,7 +21,21 @@ def startup_arguments():
 
 
 def startup_command():
-    return subprocess.list2cmdline(startup_arguments())
+    return subprocess.list2cmdline([*startup_arguments(), "--windows-login"])
+
+
+def refresh_startup_command():
+    """Upgrade this install's old Run entry, never create or replace another entry."""
+    import winreg
+    legacy = subprocess.list2cmdline(startup_arguments())
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+            current, kind = winreg.QueryValueEx(key, 'StashRat')
+            if kind == winreg.REG_SZ and current == legacy:
+                winreg.SetValueEx(key, 'StashRat', 0, winreg.REG_SZ, startup_command())
+    except FileNotFoundError:
+        pass
 
 
 def launch_replacement(home):

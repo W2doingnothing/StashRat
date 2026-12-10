@@ -445,7 +445,7 @@ class LocalLibraryService:
 
     def open(self, p):
         entry = self.collection.entry(p['id'])
-        row = self.collection.get_location(entry['id'], p.get('location_id'))
+        row = self.collection.get_location(entry['id'], p.get('location_id'), follow_duplicates=True)
         if not row:
             raise ValueError('本地文件不可用，请重新定位')
         path = Path(row['path'])
@@ -659,7 +659,7 @@ class LocalLibraryService:
                     return None
                 return self.comic_page(dict(id=entry['id'],page_id=entry['cover'] if entry['cover'] not in (None,'__custom__')
                                             else pages[0]['id'],thumbnail=not p.get('large')))
-            row = self.collection.get_location(entry['id'], p.get('location_id'))
+            row = self.collection.get_location(entry['id'], p.get('location_id'), follow_duplicates=True)
             if not row:
                 return None
             return self.local_raster(entry,row,size)
@@ -696,7 +696,7 @@ class LocalLibraryService:
         while True:
             rows = self.collection.rows(sql, (*libraries, offset))
             for row in rows:
-                if self.collection.get_location(row['id']):
+                if self.collection.get_location(row['id'], follow_duplicates=True):
                     return row
             if len(rows) < 16:
                 return None
@@ -709,8 +709,9 @@ class LocalLibraryService:
             raise ValueError('找不到该漫画页面')
         size = (360,360) if p.get('thumbnail') else (1800,1800)
         with self.reader_slots:
-            for row in self.collection.location_rows(entry['id']):
-                if self.collection.state(row) != 'available':
+            for original in self.collection.location_rows(entry['id']):
+                row = self.collection.readable_location(original)
+                if row is None:
                     continue
                 try:
                     path = Path(row['path'])

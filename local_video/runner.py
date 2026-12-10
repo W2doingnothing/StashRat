@@ -161,12 +161,15 @@ class Runner:
             staging = not recheck and bool(library and library.get('auto_flatten'))
             destination = original_path(row) if force or staging else destination_for(row)
             if recheck:
+                original = destination
+                destination = self.store.duplicate_links.resolve('x',job_id,original)
                 if not destination.is_file():
                     raise RuntimeError('找不到视频；下载记录保留，不会自动重新下载')
                 if destination.stat().st_size != row['bytes'] or file_hash(destination, cancel, progress) != row['sha256']:
                     raise RuntimeError('视频校验不符；下载记录保留，可选中后强制重新下载')
                 check_image(destination, extension_for(row)) if row.get('media_type') == 'image' else probe_video(destination)
-                save_receipt(row, destination)
+                if destination == original:
+                    save_receipt(row, destination)
                 self.store.set_state(job_id, 'completed', **{k: row[k] for k in ('bytes', 'sha256', 'verification')})
                 return 'successful'
             downloader = Downloader(request_bytes=request_bytes_for(self.settings.get('request_strategy', 'conservative')), proxy=self.settings.get('proxy', ''), connections=self.settings.get('connections', 4), max_bytes=int(self.settings.get('max_mb', 0)) * 1024**2 or None, url_policy=lambda url: validate_media_url(url, row.get('media_type','video')))
@@ -202,6 +205,7 @@ class Runner:
                     self.store.finish_relocation(job_id)
                     save_receipt({**row, **result}, destination, clear_pending=True)
                 if force:
+                    self.store.duplicate_links.discard('x', job_id)
                     self.store.set_force(job_id, False)
             self._place_download(row, cancel)
             if result.get('verification') == 'sha256-only':

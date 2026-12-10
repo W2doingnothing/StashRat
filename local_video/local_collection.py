@@ -197,10 +197,23 @@ class LocalCollection:
         except OSError:
             return 'offline'
 
-    def get_location(self, entry, location=None):
+    def readable_location(self, row):
+        if self.state(row) == 'available':
+            return row
+        if row['directory']:
+            return None
+        link = self.store.duplicate_links.link('local', row['id'], row['path'])
+        if link and self.store.duplicate_links.verified(link['target_path'], link['target_root'], link['target_sig']):
+            return {**row, 'path':link['target_path'], 'root':link['target_root'], 'sig':link['target_sig'],
+                    'path_key':path_key(link['target_path']), 'managed':0, 'owner':None}
+        return None
+
+    def get_location(self, entry, location=None, *, follow_duplicates=False):
         rows = self.location_rows(entry)
         if location is not None:
             rows = [row for row in rows if row['id'] == location]
+        if follow_duplicates:
+            return next((resolved for row in rows if (resolved := self.readable_location(row)) is not None), None)
         return next((row for row in rows if self.state(row) == 'available'), None)
 
     def set_tags(self, entry, names):
@@ -342,6 +355,8 @@ class LocalCollection:
             for location in self.location_rows(identifier):
                 state = self.state(location)
                 owned = location['managed'] and location['owner'] == library
+                if state != 'available' and self.readable_location(location):
+                    state, owned = 'available', False
                 row['locations'].append(dict(
                     id=location['id'], state=state, managed=bool(location['managed']),
                     manageable=bool(owned and state == 'available' and Path(location['path']) != Path(location['root'])),

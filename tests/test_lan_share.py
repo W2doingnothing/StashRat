@@ -88,6 +88,181 @@ class LanShareTest(unittest.TestCase):
             finally:
                 service._close()
 
+    def test_recycled_cross_root_hides_whole_card_and_revokes_old_grants(self):
+        from io import BytesIO
+        from urllib.parse import urlsplit
+        from zipfile import ZipFile
+        from PIL import Image
+        from local_video.local_import_files import comic_pages
+        from local_video.desktop_service import DesktopService
+        from local_video.local_collection import file_signature, path_key
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            one, two = root/'one', root/'two'
+            for directory in (one, two):
+                directory.mkdir()
+            service = DesktopService(root/'data', root)
+            try:
+                service._libraries.items = [dict(id=p.name, name=p.name, path=str(p)) for p in (one, two)]
+                store = service._store
+                db, model = store.db, store.model
+                def tweet(body, attachment, kind):
+                    ext = 'jpg' if kind == 'image' else 'mp4'
+                    path = one/f'{attachment}.{ext}'
+                    path.write_bytes(b'synthetic')
+                    with store.lock, db:
+                        job = db.execute(
+                            "INSERT INTO jobs(tweet_id,media_id,author,url,source,output,quality,state,local_path,"
+                            "media_type,extension,tweet_text) VALUES(?,?, 'author','unused','unused',?,'original',"
+                            "'completed',?,?,?,?)",
+                            (body,attachment,str(one),str(path),kind,ext,body)).lastrowid
+                        store.resources.record(job)
+                    return job,path
+
+                def local_file(directory, name, kind='image', payload=b'synthetic'):
+                    ext = {'image':'jpg','video':'mp4','comic':'cbz'}[kind]
+                    path = directory/f'{name}.{ext}'
+                    path.write_bytes(payload)
+                    with store.lock, db:
+                        entry = db.execute("INSERT INTO local_entries(kind,digest,title,extension,bytes,added) "
+                                           "VALUES(?,?,?,?,9,3)", (kind,name,name,ext)).lastrowid
+                        location = db.execute(
+                            "INSERT INTO local_locations(entry,path,path_key,root,directory,managed,owner,sig) "
+                            "VALUES(?,?,?,?,0,1,?,?)",
+                            (entry,str(path),path_key(path),str(directory),directory.name,
+                             json.dumps(file_signature(path)))).lastrowid
+                        if kind == 'comic':
+                            db.execute('UPDATE local_entries SET pages=? WHERE id=?',
+                                       (json.dumps(comic_pages(path)),entry))
+                        db.execute('INSERT INTO local_memberships VALUES (?,?)',(directory.name,entry))
+                    return path,entry,location
+
+                def telegram(body, attachment, kind, order, post='fixture-post'):
+                    path, entry, location = local_file(one, attachment, kind)
+                    content = model.content('telegram','fixture-channel',post,'fixture-author',body)
+                    variant = model.variant(model.media(content,str(order),kind),'original',path.suffix[1:])
+                    model_location = model.location(variant,one,path)
+                    with store.lock, db:
+                        db.execute('INSERT INTO telegram_saved VALUES (?,?,?,?,?,?,?)',
+                                   ('one',variant,entry,location,model_location,order,'unused'))
+                    return path, location
+
+                cross_job,cross_path = tweet('Hidden X card','original-x','image')
+                tweet('Hidden X card','sibling-x','video')
+                cross_tg,cross_tg_id = telegram('Hidden Telegram card','original-tg','image',0)
+                telegram('Hidden Telegram card','sibling-tg','video',1)
+                cross_local,_,cross_local_id = local_file(one,'Hidden local card')
+                same_job,same_path = tweet('Same root card','same-root-old','video')
+                own_target,_,_ = local_file(two,'Keeper under two')
+                same_target,_,_ = local_file(one,'Keeper under one','video')
+
+                same_local,_,same_local_id = local_file(one,'Same local card','video')
+                same_tg,same_tg_id = telegram('Same Telegram card','same-tg','video',0,'same-post')
+                image,archive = BytesIO(),BytesIO()
+                Image.new('RGB',(8,8), 'red').save(image,format='PNG')
+                with ZipFile(archive,'w') as cbz:
+                    cbz.writestr('001.png',image.getvalue())
+                same_book,_,same_book_id = local_file(one,'Same comic card','comic',archive.getvalue())
+                book_target,_,_ = local_file(one,'Keeper comic','comic',archive.getvalue())
+
+                # The real redirect store and resolver run against synthetic
+                # paths only. Removing the fixture stands in for system recycling.
+                links = store.duplicate_links
+                with patch.object(links,'resolve',wraps=links.resolve) as resolver:
+                    catalog = service._lan_share.catalog
+                    share = LanShare(catalog,addresses=lambda:['127.0.0.1'])
+                    try:
+                        state = share.start({'address':'127.0.0.1','port':0,'library_ids':['one','two'],
+                                             'password':'fixture-password'})
+                        port = urlsplit(state['url']).port
+                        def request(route, headers=None, method='GET', body=None):
+                            with closing(http.client.HTTPConnection('127.0.0.1',port,timeout=4)) as conn:
+                                conn.request(method,route,body,headers or {})
+                                reply = conn.getresponse()
+                                return reply.status,dict(reply.getheaders()),reply.read()
+                        code,headers,_ = request('/api/login',{'Content-Type':'application/json','Origin':state['url'].rstrip('/')},
+                                                 'POST',json.dumps({'password':'fixture-password'}))
+                        self.assertEqual(code,204)
+                        auth = {'Cookie':headers['Set-Cookie'].split(';')[0]}
+                        def get(route):
+                            code,_,body = request(route,auth)
+                            self.assertEqual(code,200)
+                            return json.loads(body)
+                        prefix = '/api/items?library=one&view=cards'
+                        prior = get(prefix)['cards']
+                        old_tickets = [item['url'] for card in prior if card['body'].startswith('Hidden')
+                                       for item in card['media']]
+                        self.assertEqual(len(old_tickets),4)
+                        old_same_root, = [card['media'][0]['url'] for card in prior
+                                          if card['body']=='Same root card']
+                        def card_url(cards, title):
+                            card, = [card for card in cards if card['body']==title or
+                                     any(item['title']==title for item in card['media'])]
+                            return card['media'][0]['url']
+                        titles = ('Same local card','Same Telegram card','Same comic card')
+                        old_local,old_tg,old_book = [card_url(prior,title) for title in titles]
+                        old_page = get(old_book)['pages'][0]['url']
+                        expected_page = request(old_page,auth)[2]
+                        self.assertTrue(expected_page.startswith(bytes.fromhex('ffd8')))
+                        for ticket in [*old_tickets,old_same_root,old_local,old_tg]:
+                            self.assertEqual(request(ticket,auth)[0],200)
+
+                        for typ, identifier, path,target in (
+                            ('x',cross_job,cross_path,own_target), ('local',cross_tg_id,cross_tg,own_target),
+                            ('local',cross_local_id,cross_local,own_target), ('x',same_job,same_path,same_target),
+                            ('local',same_local_id,same_local,same_target), ('local',same_tg_id,same_tg,same_target),
+                            ('local',same_book_id,same_book,book_target),
+                        ):
+                            with links.before_recycling(typ,identifier,path,one,file_signature(path),
+                                                        target,target.parent,file_signature(target)):
+                                path.unlink()
+
+                        for ticket in old_tickets:
+                            self.assertEqual(request(ticket,auth)[0],404)
+                            self.assertEqual(request(ticket+'/thumb',auth)[0],404)
+                        for suffix in ('', '&kind=video', '&kind=video&q=Hidden'):
+                            visible = get(prefix+suffix)['cards']
+                            self.assertNotIn('Hidden',json.dumps(visible))
+                        self.assertNotIn('Hidden',json.dumps(get('/api/items?library=one')['items']))
+                        self.assertNotIn('Hidden',json.dumps(get('/api/overview')['recent']))
+                        self.assertNotIn('Hidden',json.dumps(get('/api/random-videos')['items']))
+                        libraries = get('/api/libraries?view=cards')
+                        self.assertEqual(libraries[0]['counts']['image_count'],0)
+                        self.assertEqual(libraries[0]['counts']['video_count'],4)
+                        original, = [card for card in get(prefix)['cards'] if card['body']=='Same root card']
+                        self.assertEqual(request(original['media'][0]['url'],auth)[2],b'synthetic')
+                        self.assertEqual(request(old_same_root,auth)[2],b'synthetic')
+                        updated = get(prefix)['cards']
+                        new_local,new_tg,new_book = [card_url(updated,title) for title in titles]
+                        for ticket in (old_local,old_tg,new_local,new_tg):
+                            self.assertEqual(request(ticket,auth)[2],b'synthetic')
+                        for ticket in (old_book,new_book):
+                            self.assertEqual(request(get(ticket)['pages'][0]['url'],auth)[2],expected_page)
+                        self.assertEqual(request(old_page,auth)[2],expected_page)
+                        only_keeper, = get('/api/items?library=two&view=cards')['cards']
+                        self.assertEqual(only_keeper['media'][0]['title'],'Keeper under two')
+                        share.stop()
+                        state = share.start({'address':'127.0.0.1','port':0,'library_ids':['one'],
+                                             'password':'fixture-password'})
+                        port = urlsplit(state['url']).port
+                        code,headers,_ = request('/api/login',{'Content-Type':'application/json','Origin':state['url'].rstrip('/')},
+                                                 'POST',json.dumps({'password':'fixture-password'}))
+                        self.assertEqual(code,204)
+                        auth = {'Cookie':headers['Set-Cookie'].split(';')[0]}
+                        self.assertEqual(request('/api/items?library=two&view=cards',auth)[0],404)
+                        self.assertNotIn('Keeper under two',json.dumps(get('/api/overview')))
+                        self.assertNotIn('Hidden',json.dumps(get(prefix)))
+                        self.assertTrue(resolver.call_args_list)
+                        self.assertEqual({call.args for call in resolver.call_args_list}, {
+                            ('x',same_job,same_path), ('local',same_local_id,same_local),
+                            ('local',same_tg_id,same_tg), ('local',same_book_id,same_book),
+                        })
+                    finally:
+                        share.stop()
+            finally:
+                service._close()
+
     def test_comic_checks_session_after_render(self):
         handler = object.__new__(ShareHandler)
         handler.server = Mock()

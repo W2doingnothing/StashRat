@@ -29,12 +29,16 @@ class MediaService:
         self.libraries.manager.appearance(library['id'],emoji=emoji,cover=cover)
         return cover
 
+    def _saved_path(self,row):
+        path = destination_for(row)
+        return self.store.duplicate_links.resolve('x',row['id'],path) if row['state']=='completed' else path
+
     def open(self,action,p):
         if action=='open_profile':return self.native.open_url(profile_url(p['handle']))
         rows=self.store.get_many([p['job_id']])
         if not rows:raise ValueError('找不到媒体记录')
         if action=='open_tweet':return self.native.open_url(validate_source_url(rows[0]['source']))
-        path=destination_for(rows[0])
+        path=self._saved_path(rows[0])
         return self.native.open_file(path.parent if action=='open_folder' else path)
 
     def clear(self,p):
@@ -57,7 +61,11 @@ class MediaService:
         try:
             rows=self.store.get_many([int(p['job_id'])])
             if not rows:return None
-            image=self.cache.load(rows[0],self.settings.credentials.get('proxy',''),self.runtime.cancel,(900,600))
+            row = rows[0]
+            if row['state']=='completed' and row['media_type']=='image':
+                path = self._saved_path(row)
+                row = {**row, 'local_path':str(path), 'extension':path.suffix[1:].lower()}
+            image=self.cache.load(row,self.settings.credentials.get('proxy',''),self.runtime.cancel,(900,600))
             try:
                 buffer=BytesIO();image.save(buffer,format='JPEG',quality=85)
                 return 'data:image/jpeg;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii')
@@ -70,6 +78,6 @@ class MediaService:
         rows=self.store.get_many([p['job_id']])
         if not rows or rows[0]['media_type']!='image' or rows[0]['state']!='completed':
             raise ValueError('找不到已保存的图片')
-        with read_image(destination_for(rows[0]),size=(1600,1600)) as image, BytesIO() as buffer:
+        with read_image(self._saved_path(rows[0]),size=(1600,1600)) as image, BytesIO() as buffer:
             image.save(buffer,format='JPEG',quality=88)
             return 'data:image/jpeg;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii')

@@ -123,9 +123,9 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertEqual(copy['library_ids'], self.ids)
 
     def test_recycle_only_selected_copy_with_verified_survivor(self):
-        one, _, _ = self.local('one', 'keep.jpg', b'copy')
+        one, _, _ = self.local('one', 'keep.mp4', b'copy')
         two = self.add_x('two', 'drop', b'copy')
-        outside, _, _ = self.local('one', 'external.jpg', b'copy', external=True)
+        outside, _, _ = self.local('one', 'external.mp4', b'copy', external=True)
         self.call('start', {'library_ids': self.ids})
         group, = self.wait()['groups']
         copies = {copy['path']: copy for copy in group['copies']}
@@ -160,7 +160,7 @@ class DuplicateScanTests(unittest.TestCase):
 
     def test_new_cross_library_reference_blocks_recycle(self):
         target, entry, _ = self.local('one', 'target.jpg', b'copy')
-        kept, _, _ = self.local('two', 'keep.jpg', b'copy')
+        kept, _, _ = self.local('two', 'keep.mp4', b'copy')
         self.call('start', {'library_ids': self.ids})
         group, = self.wait()['groups']
         copy = next(copy for copy in group['copies'] if copy['path'] == str(target))
@@ -211,6 +211,8 @@ class DuplicateScanTests(unittest.TestCase):
         with patch.object(duplicates, 'recycle_file', side_effect=recycle):
             result = self.call('recycle', {'group_id':group['id'], 'copy_ids':selected})
         self.assertEqual((result['recycled'], result['failed']), (1, 1))
+        locked = next(row for row in self.service._store.list() if row['local_path'].endswith('locked.mp4'))
+        self.assertIsNone(self.service._store.duplicate_links.link('x',locked['id'],locked['local_path']))
         remaining, = result['report']['groups']
         self.assertEqual({Path(copy['path']).name for copy in remaining['copies']}, {'keep.mp4', 'locked.mp4'})
         self.assertEqual(remaining['physical_copies'], 2)
@@ -263,6 +265,81 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertEqual(get({'Origin':origin})[0], 404)
         first.write_bytes(b'changed')
         self.assertFalse(self.service.call('duplicates_play', request)['ok'])
+
+    def test_recycle_preserves_x_and_telegram_cards_and_scan_history(self):
+        from local_video.discovery import Video
+        from local_video.store import Store
+
+        tag_bytes = b'identical video'
+        x = self.add_x('one', '17', tag_bytes)
+        keeper = self.add_x('two', '20', tag_bytes)
+        tg, entry, location = self.local('one', 'telegram-copy.mp4', tag_bytes)
+        store = self.service._store
+        model = store.model
+        content = model.content('telegram', 'peer', '100', 'channel', 'Keep the card')
+        variant = model.variant(model.media(content, '100:1', 'video'), 'original', 'mp4')
+        assigned = model.location(variant, str(self.root / 'one'), str(tg), bytes=len(tag_bytes))
+        with self.lock, self.db:
+            self.db.execute('UPDATE local_entries SET kind=?, bytes=? WHERE id=?', ('video', len(tag_bytes), entry))
+            self.db.execute('INSERT INTO telegram_saved VALUES (?,?,?,?,?,?,?)',
+                            ('one', variant, entry, location, assigned, 100, 'unused'))
+            self.db.execute("UPDATE jobs SET tweet_text='Keep the X card',bytes=? WHERE local_path=?",
+                            (len(tag_bytes),str(x)))
+            job_id = self.db.execute('SELECT id FROM jobs WHERE local_path=?',(str(x),)).fetchone()[0]
+        self.service._local.collection.set_tags(entry, ['keep-me'])
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        selected = [copy['id'] for copy in group['copies'] if copy['path'] in (str(x),str(tg))]
+        with patch.object(duplicates, 'recycle_file', side_effect=lambda path: path.unlink()):
+            result = self.call('recycle', {'group_id':group['id'], 'copy_ids':selected})
+        self.assertEqual(result['recycled'], 2)
+        self.assertFalse(x.exists())
+        self.assertFalse(tg.exists())
+        self.assertEqual(self.service._playback._saved_path({'id':job_id})[0], keeper)
+        self.assertEqual(self.service._playback._local_path({'id':entry,'location_id':location})[0], keeper)
+        card = self.service._groups.telegram_card('one', content)
+        self.assertEqual(card['body'], 'Keep the card')
+        self.assertEqual(card['tags'], ['keep-me'])
+        self.assertEqual(card['locations'][0]['state'], 'available')
+        self.assertFalse(card['locations'][0]['manageable'])
+        self.assertEqual(store.get_many([job_id])[0]['tweet_text'], 'Keep the X card')
+        self.assertIsNone(self.service._local.collection.get_location(entry,location))
+        self.assertEqual(self.service._telegram._archive.saved_media('one','peer'), {'100:1'})
+        telegram = self.service._telegram
+        scanned = {'state':'ready','items':{'synthetic':{'peer_id':'peer','message_id':'100','media_id':'1'}}}
+        with (
+            patch.object(telegram, '_get_scan', return_value=scanned),
+            patch.object(telegram._transport, 'status', return_value={'authorized':True}),
+        ):
+            self.assertEqual(telegram.enqueue({'scan_id':'synthetic','ids':['synthetic'],'library_id':'one'}),0)
+        self.assertFalse(telegram._queue.busy())
+        video = Video('17', '17', 'author', 'https://video.twimg.com/test.mp4', 'https://x.com/author/status/17')
+        self.assertEqual(store.enqueue(video, self.root/'one', 'best'), job_id)
+        self.assertFalse(store.claim(job_id))
+        self.assertEqual(store.get_many([job_id])[0]['state'], 'completed')
+        reopened = Store(self.root / 'data' / 'queue.sqlite3')
+        try:
+            self.assertEqual(reopened.duplicate_links.resolve('x',job_id,x), keeper)
+        finally:
+            reopened.close()
+
+    def test_recycling_a_previous_keeper_updates_incoming_references(self):
+        old = self.add_x('one', 'first', b'duplicated bytes')
+        keeper = self.add_x('two', 'second', b'duplicated bytes')
+        final = self.add_x('three', 'final', b'duplicated bytes')
+        store = self.service._store
+        job_ids = {row['local_path']:row['id'] for row in store.list()}
+        for selected, libraries in ((old,['one','two']), (keeper,['two','three'])):
+            self.call('start', {'library_ids': libraries})
+            group, = self.wait()['groups']
+            copy = next(copy for copy in group['copies'] if copy['path'] == str(selected))
+            with patch.object(duplicates, 'recycle_file', side_effect=lambda path: path.unlink()):
+                self.assertEqual(self.call('recycle', {'group_id':group['id'],'copy_ids':[copy['id']]})['recycled'],1)
+        self.assertEqual(self.service._playback._saved_path({'id':job_ids[str(old)]})[0],final)
+        self.assertEqual(self.service._playback._saved_path({'id':job_ids[str(keeper)]})[0],final)
+        final.write_bytes(b'keeper was replaced')
+        with self.assertRaises(ValueError):
+            self.service._playback._saved_path({'id':job_ids[str(old)]})
 
     def test_hash_cache_reuses_unchanged_only(self):
         candidate = self.add_x('one', 'one', b'like')

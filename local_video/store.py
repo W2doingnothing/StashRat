@@ -72,6 +72,8 @@ class Store:
                 FROM ignored_tweets i''')
         from .model import MediaModel
         self.model = MediaModel(self.db,self.lock)
+        from .duplicate_links import DuplicateLinks
+        self.duplicate_links = DuplicateLinks(self.db,self.lock)
 
     def _backup_before_catalog(self, path):
         """Snapshot a populated legacy DB before any schema additions.
@@ -170,6 +172,13 @@ class Store:
                    AND state='media_ignored' LIMIT 1""",
                 (video.tweet_id, video.media_id, video.media_type, values['output'])).fetchone():
                 return None
+            linked = self.db.execute("""SELECT j.id FROM jobs j JOIN duplicate_links dl
+                ON dl.origin_type='x' AND dl.origin_id=j.id
+                WHERE j.tweet_id=? AND j.media_id=? AND j.media_type=? AND j.output=?
+                AND j.state='completed' ORDER BY j.id LIMIT 1""",
+                (video.tweet_id,video.media_id,video.media_type,values['output'])).fetchone()
+            if linked:
+                return linked['id']
             self.db.execute("UPDATE jobs SET state='pending',local_path='',relocation_source='',bytes=0,sha256='',verification='',error='' WHERE tweet_id=? AND media_id=? AND output=? AND quality=? AND state='removed'", (video.tweet_id,video.media_id,values['output'],quality))
             self.db.execute('''INSERT INTO jobs(tweet_id,media_id,author,url,source,width,height,output,quality,updated,media_type,extension,tweet_text,preview_url,x_account_id)
                 VALUES(:tweet_id,:media_id,:author,:url,:source,:width,:height,:output,:quality,:updated,:media_type,:extension,:tweet_text,:preview_url,:x_account_id)
@@ -286,7 +295,13 @@ class Store:
             if baseline is not None:
                 row=self.db.execute('SELECT tweet_id FROM jobs WHERE id=?',(job_id,)).fetchone()
                 if not row or self.ignore_versions.get(row[0],0)!=baseline.get(row[0],0):return False
-            cursor=self.db.execute("UPDATE jobs SET state='downloading',error='',force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=? WHERE id=? AND state NOT IN ('removed','removing','media_ignored') AND (?=0 OR state='failed') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)",(int(force),time.time(),job_id,failed_only))
+            cursor = self.db.execute("""UPDATE jobs SET state='downloading',error='',
+                force_download=CASE WHEN ? THEN 1 ELSE force_download END,updated=?
+                WHERE id=? AND state NOT IN ('removed','removing','media_ignored')
+                AND (?=0 OR state='failed') AND NOT EXISTS (SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=jobs.tweet_id)
+                AND (?=1 OR state!='completed' OR NOT EXISTS (
+                    SELECT 1 FROM duplicate_links dl WHERE dl.origin_type='x' AND dl.origin_id=jobs.id))""",
+                (int(force),time.time(),job_id,failed_only,int(force)))
             return cursor.rowcount==1
 
     def rows_for_tweets(self, ids):

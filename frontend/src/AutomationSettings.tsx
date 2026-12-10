@@ -280,8 +280,8 @@ export function DesktopSettings({ settings, save, pending }: {
           </label>
         </div>
         {([
-          ["start_with_windows", "登录 Windows 后自动启动"],
-          ["startup_to_tray", "启动时收进系统托盘"],
+          ["start_with_windows", "登录 Windows 后在托盘静默启动"],
+          ["startup_to_tray", "手动启动时收进系统托盘"],
         ] as const).map(([key, label]) => (
           <label key={key} className="privacy-setting">
             <input type="checkbox" checked={Boolean(settings[key])} disabled={pending}
