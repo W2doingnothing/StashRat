@@ -559,6 +559,26 @@ class LanShareTest(unittest.TestCase):
                 finally:
                     old.stop()
 
+    def test_desktop_access_log_reads_bounded_newest_rows_across_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'lan-access.log'
+            share = LanShare(object(), access_log_path=log)
+            self.assertEqual(share.recent_access_log(), [])
+            rotated = log.with_name(log.name + '.1')
+            rotated.write_bytes(b'oversized\n' + b'X' * 500 + b'\n'
+                                b'2026-12-10T20:30:00+08:00\t192.0.2.1\n'
+                                b'2026-12-10T20:31:00+08:00\t192.0.2.2\n')
+            log.write_bytes(b'not recorded data\tpassword\n'
+                            b'2026-12-10T20:32:00+08:00\t192.0.2.3\n'
+                            b'2026-12-10T20:33:00+08:00\t192.0.2.4\textra\n'
+                            b'2026-12-10T20:34:00+08:00\t192.0.2.5')
+            with patch('local_video.services.lan_share.ACCESS_LOG_MAX_BYTES', 150), \
+                 patch('local_video.services.lan_share.ACCESS_LOG_MAX_ROWS', 2):
+                self.assertEqual(share.recent_access_log(), [
+                    {'timestamp':'2026-12-10T20:32:00+08:00', 'ip':'192.0.2.3'},
+                    {'timestamp':'2026-12-10T20:31:00+08:00', 'ip':'192.0.2.2'},
+                ])
+
     def test_only_home_page_visits_log_the_connection_ip_across_restarts(self):
         from datetime import datetime
 

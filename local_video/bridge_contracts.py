@@ -84,7 +84,7 @@ ACTIONS={
     'tag_rename':dict(old=ID,new=ID),'tag_delete':dict(name=ID),
     'library_cover':dict(id=ID,kind=ID,value=S,emoji=S),
     'settings':SETTING_FIELDS,
-    'lan_share_status':{}, 'lan_share_stop':{}, 'lan_share_quick_start':{},
+    'lan_share_status':{}, 'lan_share_stop':{}, 'lan_share_quick_start':{}, 'lan_access_log':{},
     'lan_rating_accounts':{},
     'lan_rating_account_save':dict(username=Field(str,required=True,max_length=32),
         password=Field(str,max_length=128), permission=Field(str,required=True,max_length=8)),
