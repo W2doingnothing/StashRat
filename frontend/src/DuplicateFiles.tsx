@@ -45,13 +45,15 @@ type RecycleResult = { report: Snapshot; recycled: number; failed: number };
 
 type BatchGroup = {
   id: string;
-  paths: string[];
-  keeper_path: string;
+  copies: Copy[];
+  keeper_id: string;
+  candidate_ids: string[];
   library_ids: string[];
   cross_library_ids: string[];
   reclaimable_bytes: number;
   preselected: boolean;
 };
+type BatchSelection = { group_id: string; copy_ids: string[] };
 type BatchPlan = { plan_id: string; groups: BatchGroup[]; skipped: number };
 type BatchResult = RecycleResult & { skipped: number };
 
@@ -261,11 +263,12 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
 
 function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   libraries: Library[]; privateMode: boolean; onClose: () => void;
-  apply: (plan_id: string, group_ids: string[]) => Promise<BatchResult>;
+  apply: (plan_id: string, selections: BatchSelection[]) => Promise<BatchResult>;
 }) {
   const [priority, setPriority] = useState("");
   const [plan, setPlan] = useState<BatchPlan | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Map<string, Set<string>>>(new Map());
+  const [preview, setPreview] = useState<{groupId: string; copy: Copy} | null>(null);
   const [stage, setStage] = useState<"review" | "confirm">("review");
   const [reveal, setReveal] = useState(false);
   const [working, setWorking] = useState(false);
@@ -281,16 +284,31 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   const names = new Map(libraries.map(library => [library.id, library.name]));
   const describe = (ids: string[]) => ids.map(id => names.get(id) || id).join("、");
   const groups = (plan?.groups || []).map((group, index) => ({group, index:index + 1}));
-  const selectedIds = new Set(selected);
-  const marked = groups.filter(({group}) => selectedIds.has(group.id));
-  const candidates = (group: BatchGroup) => group.paths.filter(path => path !== group.keeper_path);
-  const totalCopies = marked.reduce((sum, {group}) => sum + candidates(group).length, 0);
-  const estimated = marked.reduce((sum, {group}) => sum + group.reclaimable_bytes, 0);
+  const marked = groups.flatMap(({group,index}) => {
+    const copyIds = group.candidate_ids.filter(id => id !== group.keeper_id && selected.get(group.id)?.has(id));
+    return copyIds.length ? [{group,index,copyIds}] : [];
+  });
+  const totalCopies = marked.reduce((sum, {copyIds}) => sum + copyIds.length, 0);
+  const estimated = marked.reduce((sum, {group,copyIds}) =>
+    sum + Math.floor(group.reclaimable_bytes / group.candidate_ids.length) * copyIds.length, 0);
+
+  function toggleCopy(group: BatchGroup, id: string, checked: boolean) {
+    if (!visiblePaths || id === group.keeper_id || !group.candidate_ids.includes(id)) return;
+    setSelected(previous => {
+      const next = new Map(previous);
+      const ids = new Set(next.get(group.id));
+      if (checked) ids.add(id);
+      else ids.delete(id);
+      next.set(group.id, ids);
+      return next;
+    });
+  }
 
   function resetPlan() {
     request.current += 1;
     setPlan(null);
-    setSelected([]);
+    setSelected(new Map());
+    setPreview(null);
     setStage("review");
     setResult(null);
     setLoading(true);
@@ -302,9 +320,13 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
     void call<BatchPlan>("duplicates_batch_plan", priority ? {priority_library_id:priority} : {}).then(next => {
       if (key !== request.current) return;
       if (!next?.plan_id) throw Error("无法读取批量方案，请重新检查。");
-      const valid = next.groups.filter(group => group.paths.some(path => path !== group.keeper_path));
+      const valid = next.groups.filter(group => group.copies?.some(copy => copy.id === group.keeper_id))
+        .map(group => ({...group, candidate_ids: group.candidate_ids.filter(id => id !== group.keeper_id
+          && group.copies.some(copy => copy.id === id && copy.recyclable))}))
+        .filter(group => group.candidate_ids.length > 0);
       setPlan({...next, groups:valid});
-      setSelected(valid.filter(group => group.preselected && !group.cross_library_ids.length).map(group => group.id));
+      setSelected(new Map(valid.filter(group => group.preselected && !group.cross_library_ids.length)
+        .map(group => [group.id, new Set(group.candidate_ids)])));
       setLoading(false);
     }).catch(cause => {
       if (key !== request.current) return;
@@ -316,6 +338,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
 
   useEffect(() => {
     setReveal(false);
+    setPreview(null);
     setStage("review");
   }, [privateMode]);
 
@@ -333,13 +356,13 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
     setWorking(true);
     setError("");
     try {
-      setResult(await apply(plan.plan_id, marked.map(({group}) => group.id)));
+      setResult(await apply(plan.plan_id, marked.map(({group,copyIds}) => ({group_id:group.id,copy_ids:copyIds}))));
     } catch {
       setError("无法确认回收结果。检查结果或文件可能已变化，请重新生成方案后再核对。");
     } finally {
       // Do not retry a consumed plan, even when some copies could not be moved.
       setPlan(null);
-      setSelected([]);
+      setSelected(new Map());
       setStage("review");
       setWorking(false);
       submitting.current = false;
@@ -347,8 +370,8 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   }
 
   return <Modal open title="批量核对重复文件" onClose={() => { if (!submitting.current) onClose(); }}>
-    <div className="duplicate-dialog-body">
-      <p>默认只选同一媒体库内可安全回收的副本。指定优先保留库后，跨库组会单独列出，不会自动选中。</p>
+    <div className="duplicate-dialog-body duplicate-batch-dialog">
+      <p>在各组直接勾选要回收的副本。每组固定保留一份；同库副本默认勾选，跨库副本需指定保留库后手动选择。</p>
       <div className="duplicate-actions">
         <label className="duplicate-batch-field">
           优先保留库
@@ -362,8 +385,9 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
         </label>
         {privateMode && <Button size="sm" variant="outline" disabled={working} onClick={() => {
           setStage("review");
+          setPreview(null);
           setReveal(value => !value);
-        }}>{visiblePaths ? "隐藏文件路径" : "显示文件路径"}</Button>}
+        }}>{visiblePaths ? "隐藏文件路径和预览" : "显示文件路径和预览"}</Button>}
       </div>
       {loading && <p role="status">正在准备核对方案…</p>}
       {plan && plan.skipped > 0 && <p>有 {plan.skipped} 组未列入此方案。</p>}
@@ -379,25 +403,49 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
           <h3 ref={confirmHeading} tabIndex={-1}>确认回收选中的 {totalCopies} 份文件？</h3>
           <p>收藏会改用保留的文件。所选副本会移入回收站，不是永久删除。</p>
         </section>}
-        <ul className="duplicate-copy-list duplicate-batch-list">
-          {(stage === "confirm" ? marked : groups).map(({group, index}) => {
-            const paths = candidates(group);
+        <ul className="duplicate-copy-list duplicate-batch-list" aria-label="重复组">
+          {(stage === "confirm" ? marked : groups).map(({group,index}) => {
+            const allowed = new Set(group.candidate_ids);
+            const chosen = selected.get(group.id);
+            const shown = group.copies.filter(copy => stage === "review" || copy.id === group.keeper_id || chosen?.has(copy.id));
             return <li key={group.id}>
-              {stage === "review" ? <label className="duplicate-batch-choice">
-                <input type="checkbox" aria-label={`选择第 ${index} 组`} checked={selectedIds.has(group.id)} onChange={event => {
-                  const checked = event.target.checked;
-                  setSelected(values => checked ? [...values, group.id] : values.filter(id => id !== group.id));
-                }} />
-                <strong>第 {index} 组 · {paths.length} 份可回收 · 预计节省 {bytes(group.reclaimable_bytes)}</strong>
-              </label> : <strong>第 {index} 组 · {paths.length} 份</strong>}
-              <small>涉及媒体库：{describe(group.library_ids)}</small>
-              {!!group.cross_library_ids.length && <p className="duplicate-batch-warning">
-                只分享{describe(group.cross_library_ids)}时，改用其他库文件的卡片将不再显示。
-              </p>}
-              <dl className="duplicate-batch-paths">
-                <dt>保留</dt><dd>{visiblePaths ? group.keeper_path : "路径已隐藏"}</dd>
-                <dt>回收</dt><dd>{visiblePaths ? <ul>{paths.map(path => <li key={path}>{path}</li>)}</ul> : `${paths.length} 份，路径已隐藏`}</dd>
-              </dl>
+              <div role="group" aria-label={`第 ${index} 组`} className="duplicate-batch-group">
+                <div className="duplicate-batch-group-title">
+                  <strong>第 {index} 组</strong>
+                  <small>{group.copies.length} 份 · 已选 {chosen?.size || 0} 份</small>
+                </div>
+                {!!group.cross_library_ids.length && <p className="duplicate-batch-warning">
+                  只分享{describe(group.cross_library_ids)}时，回收后改用其他库文件的卡片将不再显示。
+                </p>}
+                <ul className="duplicate-batch-strip" aria-label="此组的文件副本">
+                  {shown.map(copy => {
+                    const number = group.copies.indexOf(copy) + 1;
+                    const keeper = copy.id === group.keeper_id;
+                    const checked = chosen?.has(copy.id) === true;
+                    return <li key={copy.id} className="duplicate-batch-copy" data-selected={checked}>
+                      {visiblePaths && stage === "review" && <DuplicateThumbnail groupId={group.id} copy={copy}
+                        index={number - 1} onOpen={() => setPreview(previous => previous?.copy === copy ? null : {groupId:group.id,copy})} />}
+                      <div className="duplicate-batch-details">
+                        <strong>{visiblePaths ? copy.path.split(/[\\/]/).pop() || copy.path : `文件 ${number}`}</strong>
+                        <small>{describe(copy.library_ids)}</small>
+                        {visiblePaths && <>
+                          <small>{copy.path}</small>
+                          <small>来源：{[...copy.platforms.map(platform => platformLabels[platform] || platform), ...(copy.source_labels || [])].join(" · ") || "未记录"}</small>
+                        </>}
+                      </div>
+                      {stage === "confirm" ? <strong>{keeper ? "保留" : "移入回收站"}</strong> :
+                        <label className="duplicate-batch-choice">
+                          <input type="checkbox" aria-label={`${keeper ? "保留" : "回收"}第 ${number} 份`}
+                            checked={checked} disabled={keeper || !allowed.has(copy.id) || !visiblePaths}
+                            onChange={event => toggleCopy(group, copy.id, event.target.checked)} />
+                          <span>{keeper ? "固定保留" : allowed.has(copy.id) ? "选中回收" : "不可回收"}</span>
+                        </label>}
+                    </li>;
+                  })}
+                </ul>
+                {stage === "review" && visiblePaths && preview?.groupId === group.id &&
+                  <DuplicatePreview groupId={group.id} copy={preview.copy} onClose={() => setPreview(null)} />}
+              </div>
             </li>;
           })}
         </ul>
@@ -408,7 +456,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
             <Button variant="outline" className="duplicate-danger" disabled={working || !visiblePaths || !totalCopies}
               onClick={() => void confirm()}>{working ? "正在移入回收站…" : "确认移入回收站"}</Button>
           </> : <Button variant="outline" disabled={!visiblePaths || !totalCopies}
-            onClick={() => setStage("confirm")}>检查回收选择</Button>}
+            onClick={() => { setPreview(null); setStage("confirm"); }}>检查回收选择</Button>}
         </footer>
       </>}
     </div>
@@ -514,14 +562,14 @@ export function DuplicateFiles({
     }
   }
 
-  async function applyBatch(plan_id: string, group_ids: string[]) {
+  async function applyBatch(plan_id: string, copy_selections: BatchSelection[]) {
     if (commandBusy.current) throw Error("操作还在进行，请稍候。");
     commandBusy.current = true;
     revision.current += 1;
     setBusy(true);
     setRecycleMessage("");
     try {
-      const result = await call<BatchResult>("duplicates_batch_apply", {plan_id, group_ids});
+      const result = await call<BatchResult>("duplicates_batch_apply", {plan_id, group_ids:copy_selections.map(row => row.group_id), copy_selections});
       setReport(result.report);
       setRecycleMessage(`已移入回收站 ${result.recycled} 份，${result.failed} 份失败，${result.skipped} 组跳过。`);
       return result;

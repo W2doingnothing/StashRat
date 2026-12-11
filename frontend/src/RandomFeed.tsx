@@ -370,7 +370,17 @@ export default function RandomFeed() {
     };
 
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (/^[0-5]$/.test(event.key)) {
+        const editing = event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest("input, textarea, select"));
+        if (event.shiftKey || event.repeat || editing || !player ||
+            player.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void rate(Number(event.key));
+        return;
+      }
       if (event.key === " " && event.target instanceof HTMLElement && event.target.closest("button")) return;
       const key = event.key.toLowerCase();
       if (!["escape", "f", "arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) return;
@@ -469,7 +479,7 @@ export default function RandomFeed() {
               <Button key={score} type="button" size="sm" variant="outline"
                 aria-label={score === 0 ? "0 分：移入垃圾库" : `${score} 分`}
                 aria-pressed={item.rating === score} disabled={ratingPending}
-                title={score === 0 ? "移入垃圾库（可恢复）" : undefined}
+                title={score === 0 ? "按 0 直接移入垃圾库（可恢复）" : `评分 ${score}（按 ${score}）`}
                 onClick={() => score === 0 ? setConfirmTrash(true) : controls.current?.rate(score)}>
                 {score}
               </Button>
