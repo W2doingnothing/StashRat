@@ -86,7 +86,12 @@ try {
       if (action === "resource_overview") return ok({ resources: [], total: 0, offset: 0, video_count: 0, image_count: 0 });
       if (action === "duplicates_start") status = { ...status, state: "running", phase: "hashing", library_ids: p.library_ids, checked: 5, total: 5, hashed: 1, hash_total: 2 };
       if (action === "duplicates_pause") status = { ...status, state: "paused" };
-      if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 1 }, groups: [high, pair], reclaimable_bytes: high.reclaimable_bytes };
+      if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 2 }, groups: [high, pair], reclaimable_bytes: high.reclaimable_bytes };
+      if (action === "duplicates_skip_details") {
+        const item = {reason:"unavailable",library_id:"main",platform:"x"};
+        const path = p.offset ? "F:/Fixture/missing-2.mp4" : "F:/Fixture/missing.mp4";
+        return ok({items:[p.include_paths ? {...item,path} : item],total:2});
+      }
       if (action === "duplicates_preview") return ok(thumb);
       if (action === "duplicates_play") return ok({url:origin+"/fixture-video.webm",token:"fixture-token-"+(++ticketNumber)});
       if (action === "duplicates_batch_plan") {
@@ -96,7 +101,7 @@ try {
           copies:[makeCopy("safe-a","F:/Fixture/first.jpg","main"),
             makeCopy("safe-b","F:/Fixture/remove.jpg","main"),makeCopy("safe-c","F:/Fixture/third.jpg","main")],
           library_ids:["main"]};
-        const cross = {id:"cross",size_bytes:2048,must_keep_ids:[],
+        const cross = {id:"cross",size_bytes:2048,must_keep_ids:[],linked_copy_ids:["cross-a"],
           copies:[makeCopy("cross-a","F:/Fixture/first.mp4","main","video"),makeCopy("cross-b","G:/Offline/clip.mp4","offline","video")],
           library_ids:["main","offline"]};
         const unchecked = {...safe,id:"unchecked"};
@@ -128,8 +133,22 @@ try {
   await panel.getByRole("button", {name: "继续检查"}).click();
   await panel.getByText("找到 2 组相同文件").waitFor();
   await panel.getByText(/预计最多可节省/).waitFor();
-  await panel.getByText("有 1 项跳过").click();
-  await panel.getByText("离线或文件缺失：1").waitFor();
+  const skipped = panel.getByRole("button",{name:"有 2 项跳过"});
+  await skipped.click();
+  const skippedDialog = page.getByRole("dialog",{name:"跳过详情"});
+  await skippedDialog.getByText("离线或文件缺失：2").waitFor();
+  await skippedDialog.getByText("合成库 · X").waitFor();
+  assert.equal(await skippedDialog.getByText("F:/Fixture/missing.mp4").count(),0);
+  await skippedDialog.getByRole("button",{name:"显示文件路径"}).click();
+  await skippedDialog.getByText("F:/Fixture/missing.mp4").waitFor();
+  await skippedDialog.getByRole("button",{name:"显示更多"}).click();
+  await skippedDialog.getByText("F:/Fixture/missing-2.mp4").waitFor();
+  assert.equal(await skippedDialog.getByText("F:/Fixture/missing.mp4").count(),1);
+  await skippedDialog.getByRole("button",{name:"隐藏文件路径"}).click();
+  await skippedDialog.getByText("F:/Fixture/missing.mp4").waitFor({state:"detached"});
+  await page.keyboard.press("Escape");
+  await skippedDialog.waitFor({state:"detached"});
+  await page.waitForFunction(()=>document.activeElement?.textContent==="有 2 项跳过");
   const groupButton = panel.getByRole("button", {name:/第 1 组/});
   await groupButton.click();
   const dialog = page.getByRole("dialog");
@@ -230,6 +249,7 @@ try {
   await dialog.getByRole("button",{name:"检查回收选择"}).click();
   await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
   assert.equal(await dialog.getByRole("group",{name:/第 [34] 组/}).count(),0);
+  await crossGroup.getByText(/已有收藏引用会改用保留的文件/).waitFor();
   assert.equal(await sameGroup.getByText("保留",{exact:true}).count(),2);
   assert.equal(await sameGroup.getByText("移入回收站",{exact:true}).count(),1);
   await sameGroup.getByText("F:/Fixture/remove.jpg",{exact:true}).waitFor();
