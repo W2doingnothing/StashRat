@@ -59,6 +59,10 @@ try {
         return ok(trashStatus());
       }
       if (action === "cover" && params.id === "__video_trash__") return ok("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==");
+      if (action === "video_trash_preview") {
+        if (params.id !== "synthetic") throw Error("incorrect item for thumbnail");
+        return ok("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aTioAAAAASUVORK5CYII=");
+      }
       if (action === "video_trash_restore") {
         if (params.id !== "synthetic") throw Error("incorrect item for restore");
         trashed = false;
@@ -219,6 +223,8 @@ try {
   assert.equal(await page.evaluate(() => window.trashFolderRequests),1);
   await page.getByRole("navigation").getByRole("button", {name:"媒体库", exact:true}).click();
   await trashCard.getByRole("button",{name:"进入垃圾库",exact:true}).click();
+  await page.locator(".trash-thumbnail img").waitFor();
+  await page.waitForFunction(() => document.querySelector(".trash-thumbnail img")?.naturalWidth > 0);
   await page.getByRole("button", {name:"恢复 合成弃用片段"}).click();
   await page.getByText("垃圾库为空。", {exact:true}).waitFor();
   console.log("PASS desktop settings spacing, shortcut and owner account; garbage-library card, custom cover, settings-only configuration and restore");

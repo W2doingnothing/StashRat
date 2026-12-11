@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { loadThumbnail, onThumbnailReset, peekThumbnail } from "./thumbnailCache";
 
-type Kind = "local" | "x" | "cover";
+type Kind = "local" | "x" | "cover" | "trash";
 type Options = {
   version?: string;
   available?: boolean;
@@ -29,7 +29,7 @@ export function useThumbnail(kind: Kind, id: string | number, {
     }
     let active = true;
     const read = () => kind === "x" ? call<string | null>("preview", { job_id: id })
-      : call<string | null>(kind === "cover" ? "cover" : "local_media_preview", { id });
+      : call<string | null>(kind === "cover" ? "cover" : kind === "trash" ? "video_trash_preview" : "local_media_preview", { id });
     void loadThumbnail(key, () => active, read).then(image => {
       if (active) setResult({ key, image });
     }, () => {

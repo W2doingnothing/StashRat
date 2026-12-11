@@ -262,6 +262,28 @@ class VideoRatings:
         return dict(configured=root is not None,path=root['path'] if root else '',
                     items=[{**dict(row),'shared':bool(row['shared'])} for row in rows], **self.appearance())
 
+    def thumbnail_source(self, identifier):
+        """Resolve an active trash record only; never accept a path from the caller."""
+        with self.lock:
+            row = self.db.execute("SELECT * FROM video_trash WHERE id=? AND phase='active'",
+                                  (identifier,)).fetchone()
+        if not row:
+            return None
+        if row['dest']:
+            root = self._root()
+            path = Path(row['dest'])
+            if path.parent != root or path.stem != identifier:
+                return None
+        elif row['src']:
+            path = Path(row['src'])
+            root = Path(self.libraries.get(row['library'])['path'])
+            if str(root) != row['src_root']:
+                return None
+        else:
+            return None
+        path = _file(path, root)
+        return path, file_signature(path)
+
     def _write_score(self,key,score):
         self.db.execute('INSERT OR REPLACE INTO video_ratings VALUES (?,?)',(key,score))
 

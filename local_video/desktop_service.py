@@ -154,6 +154,7 @@ class DesktopService:
             'video_trash_status': lambda p: self._video_ratings.status(),
             'video_trash_choose': self._choose_video_trash,
             'video_trash_cover': self._video_trash_cover,
+            'video_trash_preview': lambda p: self._local.trash_preview(p['id'], self._video_ratings),
             'video_trash_restore': lambda p: self._video_ratings.restore(p['id']),
             'lan_rating_accounts': lambda p: self._lan_share.rating_accounts(),
             'lan_rating_account_save': lambda p: self._lan_share.save_rating_account(p),
