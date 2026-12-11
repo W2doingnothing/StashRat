@@ -65,6 +65,45 @@
   object-fit: contain;
 }
 
+/* Keep ArtPlayer's seek track interactive after the transport controls fade. */
+.random-feed-stage {
+  --random-progress-height: calc(var(--space-2) / 2);
+  --random-progress-inset: var(--space-3);
+}
+.random-feed-stage:fullscreen {
+  --random-progress-height: calc(var(--space-2) / 4);
+  --random-progress-inset: 0px;
+}
+.random-feed-player .art-video-player .art-bottom {
+  opacity: 1;
+}
+.random-feed-player .art-video-player:not(.art-control-show):not(.art-hover) .art-bottom {
+  background-image: none;
+}
+.random-feed-player .art-video-player:not(.art-control-show):not(.art-hover) .art-controls {
+  visibility: hidden;
+}
+.random-feed-player .art-video-player .art-bottom .art-controls {
+  margin-block-end: var(--space-2);
+}
+.random-feed-player .art-video-player .art-bottom .art-progress {
+  position: absolute;
+  inset-inline: var(--random-progress-inset);
+  inset-block-end: 0;
+  transform: none;
+  padding: var(--space-2) 0 0;
+}
+.random-feed-player .art-video-player .art-bottom .art-control-progress {
+  height: var(--random-progress-height);
+}
+.random-feed-player .art-video-player .art-bottom .art-progress .art-control-progress .art-control-progress-inner {
+  height: 100%;
+}
+.random-feed-stage:fullscreen .art-progress-indicator,
+.random-feed-player .art-video-player:not(.art-control-show):not(.art-hover) .art-progress-indicator {
+  display: none;
+}
+
 .random-feed-overlay {
   z-index: 1;
   display: grid;

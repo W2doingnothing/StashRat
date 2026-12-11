@@ -371,6 +371,32 @@ class DuplicateScanTests(unittest.TestCase):
             self.assertTrue(two.exists() and first.exists() and second.exists())
             self.assertFalse(apply(priority,[rated['id']])['ok'])
 
+    def test_batch_can_recycle_only_selected_copies_without_changing_keeper(self):
+        for name in ('a', 'b', 'c'):
+            self.add_x('one', name, b'one duplicate group')
+        self.call('start', {'library_ids':self.ids})
+        self.wait()
+        plan = self.call('batch_plan')
+        group, = plan['groups']
+        keeper = group['keeper_id']
+        selected, untouched = group['candidate_ids']
+        copies = {copy['id']:Path(copy['path']) for copy in group['copies']}
+        def apply(copy_ids):
+            return self.service.call('duplicates_batch_apply', {
+                'plan_id':plan['plan_id'], 'group_ids':[group['id']],
+                'copy_selections':[{'group_id':group['id'], 'copy_ids':copy_ids}],
+            })
+        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()) as recycle:
+            for invalid in ([keeper], [selected,selected], ['unknown'], []):
+                self.assertFalse(apply(invalid)['ok'])
+            recycle.assert_not_called()
+            result = apply([selected])
+            self.assertTrue(result['ok'],result)
+            self.assertEqual(result['data']['recycled'],1)
+            recycle.assert_called_once_with(copies[selected])
+            self.assertTrue(copies[keeper].exists() and copies[untouched].exists())
+            self.assertFalse(apply([untouched])['ok'])
+
     def test_batch_rechecks_each_group_and_skips_changed_file(self):
         for pair in ('aa','bb'):
             for index in range(2):

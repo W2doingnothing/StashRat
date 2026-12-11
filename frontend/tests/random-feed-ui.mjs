@@ -141,6 +141,8 @@ try {
   assert.deepEqual(await calls("random_feed_play"), []);
   assert.deepEqual(await calls("random_feed_preload"), []);
   assert.equal(await page.getByText("竖屏样本", { exact: true }).count(), 0);
+  await page.keyboard.press("0");
+  assert.deepEqual(await calls("random_feed_rate"), [], "hidden media cannot be rated by a shortcut");
   await reveal.click();
   await playing();
   assert.equal(await video.evaluate((element) => element.loop && getComputedStyle(element).objectFit === "contain"), true);
@@ -196,8 +198,26 @@ try {
   await playing();
   const five = page.getByRole("button", { name:"5 分", exact:true });
   assert.equal(await five.getAttribute("aria-pressed"), "false");
-  await five.click();
+  await page.keyboard.press("5");
   await page.waitForFunction(() => document.querySelector('button[aria-label="5 分"]')?.getAttribute("aria-pressed") === "true");
+  assert.equal((await calls("random_feed_rate")).at(-1).payload.score, 5);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", {key:"0", repeat:true})));
+  assert.equal((await calls("random_feed_rate")).length, 1, "held digit keys may not trash media");
+  await page.getByRole("heading", {name:"随机播放"}).hover();
+  const track = stage.locator(".art-control-progress-inner");
+  const stageBottom = async () => stage.evaluate(element => element.getBoundingClientRect().bottom);
+  await page.waitForFunction(() => {
+    const bottom = document.querySelector(".random-feed-player .art-bottom");
+    return bottom && getComputedStyle(bottom).opacity === "1";
+  });
+  assert.ok((await track.boundingBox()).height >= 4, "windowed progress stays visible");
+  await page.keyboard.press("f");
+  await page.waitForFunction(() => Boolean(document.fullscreenElement));
+  const small = await track.boundingBox();
+  assert.ok(small.height > 0 && small.height <= 3, "fullscreen progress is thin");
+  assert.ok(Math.abs(small.y + small.height - await stageBottom()) <= 1, "fullscreen progress is flush with bottom");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.fullscreenElement);
   await page.getByRole("button", { name:"下一个视频" }).click();
   await page.getByText("第二个样本", {exact:true}).waitFor();
   await page.getByRole("button", { name:"上一个视频" }).click();
@@ -208,7 +228,7 @@ try {
     await page.getByRole("button", { name:"移入垃圾库", exact:true }).click();
   };
   await page.evaluate(() => { window.failFixtureTrash = true; });
-  await trashNext();
+  await page.keyboard.press("0");
   await page.getByRole("alert").filter({hasText:"文件仍在使用"}).waitFor();
   await playing();
   assert.equal(await five.getAttribute("aria-pressed"), "true", "a failed move must reopen the same rated video");

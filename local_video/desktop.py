@@ -15,7 +15,8 @@ from .runner import InstanceAlreadyRunning, InstanceLock
 from .security import private_directory
 from .services.random_window import RandomFeedBridge
 from .services.settings import APP_ICONS, DEFAULT_APP_ICON
-from .services.window_size import DEFAULT_SIZE, MIN_SIZE, bind_window_size, read_window_size
+from .services.window_size import (DEFAULT_SIZE, MIN_SIZE, bind_window_geometry, bind_window_size,
+                                   read_window_geometry, read_window_size)
 from .services.window_activation import activate_existing_window, register_window
 
 
@@ -85,6 +86,10 @@ def window_background(appearance, settings):
     return '#0b120a' if appearance == 'dark' else '#f2f9f2'
 
 
+RANDOM_WINDOW_SIZE = (900, 760)
+RANDOM_WINDOW_MIN_SIZE = (520, 420)
+
+
 def open_random_player(webview, service, feed, hidden=False):
     from System import Action
 
@@ -94,15 +99,20 @@ def open_random_player(webview, service, feed, hidden=False):
                        'interface': service._settings.get('interface_style', 'studio'),
                        'app-icon': service._settings['app_icon']})
     url = urlsplit(service._window.real_url)._replace(query=query, fragment='').geturl()
-    window = webview.create_window('StashRat · 随机刷视频', url=url, width=900, height=760,
-                                   min_size=(520, 420), hidden=True,
+    window = webview.create_window('StashRat · 随机刷视频', url=url, width=RANDOM_WINDOW_SIZE[0], height=RANDOM_WINDOW_SIZE[1],
+                                   min_size=RANDOM_WINDOW_MIN_SIZE, hidden=True,
                                    background_color=window_background(appearance, service._settings))
     if window is None:
         raise ValueError('无法打开随机播放器窗口')
     bridge = RandomFeedBridge(feed, service._playback, window, url,
                               service._settings['privacy_mode'], allowed_navigation, service._settings_service)
     try:
+        geometry_path = None if hidden else service._data / 'random-window-geometry.json'
+        geometry = read_window_geometry(geometry_path) if geometry_path is not None else None
+
         def configure():
+            if geometry_path is not None:
+                bind_window_geometry(window, geometry_path, geometry, RANDOM_WINDOW_SIZE, RANDOM_WINDOW_MIN_SIZE)
             install_navigation_guard(window, url)
             apply_window_icon(window, service._settings['app_icon'])
 

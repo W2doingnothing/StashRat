@@ -478,11 +478,12 @@ class DuplicateScan:
             if self._has_incoming_links(paths):
                 continue
             keep_id = keeper['library_ids'][0]
+            candidate_ids = tuple(copy['id'] for copy in chosen)
             row = dict(id=group['id'], paths=paths, keeper_path=keeper['path'], library_ids=ids,
                        cross_library_ids=[owner for owner in ids if owner != keep_id],
-                       reclaimable_bytes=group['size_bytes'] * len(chosen), preselected=not cross)
-            return row, (keeper['id'], tuple(copy['id'] for copy in chosen),
-                         {owner:roots[owner] for owner in ids})
+                       reclaimable_bytes=group['size_bytes'] * len(chosen), preselected=not cross,
+                       copies=deepcopy(copies), keeper_id=keeper['id'], candidate_ids=list(candidate_ids))
+            return row, (keeper['id'], candidate_ids, {owner:roots[owner] for owner in ids})
         return None
 
     def batch_plan(self, request):
@@ -507,6 +508,26 @@ class DuplicateScan:
             self._batch = (identifier, monotonic() + _BATCH_TTL, trusted)
             return dict(plan_id=identifier, groups=groups, skipped=len(self._snapshot['groups']) - len(groups))
 
+    @staticmethod
+    def _batch_selection(identifiers, trusted, requested):
+        selected = {}
+        for row in requested:
+            if type(row) is not dict or row.keys() != {'group_id', 'copy_ids'}:
+                raise ValueError('批量副本选择格式无效')
+            identifier, copies = row['group_id'], row['copy_ids']
+            if (type(identifier) is not str or identifier not in identifiers or identifier in selected
+                    or type(copies) is not list or not 1 <= len(copies) <= _BATCH_MAX_COPIES_PER_GROUP
+                    or any(type(copy) is not str for copy in copies)):
+                raise ValueError('只能选择批量方案中的副本')
+            allowed = trusted[identifier][1]
+            requested_ids = set(copies)
+            if len(requested_ids) != len(copies) or not requested_ids <= set(allowed):
+                raise ValueError('只能选择可回收副本，每组必须保留一份')
+            selected[identifier] = tuple(copy for copy in allowed if copy in requested_ids)
+        if selected.keys() != identifiers:
+            raise ValueError('所选副本与批量方案不匹配')
+        return selected
+
     def batch_apply(self, request):
         with self._gate:
             batch = self._batch
@@ -515,10 +536,14 @@ class DuplicateScan:
             ids = request['group_ids']
             if not ids or len(ids) != len(set(ids)) or any(identifier not in batch[2] for identifier in ids):
                 raise ValueError('只能处理计划中选中的重复组')
+            # Validate every group before consuming the plan or moving any file.
+            chosen_by_group = (self._batch_selection(set(ids), batch[2], request['copy_selections'])
+                               if 'copy_selections' in request else None)
             self._batch = None
             recycled = failed = skipped = 0
             for identifier in ids:
-                keeper, chosen, roots = batch[2][identifier]
+                keeper, candidates, roots = batch[2][identifier]
+                chosen = candidates if chosen_by_group is None else chosen_by_group[identifier]
                 try:
                     result = self._recycle(dict(group_id=identifier, copy_ids=chosen),
                                            keeper_id=keeper, expected_roots=roots)
