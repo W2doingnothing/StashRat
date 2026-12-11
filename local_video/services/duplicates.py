@@ -32,7 +32,7 @@ _THUMBNAIL_SIZE = (480, 480)
 _LARGE_IMAGE_SIZE = (1280, 1280)
 _BATCH_TTL = 5 * 60
 _SKIP_PAGE_SIZE = 50
-_BATCH_MAX_GROUPS = 500
+_BATCH_MAX_GROUPS = 50
 _BATCH_MAX_COPIES_PER_GROUP = 50
 
 
@@ -757,16 +757,23 @@ class DuplicateScan:
             with self._libraries.lock:
                 roots = {row['id']:Path(row['path']) for row in self._libraries.items}
             groups, trusted = [], {}
-            for group in self._snapshot['groups']:
-                if len(groups) >= _BATCH_MAX_GROUPS:
+            skipped, next_offset = 0, None
+            snapshot = self._snapshot['groups']
+            offset = min(len(snapshot),max(0,request.get('offset',0)))
+            for index in range(offset,len(snapshot)):
+                choice = self._batch_choices(snapshot[index],roots)
+                if choice is None:
+                    skipped += 1
+                    continue
+                if len(groups) == _BATCH_MAX_GROUPS:
+                    next_offset = index
                     break
-                if (choice := self._batch_choices(group, roots)) is not None:
-                    row, operation = choice
-                    groups.append(row)
-                    trusted[row['id']] = operation
+                row, operation = choice
+                groups.append(row)
+                trusted[row['id']] = operation
             identifier = secrets.token_hex(24)
             self._batch = (identifier, monotonic() + _BATCH_TTL, trusted)
-            return dict(plan_id=identifier, groups=groups, skipped=len(self._snapshot['groups']) - len(groups))
+            return dict(plan_id=identifier, groups=groups, skipped=skipped, next_offset=next_offset)
 
     @staticmethod
     def _batch_selection(trusted, requested):

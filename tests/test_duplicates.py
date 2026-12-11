@@ -591,6 +591,23 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT text FROM model_contents WHERE id=?',(content,)).fetchone()[0],'')
         self.assertEqual(self.service._telegram._archive.saved_media('one','peer'),{'10:1','10:2'})
 
+    def test_batch_plan_pages_at_most_fifty_groups(self):
+        for n in range(52):
+            for suffix in ('a','b'):
+                self.add_x('one',f'{n}-{suffix}',n.to_bytes(2,'big'))
+        self.call('start',{'library_ids':self.ids})
+        self.assertEqual(len(self.wait()['groups']),52)
+        first = self.call('batch_plan')
+        self.assertEqual(len(first['groups']),50)
+        self.assertEqual(first['next_offset'],50)
+        rest = self.call('batch_plan',{'offset':first['next_offset']})
+        self.assertEqual(len(rest['groups']),2)
+        self.assertIsNone(rest['next_offset'])
+        self.assertFalse({row['id'] for row in first['groups']} & {row['id'] for row in rest['groups']})
+        old, = first['groups'][:1]
+        self.assertFalse(self.service.call('duplicates_batch_apply',
+                         self.batch_request(rest,(old,[old['copies'][0]])))['ok'])
+
     def test_batch_rechecks_each_group_and_skips_changed_file(self):
         for pair in ('aa','bb'):
             for index in range(2):

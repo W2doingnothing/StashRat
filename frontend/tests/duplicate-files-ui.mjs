@@ -117,7 +117,9 @@ try {
           library_ids:["main","offline"]};
         const unchecked = {...safe,id:"unchecked"};
         const all = {...safe,id:"all"};
-        return ok({plan_id:"manual",groups:[safe,cross,unchecked,all],skipped:0});
+        return ok(p.offset
+          ? {plan_id:"later",groups:[{...safe,id:"later-group"}],skipped:0,next_offset:null}
+          : {plan_id:"manual",groups:[safe,cross,unchecked,all],skipped:0,next_offset:50});
       }
       if (action === "duplicates_batch_apply") {
         if (++batchApplies > 1) return {ok:false,error:"批量处理计划已失效"};
@@ -227,6 +229,15 @@ try {
   assert.equal(await dialog.getByRole("button",{name:"检查回收选择"}).isDisabled(),true);
   await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
   await sameGroup.getByText("F:/Fixture/first.jpg",{exact:true}).waitFor();
+  await sameGroup.getByText("F:/Fixture/first.jpg",{exact:true}).click();
+  assert.equal(await safeFirst.isChecked(),true);
+  assert.equal(await dialog.getByRole("button",{name:"下一批"}).isDisabled(),true);
+  await sameGroup.getByText("F:/Fixture/first.jpg",{exact:true}).click();
+  assert.equal(await safeFirst.isChecked(),false);
+  await dialog.getByRole("button",{name:"下一批"}).click();
+  await dialog.getByRole("group",{name:"第 1 组",exact:true}).waitFor();
+  await dialog.getByRole("button",{name:"上一批"}).click();
+  await crossGroup.waitFor();
   await sameGroup.getByText(/Synthetic batch author/).first().waitFor();
   await sameGroup.locator("img").first().waitFor();
   assert.equal(await safeFirst.isDisabled(),false);
@@ -289,7 +300,7 @@ try {
   await dialog.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.activeElement?.textContent==="批量核对");
   const requests = await page.evaluate(() => window.requests);
-  assert.deepEqual(requests.filter(entry=>entry.action==="duplicates_batch_plan").map(entry=>entry.p), [{},{}]);
+  assert.deepEqual(requests.filter(entry=>entry.action==="duplicates_batch_plan").map(entry=>entry.p), [{},{offset:50},{},{}]);
   assert.deepEqual(requests.find(entry=>entry.action==="duplicates_batch_apply").p, {plan_id:"manual",keep_selections:[{group_id:"safe",copy_ids:["safe-a","safe-c"]},{group_id:"cross",copy_ids:["cross-b"]}]});
 
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_start").p, { library_ids: ["main","offline"] });

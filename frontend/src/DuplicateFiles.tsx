@@ -62,7 +62,7 @@ type BatchGroup = {
   library_ids: string[];
 };
 type BatchSelection = { group_id: string; copy_ids: string[] };
-type BatchPlan = { plan_id: string; groups: BatchGroup[]; skipped: number };
+type BatchPlan = { plan_id: string; groups: BatchGroup[]; skipped: number; next_offset?: number | null };
 type BatchResult = RecycleResult & { skipped: number };
 
 const skipLabels: Record<string, string> = {
@@ -400,6 +400,8 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   const [working, setWorking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [nonce, setNonce] = useState(0);
+  const [offsets, setOffsets] = useState([0]);
+  const offset = offsets[offsets.length - 1] ?? 0;
   const [error, setError] = useState("");
   const [result, setResult] = useState<BatchResult | null>(null);
   const submitting = useRef(false);
@@ -447,7 +449,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
 
   useEffect(() => {
     const key = ++request.current;
-    void call<BatchPlan>("duplicates_batch_plan").then(next => {
+    void call<BatchPlan>("duplicates_batch_plan", offset ? {offset} : {}).then(next => {
       if (key !== request.current) return;
       if (!next?.plan_id) throw Error("无法读取批量方案，请重新检查。");
       setPlan(next);
@@ -458,7 +460,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
       setError(String((cause as Error).message ?? cause));
     });
     return () => { request.current += 1; };
-  }, [nonce]);
+  }, [nonce, offset]);
 
   useEffect(() => {
     setReveal(false);
@@ -510,8 +512,19 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
       {error && <p role="alert" className="duplicate-error">{error}</p>}
       {result && <p role="status">已移入回收站 {result.recycled} 份，{result.failed} 份失败，{result.skipped} 组跳过。</p>}
       {!loading && !plan && <div className="duplicate-actions">
-        <Button ref={regenerate} variant="outline" onClick={() => { resetPlan(); setNonce(value => value + 1); }}>重新生成方案</Button>
+        <Button ref={regenerate} variant="outline" onClick={() => { resetPlan(); setOffsets([0]); setNonce(value => value + 1); }}>重新生成方案</Button>
         <Button variant="outline" onClick={onClose}>关闭核对</Button>
+      </div>}
+      {plan && stage === "review" && (offsets.length > 1 || plan.next_offset != null) && <div className="duplicate-actions">
+        <Button size="sm" variant="outline" disabled={offsets.length < 2 || selected.size > 0}
+          onClick={() => { resetPlan(); setOffsets(values => values.slice(0,-1)); }}>上一批</Button>
+        <span>第 {offsets.length} 批</span>
+        <Button size="sm" variant="outline" disabled={plan.next_offset == null || selected.size > 0}
+          onClick={() => {
+            const next = plan.next_offset;
+            if (next != null) { resetPlan(); setOffsets(values => [...values,next]); }
+          }}>下一批</Button>
+        {!!selected.size && <small>核对本批，或取消勾选后再切换。</small>}
       </div>}
       {plan && !groups.length && <p role="status">本次没有可批量回收的重复组。仍可返回逐组核对。</p>}
       {plan && groups.length > 0 && <>
@@ -553,6 +566,15 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
                     {group.copies.map((copy, copyIndex) => {
                       const number = copyIndex + 1;
                       const checked = chosen?.has(copy.id) === true;
+                      const details = <span className="duplicate-batch-details">
+                        <strong>{visiblePaths ? copy.path.split(/[\\/]/).pop() || copy.path : `文件 ${number}`}</strong>
+                        <small>{describe(copy.physical_library_id ? [copy.physical_library_id] : copy.library_ids)}
+                          {group.shared_copy_ids?.includes(copy.id) ? ` · 共用：${describe(copy.reference_library_ids || copy.library_ids)}` : ""}</small>
+                        {visiblePaths && <>
+                          <small>{copy.path}</small>
+                          <small>来源：{[...copy.platforms.map(platform => platformLabels[platform] || platform), ...(copy.source_labels || [])].join(" · ") || "未记录"}</small>
+                        </>}
+                      </span>;
                       return <li key={copy.id} className="duplicate-batch-copy" data-selected={checked}>
                         {visiblePaths && stage === "review" && <DuplicateThumbnail groupId={group.id} copy={copy}
                           index={copyIndex} onOpen={() => {
@@ -565,22 +587,16 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
                               setImage(next);
                             }
                           }} />}
-                        <div className="duplicate-batch-details">
-                          <strong>{visiblePaths ? copy.path.split(/[\\/]/).pop() || copy.path : `文件 ${number}`}</strong>
-                          <small>{describe(copy.physical_library_id ? [copy.physical_library_id] : copy.library_ids)}
-                            {group.shared_copy_ids?.includes(copy.id) ? ` · 共用：${describe(copy.reference_library_ids || copy.library_ids)}` : ""}</small>
-                          {visiblePaths && <>
-                            <small>{copy.path}</small>
-                            <small>来源：{[...copy.platforms.map(platform => platformLabels[platform] || platform), ...(copy.source_labels || [])].join(" · ") || "未记录"}</small>
-                          </>}
-                        </div>
-                        {stage === "confirm" ? <strong>{checked ? "保留" : "移入回收站"}</strong> :
-                          <label className="duplicate-batch-choice">
-                            <input type="checkbox" aria-label={`保留第 ${number} 份`}
-                              checked={checked} disabled={!visiblePaths || working}
-                              onChange={event => toggleCopy(group, copy.id, event.target.checked)} />
-                            <span>{group.must_keep_ids.includes(copy.id) ? "保留（受保护）"
-                              : group.linked_copy_ids?.includes(copy.id) ? "保留（已有去重引用）" : "保留"}</span>
+                        {stage === "confirm" ? <>{details}<strong>{checked ? "保留" : "移入回收站"}</strong></> :
+                          <label className="duplicate-batch-entry">
+                            {details}
+                            <span className="duplicate-batch-choice">
+                              <input type="checkbox" aria-label={`保留第 ${number} 份`}
+                                checked={checked} disabled={!visiblePaths || working}
+                                onChange={event => toggleCopy(group, copy.id, event.target.checked)} />
+                              <span>{group.must_keep_ids.includes(copy.id) ? "保留（受保护）"
+                                : group.linked_copy_ids?.includes(copy.id) ? "保留（已有去重引用）" : "保留"}</span>
+                            </span>
                           </label>}
                       </li>;
                     })}
