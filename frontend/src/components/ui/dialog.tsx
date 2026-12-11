@@ -9,6 +9,7 @@ export function Modal({
   drawer = false,
   contentRef,
   onEscapeKeyDown,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onClose: () => void;
@@ -16,6 +17,7 @@ export function Modal({
   children: ReactNode;
   drawer?: boolean;
   contentRef?: Ref<HTMLDivElement>;
+  onCloseAutoFocus?: ComponentProps<typeof Dialog.Content>["onCloseAutoFocus"];
   onEscapeKeyDown?: ComponentProps<typeof Dialog.Content>["onEscapeKeyDown"];
 }) {
   return (
@@ -32,6 +34,7 @@ export function Modal({
         <Dialog.Content
           ref={contentRef}
           onEscapeKeyDown={onEscapeKeyDown}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={drawer ? "drawer" : "modal"}
           aria-describedby={undefined}
         >

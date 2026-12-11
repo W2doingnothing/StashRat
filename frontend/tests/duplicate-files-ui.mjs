@@ -90,16 +90,18 @@ try {
       if (action === "duplicates_preview") return ok(thumb);
       if (action === "duplicates_play") return ok({url:origin+"/fixture-video.webm",token:"fixture-token-"+(++ticketNumber)});
       if (action === "duplicates_batch_plan") {
-        const makeCopy = (id,path,owner) => ({id,path,kind:"image",recyclable:true,external:false,
+        const makeCopy = (id,path,owner,kind="image") => ({id,path,kind,recyclable:true,external:false,
           library_ids:[owner],alias_count:0,platforms:["x"],source_labels:["Synthetic batch author"]});
-        const safe = {id:"safe",keeper_id:"safe-keeper",candidate_ids:["safe-a","safe-b"],
-          copies:[makeCopy("safe-keeper","F:/Fixture/keep.jpg","main"),
-            makeCopy("safe-a","F:/Fixture/remove.jpg","main"),makeCopy("safe-b","F:/Fixture/leave.jpg","main")],
-          library_ids:["main"],cross_library_ids:[],reclaimable_bytes:2048,preselected:true};
-        const cross = {id:"cross",keeper_id:"cross-keeper",candidate_ids:["cross-a"],
-          copies:[makeCopy("cross-keeper","F:/Fixture/keep-other.jpg","main"),makeCopy("cross-a","G:/Offline/remove.jpg","offline")],
-          library_ids:["main","offline"],cross_library_ids:["offline"],reclaimable_bytes:2048,preselected:false};
-        return ok({plan_id:p.priority_library_id ? "with-priority" : "safe-only",groups:p.priority_library_id ? [safe,cross]:[safe],skipped:p.priority_library_id ? 0 : 1});
+        const safe = {id:"safe",size_bytes:1024,must_keep_ids:[],
+          copies:[makeCopy("safe-a","F:/Fixture/first.jpg","main"),
+            makeCopy("safe-b","F:/Fixture/remove.jpg","main"),makeCopy("safe-c","F:/Fixture/third.jpg","main")],
+          library_ids:["main"]};
+        const cross = {id:"cross",size_bytes:2048,must_keep_ids:[],
+          copies:[makeCopy("cross-a","F:/Fixture/first.mp4","main","video"),makeCopy("cross-b","G:/Offline/clip.mp4","offline","video")],
+          library_ids:["main","offline"]};
+        const unchecked = {...safe,id:"unchecked"};
+        const all = {...safe,id:"all"};
+        return ok({plan_id:"manual",groups:[safe,cross,unchecked,all],skipped:0});
       }
       if (action === "duplicates_batch_apply") {
         if (++batchApplies > 1) return {ok:false,error:"批量处理计划已失效"};
@@ -175,37 +177,61 @@ try {
   await dialog.getByRole("heading",{name:"批量核对重复文件"}).waitFor();
   const sameGroup = dialog.getByRole("group",{name:"第 1 组",exact:true});
   const crossGroup = dialog.getByRole("group",{name:"第 2 组",exact:true});
-  const safeFirst = sameGroup.getByRole("checkbox",{name:"回收第 2 份"});
-  const safeSecond = sameGroup.getByRole("checkbox",{name:"回收第 3 份"});
-  const crossCopy = crossGroup.getByRole("checkbox",{name:"回收第 2 份"});
+  const allGroup = dialog.getByRole("group",{name:"第 4 组",exact:true});
+  const safeFirst = sameGroup.getByRole("checkbox",{name:"保留第 1 份"});
+  const safeThird = sameGroup.getByRole("checkbox",{name:"保留第 3 份"});
+  const crossSecond = crossGroup.getByRole("checkbox",{name:"保留第 2 份"});
   await safeFirst.waitFor();
-  assert.equal(await safeFirst.isChecked(),true);
+  assert.equal(await dialog.getByLabel("优先保留库").count(),0);
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
   assert.equal(await safeFirst.isDisabled(),true);
-  assert.equal(await safeSecond.isChecked(),true);
-  assert.equal(await crossGroup.count(),0);
-  assert.equal(await dialog.getByText(/keep[.]jpg|Synthetic batch author/).count(),0);
+  assert.equal(await dialog.getByText(/first[.]jpg|Synthetic batch author/).count(),0);
   assert.equal(await dialog.locator("img").count(),0);
   assert.equal(await dialog.getByRole("button",{name:"检查回收选择"}).isDisabled(),true);
   await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
-  await sameGroup.getByText("F:/Fixture/keep.jpg",{exact:true}).waitFor();
+  await sameGroup.getByText("F:/Fixture/first.jpg",{exact:true}).waitFor();
   await sameGroup.getByText(/Synthetic batch author/).first().waitFor();
   await sameGroup.locator("img").first().waitFor();
-  assert.equal(await sameGroup.getByRole("checkbox",{name:"保留第 1 份"}).isDisabled(),true);
+  assert.equal(await safeFirst.isDisabled(),false);
   const cards = sameGroup.locator(".duplicate-batch-copy");
   const [firstBox,secondBox] = await Promise.all([cards.nth(0).boundingBox(),cards.nth(1).boundingBox()]);
   assert.equal(firstBox.y,secondBox.y,"duplicate copies should be side by side");
   assert.ok(secondBox.x>firstBox.x);
-  await dialog.getByLabel("优先保留库").selectOption("main");
-  await crossCopy.waitFor();
-  assert.equal(await crossCopy.isChecked(),false);
-  await crossGroup.getByText(/只分享归档库时/).waitFor();
-  await safeSecond.uncheck();
-  await crossCopy.check();
-  await dialog.getByText("已选 2 组 · 2 份",{exact:false}).waitFor();
+
+  const imageButton = sameGroup.getByRole("button",{name:"预览第 1 份文件"});
+  await imageButton.click();
+  const imageDialog = page.getByRole("dialog",{name:"图片预览"});
+  await imageDialog.getByRole("img",{name:"放大预览"}).waitFor();
+  await page.keyboard.press("Escape");
+  await imageDialog.waitFor({state:"detached"});
+  await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="预览第 1 份文件");
+  await crossGroup.getByRole("button",{name:"播放第 2 份文件"}).click();
+  const player = crossGroup.getByRole("region",{name:"组内播放器"});
+  const video = player.locator("video");
+  await player.waitFor();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="组内播放器"] video')?.currentTime>0);
+  const [stripBox,playerBox] = await Promise.all([crossGroup.locator(".duplicate-batch-strip").boundingBox(),player.boundingBox()]);
+  assert.ok(playerBox.x>=stripBox.x+stripBox.width,"player should be right of its group");
+  await page.setViewportSize({width:650,height:900});
+  const [narrowStrip,narrowPlayer] = await Promise.all([crossGroup.locator(".duplicate-batch-strip").boundingBox(),player.boundingBox()]);
+  assert.ok(narrowPlayer.y>=narrowStrip.y+narrowStrip.height,"player should stack at narrow widths");
+  await page.setViewportSize({width:1440,height:1000});
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
+  await dialog.getByRole("button",{name:"隐藏文件路径和预览"}).click();
+  await video.waitFor({state:"detached"});
+  await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-3"));
+  await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
+  await safeFirst.check();
+  await safeThird.check();
+  await crossSecond.check();
+  for (const checkbox of await allGroup.getByRole("checkbox").all()) await checkbox.check();
+  await crossGroup.getByText(/只分享合成库时/).waitFor();
+  await dialog.getByText("待回收 2 组 · 2 份",{exact:false}).waitFor();
   await dialog.getByRole("button",{name:"检查回收选择"}).click();
   await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
-  assert.equal(await sameGroup.getByText("F:/Fixture/leave.jpg",{exact:true}).count(),0);
-  assert.equal(await sameGroup.getByText("保留",{exact:true}).count(),1);
+  assert.equal(await dialog.getByRole("group",{name:/第 [34] 组/}).count(),0);
+  assert.equal(await sameGroup.getByText("保留",{exact:true}).count(),2);
+  assert.equal(await sameGroup.getByText("移入回收站",{exact:true}).count(),1);
   await sameGroup.getByText("F:/Fixture/remove.jpg",{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_batch_apply")),false);
   await dialog.getByRole("button",{name:"确认移入回收站"}).click();
@@ -213,8 +239,8 @@ try {
   assert.equal(await dialog.getByRole("button",{name:"确认移入回收站"}).count(),0);
   await dialog.getByRole("button",{name:"重新生成方案"}).click();
   await safeFirst.waitFor();
-  assert.equal(await safeSecond.isChecked(),true);
-  assert.equal(await crossCopy.isChecked(),false);
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
+  await safeFirst.check();
   await dialog.getByRole("button",{name:"检查回收选择"}).click();
   await dialog.getByRole("button",{name:"确认移入回收站"}).click();
   await dialog.getByRole("alert").getByText(/无法确认回收结果/).waitFor();
@@ -223,8 +249,8 @@ try {
   await dialog.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.activeElement?.textContent==="批量核对");
   const requests = await page.evaluate(() => window.requests);
-  assert.deepEqual(requests.filter(entry=>entry.action==="duplicates_batch_plan").map(entry=>entry.p), [{},{priority_library_id:"main"},{priority_library_id:"main"}]);
-  assert.deepEqual(requests.find(entry=>entry.action==="duplicates_batch_apply").p, {plan_id:"with-priority",group_ids:["safe","cross"],copy_selections:[{group_id:"safe",copy_ids:["safe-a"]},{group_id:"cross",copy_ids:["cross-a"]}]});
+  assert.deepEqual(requests.filter(entry=>entry.action==="duplicates_batch_plan").map(entry=>entry.p), [{},{}]);
+  assert.deepEqual(requests.find(entry=>entry.action==="duplicates_batch_apply").p, {plan_id:"manual",keep_selections:[{group_id:"safe",copy_ids:["safe-a","safe-c"]},{group_id:"cross",copy_ids:["cross-b"]}]});
 
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_start").p, { library_ids: ["main","offline"] });
   assert.deepEqual(requests.find(entry => entry.action === "duplicates_open_folder").p, {path: "F:\\Fixture\\sample.mp4"});
