@@ -643,6 +643,34 @@ class LocalLibraryService:
             return None
         return self.data_image(image)
 
+    def trash_preview(self, identifier, ratings):
+        if not self.preview_slots.acquire(blocking=False):
+            return None
+        try:
+            source = ratings.thumbnail_source(identifier)
+            if source is None:
+                return None
+            path, stamp = source
+            size = (480, 480)
+            key = sha256(f"trash-v1:{identifier}:{path}:{stamp}".encode()).hexdigest()
+            image = self.local_preview_cache().load_generated(
+                key, lambda: windows_thumbnail(path, size), self.runtime.cancel, size)
+            if image is None:
+                return None
+            try:
+                if ratings.thumbnail_source(identifier) != source:
+                    return None
+                result = self.data_image(image)
+                image = None
+                return result
+            finally:
+                if image is not None:
+                    image.close()
+        except (OSError, ValueError, Paused):
+            return None
+        finally:
+            self.preview_slots.release()
+
     def preview(self, p):
         if not self.preview_slots.acquire(blocking=False):
             return None

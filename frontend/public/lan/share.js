@@ -268,7 +268,8 @@ let batchPending, batchAbort, stepAbort;
 const warmVideos=new Map();
 const triedWarmVideos=new WeakSet();
 let warmProbe;
-let ratingPermission='view', ratingBusy=false, ratingChecks=false, ratingRevision=0;
+let ratingPermission='view', ratingChecks=false, ratingRevision=0, deferredTrash;
+const pendingRatings=new Map();
 const ratingButtons=[...$('feed-ratings').querySelectorAll('button')];
 const ratingTicket=item=>item.url.split('/').at(-1);
 function postRating(url, payload, signal){
@@ -283,7 +284,7 @@ function updateRatingButtons(){
   $('feed-ratings').hidden=ratingPermission==='view'||!item||!Object.hasOwn(item,'rating');
   for(const button of ratingButtons){
     button.hidden=Number(button.dataset.score)===0&&ratingPermission!=='trash';
-    button.disabled=busyFeed||moving||ratingBusy;
+    button.disabled=busyFeed||moving||pendingRatings.has(item?.id);
     button.setAttribute('aria-pressed',String(item?.rating===Number(button.dataset.score)));
   }
 }
@@ -298,7 +299,7 @@ function discardRatedVideo(item){
   if(!busyFeed&&!moving)void stepFeed(1);
 }
 async function refreshRating(item){
-  if(!ratingChecks||guestMode)return false;
+  if(!ratingChecks||guestMode||deferredTrash?.item.id===item.id||pendingRatings.has(item.id))return false;
   const generation=feedGeneration, revision=ratingRevision;
   const stillCurrent=()=>feed.open&&generation===feedGeneration&&item===playlist[current]&&revision===ratingRevision;
   try{
@@ -314,42 +315,59 @@ async function refreshRating(item){
     return false;
   }catch{return false;}
 }
-$('feed-ratings').onclick=async event=>{
+$('feed-ratings').onclick=event=>{
   const button=event.target.closest('button[data-score]');
   const item=playlist[current];
-  if(!button||!item||ratingPermission==='view'||ratingBusy||moving||busyFeed)return;
+  if(!button||!item||ratingPermission==='view'||pendingRatings.has(item.id)||moving||busyFeed)return;
   clearFeedTaps();
-  const score=Number(button.dataset.score), generation=feedGeneration;
-  const resumeAt=video.currentTime, wasPlaying=!video.paused;
-  if(score===0){clearWarmVideos(entry=>entry.id===item.id);releasePreview(video);}
-  ratingRevision++;ratingBusy=true;syncVideo();
-  let discarded=false;
+  const score=Number(button.dataset.score);
+  if(score===0&&ratingPermission!=='trash')return;
+  const previous=deferredTrash?.item.id===item.id ? deferredTrash.previous : item.rating;
+  deferredTrash=undefined;
+  ratingRevision++;
+  updateQueuedRating(item,score);
+  if(score===0){
+    deferredTrash={item,previous};
+    syncVideo();
+    return;
+  }
+  void saveVideoRating(item,score,previous,feedGeneration);
+};
+function updateQueuedRating(item,score){
+  item.rating=score;
+  for(const entry of playlist)if(entry.id===item.id)entry.rating=score;
+}
+function commitDeferredTrash(item,generation){
+  if(!item||deferredTrash?.item.id!==item.id)return;
+  const {previous}=deferredTrash;
+  deferredTrash=undefined;
+  clearWarmVideos(entry=>entry.id===item.id);
+  void saveVideoRating(item,0,previous,generation);
+}
+async function saveVideoRating(item,score,previous,generation){
+  const operation={score};
+  pendingRatings.set(item.id,operation);
+  if(generation===feedGeneration)syncVideo();
   try{
     const r=await postRating('/api/rating',{ticket:ratingTicket(item),score});
-    if(generation!==feedGeneration)return;
-    if(r.status===403){setRatingPermission('view');throw Error('账号权限已变更，请重新登录。');}
-    if(!r.ok)throw Error(score===0?'没能移入垃圾库，请检查电脑端的垃圾库设置。':'这条视频暂时无法评分，请切换视频后再试。');
-    const data=await r.json();
-    if(generation!==feedGeneration)return;
-    for(const entry of playlist)if(entry.id===item.id)entry.rating=data.rating;
-    discarded=data.rating===0;
-  }catch(e){if(generation===feedGeneration)feedStatus(formatError(e));}
-  finally{
-    if(generation===feedGeneration){
-      ratingBusy=false;
-      if(discarded)discardRatedVideo(item);
-      else if(score===0&&item===playlist[current]){
-        video.addEventListener('loadedmetadata',()=>{
-          if(feed.open&&item===playlist[current]&&generation===feedGeneration&&Number.isFinite(resumeAt))
-            video.currentTime=Math.min(resumeAt,video.duration);
-        },{once:true});
-        video.src=item.url;
-        if(wasPlaying)void video.play().catch(()=>{});
-        syncVideo();
-      }else syncVideo();
+    if(r.status===403){
+      if(generation===feedGeneration)setRatingPermission('view');
+      throw Error('账号权限已变更，请重新登录。');
     }
+    if(!r.ok)throw Error(score===0?'没能移入垃圾库，请检查电脑端的垃圾库设置。':'这条视频暂时无法评分。');
+    const data=await r.json();
+    if(generation===feedGeneration)updateQueuedRating(item,data.rating);
+  }catch(e){
+    if(generation===feedGeneration){
+      updateQueuedRating(item,previous);
+      if(feed.open)feedStatus(formatError(e));else message(formatError(e));
+    }
+  }finally{
+    if(pendingRatings.get(item.id)===operation)pendingRatings.delete(item.id);
+    if(generation===feedGeneration&&feed.open)syncVideo();
   }
-};
+}
+
 const seen=new Set();
 const feedStatus=text=>{ $('feed-notice').textContent=text; };
 function syncVideo(){
@@ -429,7 +447,7 @@ async function reviewQueuedClip(item, signal){
       const data=await response.json();
       if(signal.aborted)return 'retry';
       if(data.excluded)return 'removed';
-      if(Object.hasOwn(data,'rating'))item.rating=data.rating;
+      if(Object.hasOwn(data,'rating')&&!pendingRatings.has(item.id)&&deferredTrash?.item.id!==item.id)item.rating=data.rating;
       setRatingPermission(data.permission);
     }
     return 'ready';
@@ -571,7 +589,7 @@ function fillFeed(){
   return batchPending;
 }
 async function stepFeed(direction){
-  if(!feed.open||busyFeed||moving||ratingBusy||current+direction<0)return;
+  if(!feed.open||busyFeed||moving||current+direction<0)return;
   clearFeedTaps();
   delete feed.dataset.buffering;
   feedStatus('');
@@ -580,10 +598,11 @@ async function stepFeed(direction){
   const {signal}=controller;
   const valid=()=>feed.open&&generation===feedGeneration;
   const advance=target=>{
-    const fresh=current<0;
+    const fresh=current<0, previous=playlist[current];
     current=target;
     if(current>FEED_RECENT_LIMIT){playlist.splice(0,current-FEED_RECENT_LIMIT);current=FEED_RECENT_LIMIT;}
     void playCurrent(fresh,!fresh);
+    if(previous?.id!==playlist[current]?.id)commitDeferredTrash(previous,generation);
   };
   busyFeed=true;syncVideo();
   if(current<0){
@@ -615,6 +634,12 @@ async function stepFeed(direction){
       if(!valid()||signal.aborted)break;
       const item=playlist[target];
       if(!item)break;
+      // Do not replay a file while the host is moving it. Leave the history
+      // entry intact so it is still reachable if the move fails.
+      if(pendingRatings.get(item.id)?.score===0){
+        if(dragOffset)await slideFeed(0);
+        return;
+      }
       const media=warmClip(item,true);
       let result=await reviewQueuedClip(item,signal);
       if(result==='ready'){
@@ -653,7 +678,7 @@ async function stepFeed(direction){
 }
 function openFeed(){
   feedGeneration++;batchAbort?.abort();batchPending=undefined;clearWarmVideos();
-  playlist=[];current=-1;busyFeed=false;ratingBusy=false;ratingChecks=false;seen.clear();
+  playlist=[];current=-1;busyFeed=false;ratingChecks=false;seen.clear();
   feed.classList.toggle('guest-feed',guestMode);
   $('feed-clean-toggle').hidden=guestMode;
   $('feed-title').textContent='';setCleanFeed(guestMode);syncVideo();feed.showModal();
@@ -671,10 +696,11 @@ function setCleanFeed(clean){
 $('feed-clean-toggle').onclick=()=>setCleanFeed(!feed.classList.contains('clean'));
 feed.addEventListener('close',()=>{
   if(feed.open)return;
+  deferredTrash=undefined;
   clearFeedTaps();
   feedGeneration++;batchAbort?.abort();batchPending=undefined;stepAbort?.abort();stepAbort=undefined;clearWarmVideos();
   delete feed.dataset.buffering;
-  busyFeed=false;ratingBusy=false;moving=false;finger=null;delete feedStage.dataset.gesture;
+  busyFeed=false;moving=false;finger=null;delete feedStage.dataset.gesture;
   fingerFeedback.hidden=true;activeAnimations.forEach(track=>track.cancel());activeAnimations.clear();clearDrag();
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
 });
@@ -740,7 +766,9 @@ const activeAnimations=new Set();
 
 function updateControls(){
   for(const action of ['feed-prev','feed-next']){
-    $(action).disabled=moving||busyFeed||ratingBusy||(action==='feed-prev'&&current<=0);
+    const offset=action==='feed-prev'?-1:1;
+    const target=playlist[current+offset];
+    $(action).disabled=moving||busyFeed||(offset<0&&current<=0)||pendingRatings.get(target?.id)?.score===0;
   }
   updateRatingButtons();
 }

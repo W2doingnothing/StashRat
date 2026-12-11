@@ -70,6 +70,28 @@ class VideoRatingsTests(unittest.TestCase):
         self.assertIsNone(self.store.enqueue(video,self.lib,'best'))
         self.assertEqual(rating.status()['items'],[])
 
+    def test_trash_thumbnail_reads_only_an_active_validated_item(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        ratings = self.store.video_ratings
+        job, source, _ = self.video()
+        ratings.configure(self.garbage)
+        result = ratings.set_score('one', job, None, None, 0)
+        identifier = result['trash_id']
+        with patch('local_video.services.local_library.windows_thumbnail',
+                   side_effect=lambda path, size: Image.new('RGB',(16,9))) as thumbnail:
+            response = self.service.call('video_trash_preview', {'id': identifier})
+            self.assertTrue(response['ok'], response)
+            raw = base64.b64decode(response['data'].split(',',1)[1])
+            with Image.open(BytesIO(raw)) as image:
+                self.assertEqual(image.size, (16,9))
+            self.assertEqual(thumbnail.call_args.args[0].parent, self.garbage)
+            ratings.restore(identifier)
+            self.assertIsNone(self.service.call('video_trash_preview', {'id': identifier})['data'])
+            self.assertEqual(thumbnail.call_count, 1)
+            self.assertTrue(source.is_file())
+
     def test_restore_preserves_file_and_preexisting_positive_score(self):
         rating = self.store.video_ratings
         rating.configure(self.garbage)

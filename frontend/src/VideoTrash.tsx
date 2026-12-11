@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Film } from "lucide-react";
+import { useThumbnail } from "./useThumbnail";
 import { call } from "./api";
 import { Button } from "./components/ui/button";
 import type { Library } from "./types";
@@ -99,6 +101,25 @@ function expiry(value: number) {
   }).format(new Date(value * 1000)) : "";
 }
 
+function TrashThumbnail({ id, privacy }: { id: string; privacy: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const { image, onError } = useThumbnail("trash", id, { visible, available: !privacy });
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || privacy) return;
+    if (!window.IntersectionObserver) { setVisible(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) { setVisible(true); observer.disconnect(); }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [privacy]);
+  return <span ref={ref} className="trash-thumbnail rounded-md" aria-hidden="true">
+    {image ? <img src={image} alt="" draggable={false} onError={onError} /> : <Film />}
+  </span>;
+}
+
 export function VideoTrash({ trash, onSettings, privacy }: { trash: Trash; onSettings: () => void; privacy: boolean }) {
   useEffect(() => { void trash.refresh(); }, []);
   return (
@@ -115,7 +136,8 @@ export function VideoTrash({ trash, onSettings, privacy }: { trash: Trash; onSet
         <ul className="grid gap-2">
           {trash.status.items.map(item => (
             <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-2">
-              <div className="grid min-w-0 gap-2">
+              <TrashThumbnail id={item.id} privacy={privacy} />
+              <div className="grid min-w-0 flex-1 gap-2">
                 <strong className="break-all">{privacy ? "已移入垃圾库的视频" : item.title}</strong>
                 {expiry(item.expires_at) && <small>保留至 {expiry(item.expires_at)}</small>}
                 {item.shared && <small>仍有其他引用，原文件未移走。</small>}

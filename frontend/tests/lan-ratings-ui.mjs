@@ -10,6 +10,11 @@ const browser = await chromium.launch({channel:channel==="bundled"?undefined:cha
 try {
   let signedIn=false, permission="view";
   const attempts=[];
+  let releaseTrash, zeroCommitted=false;
+  const zeroBarrier=new Promise(resolve=>{releaseTrash=resolve;});
+  let resolveZeroRequest;
+  const zeroRequest=new Promise(resolve=>{resolveZeroRequest=resolve;});
+  const expectZeroRequest=()=>zeroRequest;
   const catalog=new Map([["one",3],["two",null],["three",null]]);
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
   page.setDefaultTimeout(5000);
@@ -46,6 +51,7 @@ try {
       if(score!==undefined){
         attempts.push({ticket,score});
         if(!["rate","trash"].includes(permission)||score===0&&permission!=="trash")return route.fulfill({status:403});
+        if(score===0){resolveZeroRequest();await zeroBarrier;zeroCommitted=true;}
         catalog.set(ticket,score);
         return route.fulfill({json:{rating:score}});
       }
@@ -87,7 +93,16 @@ try {
   await page.locator("#feed-prev").tap(); // The skipped video has been removed from history too.
   await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
   await page.locator('#feed-ratings [data-score="0"]').tap();
+  await page.locator('#feed-ratings [data-score="0"][aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator("#feed-video").getAttribute("src"),"/media/one");
+  assert.equal(attempts.length,1,"zero must not submit until leaving the video");
+  await page.locator("#feed-next").tap();
+  try {
+    await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+    assert.equal(zeroCommitted,false,"the next clip must start before the trash request completes");
+  } finally { releaseTrash(); }
   await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+  await expectZeroRequest();
   assert.deepEqual(attempts,[{ticket:"one",score:5},{ticket:"one",score:0}]);
   permission='view';
   await page.locator('#feed-ratings [data-score="4"]').tap();
