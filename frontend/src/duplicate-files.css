@@ -182,3 +182,5 @@
 @media (max-width: 650px) {
   .duplicate-batch-layout-player { grid-template-columns: minmax(0, 1fr); }
 }
+
+.duplicate-skip-ignore { justify-self: start; }

@@ -19,6 +19,10 @@ CREATE INDEX IF NOT EXISTS model_contents_source ON model_contents(source_id,nat
 '''
 
 TELEGRAM_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS telegram_scan_ignored_media(
+    library TEXT NOT NULL, peer_id TEXT NOT NULL, native_media TEXT NOT NULL,
+    PRIMARY KEY(library,peer_id,native_media)
+);
 CREATE TABLE IF NOT EXISTS telegram_saved(
     library TEXT NOT NULL, variant INTEGER NOT NULL, entry INTEGER NOT NULL,
     local_location INTEGER NOT NULL, model_location INTEGER NOT NULL,

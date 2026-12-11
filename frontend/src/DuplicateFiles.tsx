@@ -18,6 +18,8 @@ type Copy = {
   platforms: string[];
   source_labels?: string[];
   alias_count: number;
+  physical_library_id?: string;
+  reference_library_ids?: string[];
   alias_paths?: string[];
 };
 type Group = {
@@ -43,7 +45,11 @@ type Snapshot = {
 };
 type RecycleResult = { report: Snapshot; recycled: number; failed: number };
 
-type SkippedItem = { reason: string; library_id: string; platform: string; path?: string };
+type SkippedItem = {
+  id: string; reason: string; library_id: string; platform: string; path?: string;
+  cause?: string; can_ignore?: boolean; title?: string; body?: string; author?: string;
+  task_ref?: string; task_state?: string; source_url?: string;
+};
 type SkippedPage = { items: SkippedItem[]; total: number };
 
 type BatchGroup = {
@@ -52,6 +58,7 @@ type BatchGroup = {
   size_bytes: number;
   must_keep_ids: string[];
   linked_copy_ids?: string[];
+  shared_copy_ids?: string[];
   library_ids: string[];
 };
 type BatchSelection = { group_id: string; copy_ids: string[] };
@@ -61,6 +68,15 @@ type BatchResult = RecycleResult & { skipped: number };
 const skipLabels: Record<string, string> = {
   migrating: "迁移中", incomplete: "未下载完成", unavailable: "离线或文件缺失",
   folder_comic: "文件夹漫画（不逐页检查）", changed: "检查时文件已变化", unreadable: "无法读取",
+};
+const missingLabels: Record<string, string> = {
+  drive_offline: "所在磁盘不可访问", library_missing: "媒体库目录找不到", file_missing: "登记路径不存在，文件可能已移动或手动删除",
+  not_accessible: "无法读取文件或目录", no_path: "没有登记文件路径", redirect_unavailable: "去重后保留的副本不可用",
+  registration_changed: "文件仍在，但与收藏登记的位置或签名不符", directory: "登记位置是文件夹",
+};
+const taskLabels: Record<string, string> = {
+  pending:"待下载", queued:"排队中", downloading:"下载中", failed:"下载失败", paused:"已暂停",
+  waiting:"等待重试", deferred:"暂缓下载", completed:"已下载",
 };
 const platformLabels: Record<string, string> = { x: "X", twitter: "X", telegram: "Telegram", local: "本地" };
 
@@ -262,18 +278,22 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
   </Modal>;
 }
 
-function DuplicateSkippedDialog({skips, libraryNames, privateMode, onClose, opener}: {
+function DuplicateSkippedDialog({skips, libraryNames, privateMode, onIgnore, onClose, opener}: {
   skips: [string, number][]; libraryNames: Map<string, string>; privateMode: boolean;
-  onClose: () => void; opener: HTMLButtonElement | null;
+  onIgnore: (id: string) => Promise<void>; onClose: () => void; opener: HTMLButtonElement | null;
 }) {
   const [reveal, setReveal] = useState(false);
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<SkippedPage | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [confirming, setConfirming] = useState<SkippedItem | null>(null);
+  const ignoring = useRef(false);
+  const [working, setWorking] = useState(false);
   const visiblePaths = !privateMode || reveal;
   useEffect(() => {
     setReveal(false);
+    setConfirming(null);
   }, [privateMode]);
   useEffect(() => {
     let active = true;
@@ -288,14 +308,33 @@ function DuplicateSkippedDialog({skips, libraryNames, privateMode, onClose, open
     );
     return () => { active = false; };
   }, [offset, visiblePaths, attempt]);
+  async function confirmIgnore() {
+    if (!confirming || ignoring.current || !visiblePaths) return;
+    ignoring.current = true;
+    setWorking(true);
+    setError("");
+    try {
+      await onIgnore(confirming.id);
+      setConfirming(null);
+      setPage(null);
+      setOffset(0);
+      setAttempt(value => value + 1);
+    } catch (cause) {
+      setError(String((cause as Error).message ?? cause));
+    } finally {
+      ignoring.current = false;
+      setWorking(false);
+    }
+  }
   const loaded = page?.items.length ?? 0;
-  return <Modal open title="跳过详情" onClose={onClose} onCloseAutoFocus={event => {
+  return <Modal open title="跳过详情" onClose={() => { if (!ignoring.current) onClose(); }} onCloseAutoFocus={event => {
     if (opener?.isConnected) { event.preventDefault(); opener.focus({preventScroll:true}); }
   }}>
     <div className="duplicate-dialog-body">
       <div className="duplicate-actions">
         {skips.map(([reason,count]) => <span key={reason}>{skipLabels[reason] || reason}：{count}</span>)}
-        {privateMode && <Button size="sm" variant="outline" onClick={() => {
+        {privateMode && <Button size="sm" variant="outline" disabled={working} onClick={() => {
+          setConfirming(null);
           setPage(null);
           setError("");
           setOffset(0);
@@ -304,22 +343,45 @@ function DuplicateSkippedDialog({skips, libraryNames, privateMode, onClose, open
       </div>
       {error ? <div className="duplicate-actions">
           <p role="alert" className="duplicate-error">{error}</p>
-          <Button size="sm" variant="outline" onClick={() => {
+          {!confirming && <Button size="sm" variant="outline" onClick={() => {
             setError("");
             setAttempt(value => value + 1);
-          }}>重试</Button>
+          }}>重试</Button>}
         </div>
         : !page ? <p role="status">正在读取详情…</p> : null}
-      {!!loaded && <ul className="duplicate-copy-list duplicate-batch-list" aria-label="跳过记录">
-        {page?.items.map((item,index) => <li key={index} className="duplicate-skipped-item">
-          <strong>{skipLabels[item.reason] || item.reason}</strong>
-          <small>{[libraryNames.get(item.library_id) || item.library_id,
-            platformLabels[item.platform] || item.platform].filter(Boolean).join(" · ")}</small>
-          {visiblePaths && item.path && <small>{item.path}</small>}
-        </li>)}
-      </ul>}
-      {page && loaded < page.total && <Button variant="outline" disabled={offset >= loaded || !!error}
-        onClick={() => setOffset(loaded)}>显示更多</Button>}
+      {confirming && visiblePaths ? <section className="duplicate-confirm" aria-label="确认忽略媒体">
+        <h3>确认忽略这条媒体？</h3>
+        <strong>{confirming.title || confirming.path || skipLabels[confirming.reason]}</strong>
+        <p>移除这条媒体的收藏索引，并阻止它再次下载。如果卡片只剩这一条，整张卡片会从媒体库移除。不会删除磁盘文件。</p>
+        <div className="duplicate-actions duplicate-dialog-actions">
+          <Button variant="outline" disabled={working} onClick={() => { setConfirming(null); setError(""); }}>返回详情</Button>
+          <Button className="duplicate-danger" variant="outline" disabled={working} onClick={() => void confirmIgnore()}>
+            {working ? "正在忽略…" : "确认忽略"}
+          </Button>
+        </div>
+      </section> : <>
+        {!!loaded && <ul className="duplicate-copy-list duplicate-batch-list" aria-label="跳过记录">
+          {page?.items.map((item,index) => <li key={index} className="duplicate-skipped-item">
+            <strong>{(visiblePaths && item.title) || skipLabels[item.reason] || item.reason}</strong>
+            <small>{[libraryNames.get(item.library_id) || item.library_id,
+              platformLabels[item.platform] || item.platform].filter(Boolean).join(" · ")}</small>
+            {item.cause && <small>原因：{missingLabels[item.cause] || item.cause}</small>}
+            {visiblePaths && <>
+              {item.task_state && <small>状态：{taskLabels[item.task_state] || item.task_state}</small>}
+              {item.task_ref && <small>{item.task_ref}</small>}
+              {item.author && <small>来源：{item.author}</small>}
+              {item.body && <p>{item.body}</p>}
+              {item.source_url && <small>原帖：{item.source_url}</small>}
+              {item.path && <small>{item.path}</small>}
+              {item.can_ignore && <Button className="duplicate-skip-ignore" size="sm" variant="outline"
+                onClick={() => { setConfirming(item); setError(""); }}>忽略这一项</Button>}
+            </>}
+          </li>)}
+        </ul>}
+        {page && !loaded && <p role="status">没有剩余跳过项。</p>}
+        {page && loaded < page.total && <Button variant="outline" disabled={offset >= loaded || !!error}
+          onClick={() => setOffset(loaded)}>显示更多</Button>}
+      </>}
     </div>
   </Modal>;
 }
@@ -351,7 +413,8 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   const marked = groups.flatMap(({group,index}) => {
     const kept = group.copies.filter(copy => selected.get(group.id)?.has(copy.id));
     if (!kept.length || kept.length === group.copies.length
-        || !group.must_keep_ids.every(id => selected.get(group.id)?.has(id))) return [];
+        || !group.must_keep_ids.every(id => selected.get(group.id)?.has(id))
+        || (kept.length !== 1 && group.shared_copy_ids?.some(id => !selected.get(group.id)?.has(id)))) return [];
     return [{group,index,kept}];
   });
   const totalCopies = marked.reduce((sum, {group,kept}) => sum + group.copies.length - kept.length, 0);
@@ -459,19 +522,29 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
         <ul className="duplicate-copy-list duplicate-batch-list" aria-label="重复组">
           {(stage === "confirm" ? marked : groups).map(({group,index}) => {
             const chosen = selected.get(group.id);
-            const keptLibraries = new Set(group.copies.filter(copy => chosen?.has(copy.id)).flatMap(copy => copy.library_ids));
+            const keptLibraries = new Set(group.copies.filter(copy => chosen?.has(copy.id))
+              .flatMap(copy => copy.physical_library_id ? [copy.physical_library_id] : copy.library_ids));
             const blocked = group.must_keep_ids.some(id => !chosen?.has(id));
-            const affected = group.library_ids.filter(id => chosen?.size && !blocked && !keptLibraries.has(id));
+            const sharedRemove = group.copies.filter(copy => !chosen?.has(copy.id) && group.shared_copy_ids?.includes(copy.id));
+            const needsOne = !!chosen?.size && chosen.size !== 1 && !!sharedRemove.length;
+            const affected = [...new Set(group.copies.filter(copy => !chosen?.has(copy.id))
+              .flatMap(copy => copy.physical_library_id ? [copy.physical_library_id] : copy.library_ids))]
+              .filter(id => chosen?.size && !blocked && !needsOne && !keptLibraries.has(id));
             const rewires = stage === "confirm" && group.linked_copy_ids?.some(id => !chosen?.has(id));
             const hasPlayer = visiblePaths && stage === "review" && group.copies.some(copy => copy.kind === "video");
             return <li key={group.id}>
               <div role="group" aria-label={`第 ${index} 组`} className="duplicate-batch-group">
                 <div className="duplicate-batch-group-title">
                   <strong>第 {index} 组</strong>
+                  {!!group.shared_copy_ids?.length && <strong>跨库共用</strong>}
                   <small>{group.copies.length} 份 · 保留 {chosen?.size || 0} 份</small>
                 </div>
                 {!!affected.length && <p className="duplicate-batch-warning">
                   只分享{describe(affected)}时，回收后改用其他库文件的卡片将不再显示。
+                </p>}
+                {needsOne && <p className="duplicate-batch-warning">合并跨库共用副本时，只勾选一份保留。</p>}
+                {stage === "confirm" && !!sharedRemove.length && <p className="duplicate-batch-warning">
+                  涉及：{describe([...new Set(sharedRemove.flatMap(copy => copy.reference_library_ids || copy.library_ids))])}。先改收藏引用，再回收文件。
                 </p>}
                 {rewires && <p className="duplicate-batch-warning">已有收藏引用会改用保留的文件。若跨库，仅共享原库时相关卡片不显示。</p>}
                 {!!chosen?.size && blocked && <p className="duplicate-batch-warning">受保护的文件也需要勾选，否则整组跳过。</p>}
@@ -494,7 +567,8 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
                           }} />}
                         <div className="duplicate-batch-details">
                           <strong>{visiblePaths ? copy.path.split(/[\\/]/).pop() || copy.path : `文件 ${number}`}</strong>
-                          <small>{describe(copy.library_ids)}</small>
+                          <small>{describe(copy.physical_library_id ? [copy.physical_library_id] : copy.library_ids)}
+                            {group.shared_copy_ids?.includes(copy.id) ? ` · 共用：${describe(copy.reference_library_ids || copy.library_ids)}` : ""}</small>
                           {visiblePaths && <>
                             <small>{copy.path}</small>
                             <small>来源：{[...copy.platforms.map(platform => platformLabels[platform] || platform), ...(copy.source_labels || [])].join(" · ") || "未记录"}</small>
@@ -737,7 +811,10 @@ export function DuplicateFiles({
         </div>
       )}
       {skipsOpen && <DuplicateSkippedDialog skips={skips} libraryNames={libraryNames} privateMode={privateMode}
-        opener={skippedOpener.current} onClose={() => setSkipsOpen(false)} />}
+        opener={skippedOpener.current} onClose={() => setSkipsOpen(false)} onIgnore={async id => {
+          revision.current += 1;
+          setReport(await call<Snapshot>("duplicates_skip_ignore", {id, confirmed:true}));
+        }} />}
       {batchOpen && <DuplicateBatchDialog libraries={libraries.filter(library => report?.library_ids.includes(library.id))}
         privateMode={privateMode} apply={applyBatch} onClose={() => {
           setBatchOpen(false);

@@ -173,6 +173,7 @@ class TelegramQueue:
                     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM telegram_downloads WHERE library_id=? AND card_key=?
                                       AND ignored=1 AND hidden=0 AND state!='canceled')
+                    AND NOT EXISTS (SELECT 1 FROM telegram_scan_ignored_media WHERE library=? AND peer_id=? AND native_media=?)
                     ON CONFLICT(library_id,peer_id,message_id,media_id) DO UPDATE SET
                         state=excluded.state, auto_paused=excluded.auto_paused, background=excluded.background,
                         hidden=0, ignored=0, retry_at=0, error=''
@@ -180,7 +181,7 @@ class TelegramQueue:
                         (? AND telegram_downloads.state='canceled') OR
                         (? AND telegram_downloads.state='failed' AND telegram_downloads.error!='超过单个媒体体积上限')
                     )
-                """, [(*record, state, self.window_paused and not self.manual_hold, background, library_id, record[-1], *active_ids,
+                """, [(*record, state, self.window_paused and not self.manual_hold, background, library_id, record[-1], library_id, record[2], f'{record[3]}:{record[4]}', *active_ids,
                        revive_canceled, retry_failed)
                        for record in records]).rowcount
             if count and not held:
