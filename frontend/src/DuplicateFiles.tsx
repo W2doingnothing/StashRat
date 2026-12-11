@@ -43,11 +43,15 @@ type Snapshot = {
 };
 type RecycleResult = { report: Snapshot; recycled: number; failed: number };
 
+type SkippedItem = { reason: string; library_id: string; platform: string; path?: string };
+type SkippedPage = { items: SkippedItem[]; total: number };
+
 type BatchGroup = {
   id: string;
   copies: Copy[];
   size_bytes: number;
   must_keep_ids: string[];
+  linked_copy_ids?: string[];
   library_ids: string[];
 };
 type BatchSelection = { group_id: string; copy_ids: string[] };
@@ -258,6 +262,68 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
   </Modal>;
 }
 
+function DuplicateSkippedDialog({skips, libraryNames, privateMode, onClose, opener}: {
+  skips: [string, number][]; libraryNames: Map<string, string>; privateMode: boolean;
+  onClose: () => void; opener: HTMLButtonElement | null;
+}) {
+  const [reveal, setReveal] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<SkippedPage | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const visiblePaths = !privateMode || reveal;
+  useEffect(() => {
+    setReveal(false);
+  }, [privateMode]);
+  useEffect(() => {
+    let active = true;
+    void call<SkippedPage>("duplicates_skip_details", {offset, include_paths:visiblePaths}).then(
+      result => {
+        if (!active) return;
+        setPage(previous => offset && previous
+          ? {...result, items:[...previous.items, ...result.items]} : result);
+        setError("");
+      },
+      cause => { if (active) setError(String((cause as Error).message ?? cause)); },
+    );
+    return () => { active = false; };
+  }, [offset, visiblePaths, attempt]);
+  const loaded = page?.items.length ?? 0;
+  return <Modal open title="跳过详情" onClose={onClose} onCloseAutoFocus={event => {
+    if (opener?.isConnected) { event.preventDefault(); opener.focus({preventScroll:true}); }
+  }}>
+    <div className="duplicate-dialog-body">
+      <div className="duplicate-actions">
+        {skips.map(([reason,count]) => <span key={reason}>{skipLabels[reason] || reason}：{count}</span>)}
+        {privateMode && <Button size="sm" variant="outline" onClick={() => {
+          setPage(null);
+          setError("");
+          setOffset(0);
+          setReveal(value => !value);
+        }}>{visiblePaths ? "隐藏文件路径" : "显示文件路径"}</Button>}
+      </div>
+      {error ? <div className="duplicate-actions">
+          <p role="alert" className="duplicate-error">{error}</p>
+          <Button size="sm" variant="outline" onClick={() => {
+            setError("");
+            setAttempt(value => value + 1);
+          }}>重试</Button>
+        </div>
+        : !page ? <p role="status">正在读取详情…</p> : null}
+      {!!loaded && <ul className="duplicate-copy-list duplicate-batch-list" aria-label="跳过记录">
+        {page?.items.map((item,index) => <li key={index} className="duplicate-skipped-item">
+          <strong>{skipLabels[item.reason] || item.reason}</strong>
+          <small>{[libraryNames.get(item.library_id) || item.library_id,
+            platformLabels[item.platform] || item.platform].filter(Boolean).join(" · ")}</small>
+          {visiblePaths && item.path && <small>{item.path}</small>}
+        </li>)}
+      </ul>}
+      {page && loaded < page.total && <Button variant="outline" disabled={offset >= loaded || !!error}
+        onClick={() => setOffset(loaded)}>显示更多</Button>}
+    </div>
+  </Modal>;
+}
+
 function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
   libraries: Library[]; privateMode: boolean; onClose: () => void;
   apply: (plan_id: string, selections: BatchSelection[]) => Promise<BatchResult>;
@@ -396,6 +462,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
             const keptLibraries = new Set(group.copies.filter(copy => chosen?.has(copy.id)).flatMap(copy => copy.library_ids));
             const blocked = group.must_keep_ids.some(id => !chosen?.has(id));
             const affected = group.library_ids.filter(id => chosen?.size && !blocked && !keptLibraries.has(id));
+            const rewires = stage === "confirm" && group.linked_copy_ids?.some(id => !chosen?.has(id));
             const hasPlayer = visiblePaths && stage === "review" && group.copies.some(copy => copy.kind === "video");
             return <li key={group.id}>
               <div role="group" aria-label={`第 ${index} 组`} className="duplicate-batch-group">
@@ -406,6 +473,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
                 {!!affected.length && <p className="duplicate-batch-warning">
                   只分享{describe(affected)}时，回收后改用其他库文件的卡片将不再显示。
                 </p>}
+                {rewires && <p className="duplicate-batch-warning">已有收藏引用会改用保留的文件。若跨库，仅共享原库时相关卡片不显示。</p>}
                 {!!chosen?.size && blocked && <p className="duplicate-batch-warning">受保护的文件也需要勾选，否则整组跳过。</p>}
                 <div className={hasPlayer ? "duplicate-batch-layout duplicate-batch-layout-player" : "duplicate-batch-layout"}>
                   <ul className="duplicate-batch-strip" aria-label="此组的文件副本">
@@ -437,7 +505,8 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
                             <input type="checkbox" aria-label={`保留第 ${number} 份`}
                               checked={checked} disabled={!visiblePaths || working}
                               onChange={event => toggleCopy(group, copy.id, event.target.checked)} />
-                            <span>{group.must_keep_ids.includes(copy.id) ? "保留（受保护）" : "保留"}</span>
+                            <span>{group.must_keep_ids.includes(copy.id) ? "保留（受保护）"
+                              : group.linked_copy_ids?.includes(copy.id) ? "保留（已有去重引用）" : "保留"}</span>
                           </label>}
                       </li>;
                     })}
@@ -486,6 +555,8 @@ export function DuplicateFiles({
   const [limit, setLimit] = useState(REPORT_BATCH);
   const [groupId, setGroupId] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
+  const [skipsOpen, setSkipsOpen] = useState(false);
+  const skippedOpener = useRef<HTMLButtonElement>(null);
   const batchOpener = useRef<HTMLButtonElement>(null);
   const [recycleMessage, setRecycleMessage] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -650,9 +721,10 @@ export function DuplicateFiles({
                 onClick={() => setBatchOpen(true)}>批量核对</Button>}
             </div>
           </div>
-          {skips.length > 0 && <details className="duplicate-skips"><summary>有 {skips.reduce((sum, [, count]) => sum + count, 0)} 项跳过</summary>
-            <ul>{skips.map(([key, count]) => <li key={key}>{skipLabels[key] || key}：{count}</li>)}</ul>
-          </details>}
+          {skips.length > 0 && <Button ref={skippedOpener} className="duplicate-skips" variant="outline"
+            aria-haspopup="dialog" onClick={() => setSkipsOpen(true)}>
+            有 {skips.reduce((sum, [, count]) => sum + count, 0)} 项跳过
+          </Button>}
           {groups.slice(0, limit).map((group, index) => (
             <Button variant="outline" className="duplicate-group" key={group.id} aria-haspopup="dialog"
               onClick={event => { groupOpener.current = event.currentTarget; setGroupId(group.id); }}>
@@ -664,6 +736,8 @@ export function DuplicateFiles({
           {limit < groups.length && <Button variant="outline" onClick={() => setLimit(value => value + REPORT_BATCH)}>显示更多</Button>}
         </div>
       )}
+      {skipsOpen && <DuplicateSkippedDialog skips={skips} libraryNames={libraryNames} privateMode={privateMode}
+        opener={skippedOpener.current} onClose={() => setSkipsOpen(false)} />}
       {batchOpen && <DuplicateBatchDialog libraries={libraries.filter(library => report?.library_ids.includes(library.id))}
         privateMode={privateMode} apply={applyBatch} onClose={() => {
           setBatchOpen(false);

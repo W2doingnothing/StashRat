@@ -317,6 +317,8 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertEqual(store.enqueue(video, self.root/'one', 'best'), job_id)
         self.assertFalse(store.claim(job_id))
         self.assertEqual(store.get_many([job_id])[0]['state'], 'completed')
+        self.call('start', {'library_ids':self.ids})
+        self.assertEqual(self.wait()['skipped'].get('unavailable',0),0)
         reopened = Store(self.root / 'data' / 'queue.sqlite3')
         try:
             self.assertEqual(reopened.duplicate_links.resolve('x',job_id,x), keeper)
@@ -410,29 +412,69 @@ class DuplicateScanTests(unittest.TestCase):
                 self.assertEqual((result['recycled'],result['skipped']),(0,1))
             recycle.assert_not_called()
 
-    def test_batch_existing_link_target_must_be_kept_explicitly(self):
-        self.add_x('one','old',b'shared duplicate')
-        keeper = self.add_x('two','keeper',b'shared duplicate')
-        self.call('start',{'library_ids':['one','two']})
+    def test_batch_repoints_two_previous_keepers_without_counting_old_paths_as_missing(self):
+        old_a = self.add_x('one','old-a',b'shared duplicate')
+        keeper_a = self.add_x('two','keeper-a',b'shared duplicate')
+        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()):
+            def keep(source, ids):
+                self.call('start',{'library_ids':ids})
+                group, = self.wait()['groups']
+                old = next(copy for copy in group['copies'] if copy['path'] == str(source))
+                self.assertEqual(self.call('recycle',{'group_id':group['id'],'copy_ids':[old['id']]})['recycled'],1)
+
+            keep(old_a,['one','two'])
+            old_b = self.add_x('three','old-b',b'shared duplicate')
+            keeper_b = self.add_x('three','keeper-b',b'shared duplicate')
+            keep(old_b,['three'])
+            missing = self.add_x('one','missing',None)
+            self.call('start',{'library_ids':['one','two','three']})
+            report = self.wait()
+            self.assertEqual(report['skipped'],{'unavailable':1})
+            self.assertEqual(self.call('skip_details',{'offset':0})['items'],
+                             [dict(reason='unavailable',library_id='one',platform='x')])
+            self.assertEqual(self.call('skip_details',{'offset':0,'include_paths':True})['items'][0]['path'],str(missing))
+            self.assertEqual(self.call('skip_details',{'offset':1})['items'],[])
+            plan = self.call('batch_plan')
+            group, = plan['groups']
+            self.assertEqual(group['must_keep_ids'],[])
+            retained = next(copy for copy in group['copies'] if copy['path'] == str(keeper_a))
+            self.assertEqual(len(group['linked_copy_ids']),2)
+            result = self.call('batch_apply',self.batch_request(plan,(group,[retained])))
+            self.assertEqual(result['recycled'],1)
+        self.assertFalse(keeper_b.exists())
+        rows = self.service._store.list()
+        for source in (old_a,old_b,keeper_b):
+            job = next(row for row in rows if row['local_path'] == str(source))
+            self.assertEqual(self.service._playback._saved_path({'id':job['id']})[0],keeper_a)
+
+        keeper_a.unlink()
+        self.call('start',{'library_ids':['one','two','three']})
+        self.assertEqual(self.wait()['skipped'],{'unavailable':5})
+
+    def test_batch_does_not_recycle_when_an_incoming_reference_changes_after_plan(self):
+        original = self.add_x('one','old',b'dup')
+        keeper = self.add_x('two','keep',b'dup')
+        self.call('start',{'library_ids':self.ids})
         group, = self.wait()['groups']
-        old = next(copy for copy in group['copies'] if copy['library_ids'] == ['one'])
+        old = next(copy for copy in group['copies'] if copy['path'] == str(original))
         with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()):
             self.assertEqual(self.call('recycle',{'group_id':group['id'],'copy_ids':[old['id']]})['recycled'],1)
-        other = self.add_x('one','other',b'shared duplicate')
+        other = self.add_x('one','other',b'dup')
         self.call('start',{'library_ids':self.ids})
         self.wait()
         plan = self.call('batch_plan')
         group, = plan['groups']
-        protected = next(copy for copy in group['copies'] if copy['path'] == str(keeper))
-        unprotected = next(copy for copy in group['copies'] if copy['path'] == str(other))
-        self.assertEqual(group['must_keep_ids'],[protected['id']])
-        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()) as recycle:
-            result = self.service.call('duplicates_batch_apply',self.batch_request(plan,(group,[unprotected])))
-            self.assertFalse(result['ok'])
+        retained = next(copy for copy in group['copies'] if copy['path'] == str(other))
+        self.assertEqual(group['must_keep_ids'],[])
+        with self.lock, self.db:
+            self.db.execute("UPDATE duplicate_links SET target_sig='[]' WHERE target_path=?",(str(keeper),))
+        with patch.object(duplicates,'recycle_file') as recycle:
+            result = self.call('batch_apply',self.batch_request(plan,(group,[retained])))
+            self.assertEqual(result['recycled'],0)
             recycle.assert_not_called()
-            result = self.call('batch_apply',self.batch_request(plan,(group,[protected])))
-            self.assertEqual(result['recycled'],1)
-            recycle.assert_called_once_with(other)
+        self.assertTrue(keeper.exists())
+        changed, = self.call('batch_plan')['groups']
+        self.assertEqual(changed['must_keep_ids'],[copy['id'] for copy in changed['copies'] if copy['path'] == str(keeper)])
 
     def test_batch_rechecks_each_group_and_skips_changed_file(self):
         for pair in ('aa','bb'):

@@ -54,15 +54,32 @@ class DuplicateLinks:
             raise ValueError('去重保留的文件已移走或变化，请还原原文件或重新定位')
         return path
 
+    def incoming_matches(self, signatures):
+        if not signatures:
+            return {}
+        marks = ','.join('?' for _ in signatures)
+        expected = {str(path):json.dumps(sig[:4]) for path, sig in signatures.items()}
+        matches = {}
+        with self.lock:
+            for path, root, stamp in self.db.execute(
+                f'SELECT DISTINCT target_path,target_root,target_sig FROM duplicate_links WHERE target_path IN ({marks})',
+                tuple(expected),
+            ):
+                matches[path] = (matches.get(path, True) and stamp == expected[path]
+                                 and Path(path).is_relative_to(Path(root)))
+        return matches
+
     @contextmanager
     def before_recycling(self, origin_type, origin_id, source, source_root, source_sig,
-                         target, target_root, target_sig):
+                         target, target_root, target_sig, *, require_matching_incoming=False):
         key = (origin_type, origin_id)
         statement = """INSERT OR REPLACE INTO duplicate_links
             (origin_type,origin_id,source_path,source_root,target_path,target_root,target_sig,source_sig)
             VALUES (?,?,?,?,?,?,?,?)"""
         target_stamp, source_stamp = json.dumps(target_sig[:4]), json.dumps(source_sig[:4])
         with self.lock, self.db:
+            if require_matching_incoming and self.incoming_matches({source:source_sig}).get(str(source)) is False:
+                raise ValueError('已有引用与当前文件不匹配，请重新扫描')
             previous = self.db.execute("""SELECT origin_type,origin_id,source_path,source_root,
                     target_path,target_root,target_sig,source_sig FROM duplicate_links
                     WHERE (target_path=? AND target_sig=?) OR (origin_type=? AND origin_id=?)""",

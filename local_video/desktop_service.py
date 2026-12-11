@@ -132,6 +132,7 @@ class DesktopService:
             'duplicates_start': self._duplicates.start, 'duplicates_status': self._duplicates.status,
             'duplicates_cancel': self._duplicates.cancel, 'duplicates_pause': self._duplicates.pause,
             'duplicates_resume': self._duplicates.resume, 'duplicates_open_folder': self._duplicates.open_folder,
+            'duplicates_skip_details': self._duplicates.skip_details,
             'duplicates_preview': self._duplicates.preview, 'duplicates_play': self._play_duplicate,
             'duplicates_recycle': self._recycle_duplicates,
             'duplicates_batch_plan': self._duplicates.batch_plan,

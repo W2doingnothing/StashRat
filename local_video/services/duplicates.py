@@ -29,6 +29,7 @@ _PARTIAL_SUFFIXES = frozenset(('.part', '.partial', '.joining', '.crdownload', '
 _THUMBNAIL_SIZE = (480, 480)
 _LARGE_IMAGE_SIZE = (1280, 1280)
 _BATCH_TTL = 5 * 60
+_SKIP_PAGE_SIZE = 50
 _BATCH_MAX_GROUPS = 500
 _BATCH_MAX_COPIES_PER_GROUP = 50
 
@@ -88,6 +89,7 @@ def _inventory(store, libraries):
     """Snapshot registered queue/collection rows, then yield paths without a held DB lock."""
     with store.lock:
         plans = []
+        linked_x = {row[0] for row in store.db.execute("SELECT origin_id FROM duplicate_links WHERE origin_type='x'")}
         shared_entries = {row[0] for row in store.db.execute(
             'SELECT entry FROM local_memberships GROUP BY entry HAVING count(*) > 1')}
         for library in libraries:
@@ -124,31 +126,50 @@ def _inventory(store, libraries):
         root = comparable_path(Path(library['path']).resolve())
         for row in x:
             if row['state'] != 'completed':
-                yield Candidate(key, 'x', reason='incomplete')
+                yield Candidate(key, 'x', _path_or_none(row['local_path']), reason='incomplete')
                 continue
             try:
                 path = comparable_path(destination_for(row))
                 registered = Path(row['local_path']) if row['local_path'] else path
+                if row['id'] in linked_x and not path.is_file() and _resolved_duplicate(store,'x',row['id'],registered):
+                    continue
                 yield Candidate(key, 'x', path, not path.is_relative_to(root),
                                 protected=not _no_alias(registered), source_label=row['author'] or '', origin_id=row['id'])
             except (OSError, ValueError, RuntimeError):
-                yield Candidate(key, 'x', reason='unavailable')
+                yield Candidate(key, 'x', _path_or_none(row['local_path']), reason='unavailable')
         for _ in range(incomplete_telegram):
             yield Candidate(key, 'telegram', reason='incomplete')
         for row in telegram:
-            yield _location(key, 'telegram', dict(row), root, shared_entries)
+            if candidate := _location(store, key, 'telegram', dict(row), root, shared_entries):
+                yield candidate
         for row in local:
-            yield _location(key, 'local', dict(row), root, shared_entries)
+            if candidate := _location(store, key, 'local', dict(row), root, shared_entries):
+                yield candidate
 
 
-def _location(key, platform, row, root, shared_entries):
+def _path_or_none(value):
+    path = Path(value) if value else None
+    return path if path and path.is_absolute() else None
+
+
+def _resolved_duplicate(store, origin_type, origin_id, original):
+    if original is None or origin_id is None:
+        return False
+    link = store.duplicate_links.link(origin_type, origin_id, original)
+    return bool(link and store.duplicate_links.verified(link['target_path'],link['target_root'],link['target_sig']))
+
+
+def _location(store, key, platform, row, root, shared_entries):
+    registered = _path_or_none(row['path'])
     if row.get('model_state', 'completed') != 'completed':
-        return Candidate(key, platform, reason='incomplete')
+        return Candidate(key, platform, registered, reason='incomplete')
     if row['directory']:
-        return Candidate(key, platform, reason='folder_comic' if row.get('kind') == 'comic' else 'unavailable')
-    if not row['path'] or LocalCollection.state(row) != 'available':
-        return Candidate(key, platform, reason='unavailable')
-    path = comparable_path(Path(row['path']))
+        return Candidate(key, platform, registered, reason='folder_comic' if row.get('kind') == 'comic' else 'unavailable')
+    if registered is None or LocalCollection.state(row) != 'available':
+        if _resolved_duplicate(store,'local',row['id'],registered):
+            return None
+        return Candidate(key, platform, registered, reason='unavailable')
+    path = comparable_path(registered)
     return Candidate(key, platform, path, not row['managed'] or not path.is_relative_to(root),
                      protected=row['entry'] in shared_entries or not _no_alias(path),
                      source_label=row.get('source_label') or '', origin_id=row['id'])
@@ -184,6 +205,7 @@ class DuplicateScan:
         self._gate = Condition()
         self._worker = None
         self._opened_paths = {}
+        self._skipped_details = []
         self._batch = None
         self._hash_cache = OrderedDict()
         self._snapshot = self._empty('idle')
@@ -197,6 +219,19 @@ class DuplicateScan:
         with self._gate:
             return deepcopy(self._snapshot)
 
+    def skip_details(self, request):
+        with self._gate:
+            if self._snapshot['state'] != 'completed':
+                raise ValueError('请先完成本次重复文件扫描')
+            offset = max(0, request.get('offset', 0))
+            items = []
+            for candidate, reason in self._skipped_details[offset:offset+_SKIP_PAGE_SIZE]:
+                row = dict(reason=reason, library_id=candidate.library_id, platform=candidate.platform)
+                if request.get('include_paths') and candidate.path is not None:
+                    row['path'] = str(candidate.path)
+                items.append(row)
+            return dict(items=items, total=len(self._skipped_details))
+
     def start(self, request):
         ids = request['library_ids']
         if not ids or not all(ids) or len(ids) != len(set(ids)):
@@ -206,6 +241,7 @@ class DuplicateScan:
             if self._snapshot['state'] in _ACTIVE:
                 raise ValueError('已有重复文件扫描正在进行')
             self._opened_paths.clear()
+            self._skipped_details = []
             self._batch = None
             self._snapshot = self._empty('running', ids)
             self._snapshot['phase'] = 'inventory'
@@ -251,10 +287,11 @@ class DuplicateScan:
 
     def _run(self, libraries):
         try:
-            groups, paths = self._find(libraries)
+            groups, paths, details = self._find(libraries)
             with self._gate:
                 self._checkpoint()
                 self._opened_paths = paths
+                self._skipped_details = details
                 self._update(state='completed', groups=groups,
                              reclaimable_bytes=sum(group['reclaimable_bytes'] for group in groups))
         except _Cancelled:
@@ -264,6 +301,12 @@ class DuplicateScan:
 
     def _find(self, libraries):
         skipped = Counter()
+        details = []
+
+        def record(candidate, reason):
+            skipped[reason] += 1
+            details.append((candidate, reason))
+
         found = {}
         candidates = []
         for candidate in _inventory(self._store, libraries):
@@ -273,11 +316,11 @@ class DuplicateScan:
         for count, candidate in enumerate(candidates, 1):
             self._checkpoint()
             if candidate.reason:
-                skipped[candidate.reason] += 1
+                record(candidate,candidate.reason)
             else:
                 try:
                     if candidate.path.suffix.lower() in _PARTIAL_SUFFIXES:
-                        skipped['incomplete'] += 1
+                        record(candidate,'incomplete')
                     else:
                         path = comparable_path(candidate.path.resolve(strict=True))
                         signature = _inspect(path)
@@ -285,9 +328,9 @@ class DuplicateScan:
                         copy = found.setdefault(identity, {'aliases': {}, 'signature': signature})
                         copy['aliases'].setdefault(path, []).append(candidate)
                 except (FileNotFoundError, ValueError):
-                    skipped['unavailable'] += 1
+                    record(candidate,'unavailable')
                 except (OSError, RuntimeError):
-                    skipped['unreadable'] += 1
+                    record(candidate,'unreadable')
             self._update(checked=count, skipped=dict(skipped))
         sizes = defaultdict(list)
         for copy in found.values():
@@ -312,10 +355,11 @@ class DuplicateScan:
                     except OSError:
                         reason = 'unreadable'
                 else:
-                    skipped[reason] += 1
+                    record(next(iter(copy['aliases'].values()))[0],reason)
                 hashed += 1
                 self._update(hashed=hashed, skipped=dict(skipped))
-        return self._report(digests, skipped)
+        groups, paths = self._report(digests, skipped, record)
+        return groups, paths, details
 
     @staticmethod
     def _shared(copy):
@@ -335,7 +379,7 @@ class DuplicateScan:
             self._hash_cache.popitem(last=False)
         return result
 
-    def _report(self, digests, skipped):
+    def _report(self, digests, skipped, record):
         groups, paths = [], {}
         for (size, digest), copies in sorted(digests.items()):
             self._checkpoint()
@@ -352,7 +396,7 @@ class DuplicateScan:
                     except (OSError, ValueError, RuntimeError):
                         pass
                 if not aliases:
-                    skipped['changed'] += 1
+                    record(next(iter(copy['aliases'].values()))[0],'changed')
                     continue
                 references = [item for candidates in aliases.values() for item in candidates]
                 external = any(item.external for item in references)
@@ -434,16 +478,6 @@ class DuplicateScan:
             raise ValueError('请选择视频')
         return path, signature
 
-    def _incoming_link_targets(self, paths):
-        if not paths:
-            return set()
-        marks = ','.join('?' for _ in paths)
-        with self._store.lock:
-            return {row[0] for row in self._store.db.execute(
-                f'SELECT DISTINCT target_path FROM duplicate_links WHERE target_path IN ({marks})',
-                tuple(map(str, paths)),
-            )}
-
     def _batch_choices(self, group, roots):
         copies = group['copies']
         if not 2 <= len(copies) <= _BATCH_MAX_COPIES_PER_GROUP + 1:
@@ -454,22 +488,23 @@ class DuplicateScan:
         ids = sorted({copy['library_ids'][0] for copy in copies})
         if any(owner not in roots for owner in ids):
             return None
-        paths = {}
+        paths, signatures = {}, {}
         try:
             for copy in copies:
-                path, _ = self._copy_path(copy)
+                path, signature = self._copy_path(copy)
                 if not path.is_relative_to(roots[copy['library_ids'][0]]) or not _no_alias(path):
                     return None
-                paths[copy['id']] = path
+                paths[copy['id']], signatures[path] = str(path), signature
         except ValueError:
             return None
-        incoming = self._incoming_link_targets(tuple(paths.values()))
+        incoming = self._store.duplicate_links.incoming_matches(signatures)
         required = [copy['id'] for copy in copies
-                    if not copy['recyclable'] or str(paths[copy['id']]) in incoming]
+                    if not copy['recyclable'] or incoming.get(paths[copy['id']]) is False]
+        linked = [identifier for identifier, path in paths.items() if incoming.get(path)]
         if len(required) == len(copies):
             return None
         row = dict(id=group['id'], size_bytes=group['size_bytes'], library_ids=ids,
-                   copies=deepcopy(copies), must_keep_ids=required)
+                   copies=deepcopy(copies), must_keep_ids=required, linked_copy_ids=linked)
         return row, (tuple(copy['id'] for copy in copies), frozenset(required),
                      {owner:roots[owner] for owner in ids})
 
@@ -562,8 +597,11 @@ class DuplicateScan:
             targets = {self._copy_path(copy)[0]:copy for copy in chosen}
             paths = {Path(copy['path']) for copy in copies.values()}
             roots = {library['id']:Path(library['path']) for library in libraries}
-            if expected_roots is not None and (any(roots.get(owner) != root for owner, root in expected_roots.items())
-                                               or self._incoming_link_targets(targets)):
+            if expected_roots is not None and (
+                any(roots.get(owner) != root for owner, root in expected_roots.items())
+                or any(not matches for matches in self._store.duplicate_links.incoming_matches(
+                    {path:self._opened_paths[str(path)] for path in targets}).values())
+            ):
                 raise ValueError('保留位置或已有的文件引用已变化，请重新生成计划')
             owners = defaultdict(list)
             for candidate in _inventory(self._store, libraries):
@@ -613,7 +651,7 @@ class DuplicateScan:
                         origin_type = 'x' if owner.platform == 'x' else 'local'
                         with self._store.duplicate_links.before_recycling(
                             origin_type, owner.origin_id, path, roots[owner.library_id], signature,
-                            retained, survivor_root, retained_sig,
+                            retained, survivor_root, retained_sig, require_matching_incoming=retained_ids is not None,
                         ):
                             self._copy_path(survivor)
                             self._copy_path(copy)

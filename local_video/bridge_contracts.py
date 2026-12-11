@@ -73,6 +73,7 @@ ACTIONS={
     'removal_status':dict(id=ID),'removal_retry':dict(id=ID),
     'duplicates_start':dict(library_ids=IDS), 'duplicates_status':{}, 'duplicates_cancel':{},
     'duplicates_pause':{}, 'duplicates_resume':{}, 'duplicates_open_folder':dict(path=ID),
+    'duplicates_skip_details':dict(offset=I,include_paths=B),
     'duplicates_preview':dict(group_id=ID,copy_id=ID,large=B),
     'duplicates_play':dict(group_id=ID,copy_id=ID), 'duplicates_recycle':dict(group_id=ID,copy_ids=IDS),
     'duplicates_batch_plan':{},

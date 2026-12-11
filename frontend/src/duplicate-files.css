@@ -34,7 +34,8 @@
 .duplicate-group > span { min-width: 0; overflow-wrap: anywhere; }
 .duplicate-group > span:last-child { margin-left: auto; text-align: end; }
 .duplicate-group small, .duplicate-copy-details small { color: var(--muted); display: block; }
-.duplicate-skips summary { cursor: pointer; }
+.duplicate-skips { justify-self: start; }
+.duplicate-copy-list .duplicate-skipped-item { gap: var(--space-2); overflow-wrap: anywhere; }
 .duplicate-error { color: var(--danger-text); }
 .modal:has(.duplicate-dialog-body) {
   --duplicate-dialog-width: 780px;
