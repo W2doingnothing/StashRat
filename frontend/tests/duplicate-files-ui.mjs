@@ -73,6 +73,7 @@ try {
       copies:high.copies.slice(0,2).map(copy=>({...copy,id:"pair-"+copy.id}))};
     let ticketNumber = 0;
     let batchApplies = 0;
+    let ignoredMissing = false;
     window.requests = [];
     const ok = (data) => ({ ok: true, data });
     window.pywebview = { api: { async call(action, p = {}) {
@@ -88,9 +89,19 @@ try {
       if (action === "duplicates_pause") status = { ...status, state: "paused" };
       if (action === "duplicates_resume") status = { ...status, state: "completed", phase: null, hashed: 2, skipped: { unavailable: 2 }, groups: [high, pair], reclaimable_bytes: high.reclaimable_bytes };
       if (action === "duplicates_skip_details") {
-        const item = {reason:"unavailable",library_id:"main",platform:"x"};
-        const path = p.offset ? "F:/Fixture/missing-2.mp4" : "F:/Fixture/missing.mp4";
-        return ok({items:[p.include_paths ? {...item,path} : item],total:2});
+        const item = {reason:"unavailable",library_id:"main",platform:"x",cause:"file_missing",can_ignore:true};
+        const items = ignoredMissing ? [2] : [1,2];
+        const n = items[p.offset];
+        return ok({items:n ? [{...item,id:"missing-"+n,...(p.include_paths ? {
+          path:n===2 ? "F:/Fixture/missing-2.mp4" : "F:/Fixture/missing.mp4",
+          title:"来源媒体 "+n, author:"Synthetic author",body:"Synthetic post body",source_url:"https://x.com/test/status/1",
+        } : {})}] : [],total:items.length});
+      }
+      if (action === "duplicates_skip_ignore") {
+        if (!p.confirmed || p.id !== "missing-1") return {ok:false,error:"invalid"};
+        ignoredMissing = true;
+        status = {...status,skipped:{unavailable:1}};
+        return ok(status);
       }
       if (action === "duplicates_preview") return ok(thumb);
       if (action === "duplicates_play") return ok({url:origin+"/fixture-video.webm",token:"fixture-token-"+(++ticketNumber)});
@@ -101,8 +112,8 @@ try {
           copies:[makeCopy("safe-a","F:/Fixture/first.jpg","main"),
             makeCopy("safe-b","F:/Fixture/remove.jpg","main"),makeCopy("safe-c","F:/Fixture/third.jpg","main")],
           library_ids:["main"]};
-        const cross = {id:"cross",size_bytes:2048,must_keep_ids:[],linked_copy_ids:["cross-a"],
-          copies:[makeCopy("cross-a","F:/Fixture/first.mp4","main","video"),makeCopy("cross-b","G:/Offline/clip.mp4","offline","video")],
+        const cross = {id:"cross",size_bytes:2048,must_keep_ids:[],linked_copy_ids:["cross-a"],shared_copy_ids:["cross-a"],
+          copies:[{...makeCopy("cross-a","F:/Fixture/first.mp4","main","video"), reference_library_ids:["main","offline"]},makeCopy("cross-b","G:/Offline/clip.mp4","offline","video")],
           library_ids:["main","offline"]};
         const unchecked = {...safe,id:"unchecked"};
         const all = {...safe,id:"all"};
@@ -144,11 +155,18 @@ try {
   await skippedDialog.getByRole("button",{name:"显示更多"}).click();
   await skippedDialog.getByText("F:/Fixture/missing-2.mp4").waitFor();
   assert.equal(await skippedDialog.getByText("F:/Fixture/missing.mp4").count(),1);
+  await skippedDialog.getByText("Synthetic post body").first().waitFor();
+  await skippedDialog.getByText(/登记路径不存在/).first().waitFor();
+  await skippedDialog.getByRole("button",{name:"忽略这一项"}).first().click();
+  assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_skip_ignore")),false);
+  await skippedDialog.getByRole("button",{name:"确认忽略"}).click();
+  await skippedDialog.getByText("离线或文件缺失：1").waitFor();
+  await skippedDialog.getByText("F:/Fixture/missing-2.mp4").waitFor();
   await skippedDialog.getByRole("button",{name:"隐藏文件路径"}).click();
-  await skippedDialog.getByText("F:/Fixture/missing.mp4").waitFor({state:"detached"});
+  await skippedDialog.getByText("F:/Fixture/missing-2.mp4").waitFor({state:"detached"});
   await page.keyboard.press("Escape");
   await skippedDialog.waitFor({state:"detached"});
-  await page.waitForFunction(()=>document.activeElement?.textContent==="有 2 项跳过");
+  await page.waitForFunction(()=>document.activeElement?.textContent==="有 1 项跳过");
   const groupButton = panel.getByRole("button", {name:/第 1 组/});
   await groupButton.click();
   const dialog = page.getByRole("dialog");
@@ -250,6 +268,8 @@ try {
   await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
   assert.equal(await dialog.getByRole("group",{name:/第 [34] 组/}).count(),0);
   await crossGroup.getByText(/已有收藏引用会改用保留的文件/).waitFor();
+  await crossGroup.getByText(/跨库共用/).first().waitFor();
+  await crossGroup.getByText(/涉及：合成库、归档库/).waitFor();
   assert.equal(await sameGroup.getByText("保留",{exact:true}).count(),2);
   assert.equal(await sameGroup.getByText("移入回收站",{exact:true}).count(),1);
   await sameGroup.getByText("F:/Fixture/remove.jpg",{exact:true}).waitFor();

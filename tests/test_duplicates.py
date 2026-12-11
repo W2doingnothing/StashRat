@@ -430,8 +430,9 @@ class DuplicateScanTests(unittest.TestCase):
             self.call('start',{'library_ids':['one','two','three']})
             report = self.wait()
             self.assertEqual(report['skipped'],{'unavailable':1})
-            self.assertEqual(self.call('skip_details',{'offset':0})['items'],
-                             [dict(reason='unavailable',library_id='one',platform='x')])
+            hidden, = self.call('skip_details',{'offset':0})['items']
+            self.assertEqual((hidden['reason'],hidden['library_id'],hidden['platform']),('unavailable','one','x'))
+            self.assertNotIn('path',hidden)
             self.assertEqual(self.call('skip_details',{'offset':0,'include_paths':True})['items'][0]['path'],str(missing))
             self.assertEqual(self.call('skip_details',{'offset':1})['items'],[])
             plan = self.call('batch_plan')
@@ -475,6 +476,120 @@ class DuplicateScanTests(unittest.TestCase):
         self.assertTrue(keeper.exists())
         changed, = self.call('batch_plan')['groups']
         self.assertEqual(changed['must_keep_ids'],[copy['id'] for copy in changed['copies'] if copy['path'] == str(keeper)])
+
+    def test_batch_merges_shared_locations_without_losing_collections(self):
+        removed, entry, loc = self.local('one','telegram.mp4',b'cross copy')
+        kept, kept_entry, _ = self.local('two','local.mp4',b'cross copy')
+        store = self.service._store
+        model = store.model
+        content = model.content('telegram','chat','1','source','preserved caption')
+        variant = model.variant(model.media(content,'1:1','image'),'original','mp4')
+        location = model.location(variant,str(self.root/'one'),str(removed))
+        with self.lock,self.db:
+            self.db.executemany('INSERT INTO local_memberships VALUES (?,?)',[('two',entry),('one',kept_entry)])
+            self.db.execute('INSERT INTO telegram_saved VALUES (?,?,?,?,?,?,?)',
+                            ('one',variant,entry,loc,location,1,'unused'))
+        self.service._local.collection.set_tags(entry,['keep-tag'])
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        plan = self.call('batch_plan')
+        group, = plan['groups']
+        self.assertEqual(len(group['shared_copy_ids']),2)
+        self.assertEqual(group['must_keep_ids'],[])
+        retain = next(copy for copy in group['copies'] if copy['path']==str(kept))
+        request = self.batch_request(plan,(group,[retain]))
+        with patch.object(duplicates,'recycle_file',side_effect=PermissionError('synthetic')):
+            self.assertEqual(self.call('batch_apply',request)['failed'],1)
+        self.assertIsNone(store.duplicate_links.link('local',loc,removed))
+        self.assertTrue(removed.exists())
+        plan = self.call('batch_plan')
+        with patch.object(duplicates,'recycle_file',side_effect=lambda path:path.unlink()):
+            self.assertEqual(self.call('batch_apply',self.batch_request(plan,(group,[retain])))['recycled'],1)
+        self.assertFalse(removed.exists())
+        self.assertEqual(self.service._local.collection.get_location(entry,loc,follow_duplicates=True)['path'],str(kept))
+        self.assertEqual(self.service._groups.telegram_card('one',content)['body'],'preserved caption')
+        self.assertEqual(self.service._groups.telegram_card('one',content)['tags'],['keep-tag'])
+        self.assertEqual({row[0] for row in self.db.execute('SELECT library FROM local_memberships WHERE entry=?',(entry,))},
+                         {'one','two'})
+        link = store.duplicate_links.link('local',loc,removed)
+        self.assertEqual(link['source_root'],str(self.root/'one'))
+        self.assertEqual(link['target_root'],str(self.root/'two'))
+
+    def test_batch_shared_reference_change_skips_group(self):
+        first, entry, _ = self.local('one','first.jpg',b'cross copy')
+        keep, kept_entry, _ = self.local('two','second.jpg',b'cross copy')
+        with self.lock,self.db:
+            self.db.executemany('INSERT INTO local_memberships VALUES (?,?)',[('two',entry),('one',kept_entry)])
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        plan = self.call('batch_plan')
+        group, = plan['groups']
+        retain = next(copy for copy in group['copies'] if copy['path']==str(keep))
+        with self.lock,self.db:
+            self.db.execute('INSERT INTO local_memberships VALUES (?,?)',('three',entry))
+        with patch.object(duplicates,'recycle_file') as recycle:
+            self.assertEqual(self.call('batch_apply',self.batch_request(plan,(group,[retain])))['skipped'],1)
+            recycle.assert_not_called()
+        self.assertTrue(first.exists())
+
+    def test_skip_details_identify_tasks_and_ignore_missing_media_without_download(self):
+        missing = self.add_x('one','missing',None)
+        self.add_x('one','pending',None,state='failed')
+        with self.lock,self.db:
+            self.db.execute("UPDATE jobs SET tweet_text='private caption' WHERE local_path=?",(str(missing),))
+        store = self.service._store
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        rows = self.call('skip_details',{'include_paths':True})['items']
+        incomplete = next(row for row in rows if row['reason']=='incomplete')
+        unavailable = next(row for row in rows if row['reason']=='unavailable')
+        self.assertIn('pending',incomplete['title'])
+        self.assertEqual(incomplete['task_state'],'failed')
+        self.assertEqual(unavailable['cause'],'file_missing')
+        self.assertEqual(unavailable['body'],'private caption')
+        self.assertFalse(self.service.call('duplicates_skip_ignore',{'id':unavailable['id'],'confirmed':False})['ok'])
+        self.assertFalse(self.service.call('duplicates_skip_ignore',{'id':'forged','confirmed':True})['ok'])
+        self.call('skip_ignore',{'id':unavailable['id'],'confirmed':True})
+        self.call('start',{'library_ids':self.ids})
+        self.assertEqual(self.wait()['skipped'],{'incomplete':1})
+        row = store.rows_for_tweets(['missing'])[0]
+        self.assertEqual((row['state'],row['local_path'],row['tweet_text']),('media_ignored','',''))
+        from local_video.discovery import Video
+        self.assertIsNone(store.enqueue(Video('missing','missing','author','unused','unused'),self.root/'one','best'))
+        self.assertIsNotNone(store.enqueue(Video('missing','sibling','author','unused','unused'),self.root/'one','best'))
+
+    def test_telegram_missing_ignore_removes_only_selected_archive_and_blocks_requeue(self):
+        path, entry, loc = self.local('one','missing.jpg',b'missing data')
+        other, other_entry, other_loc = self.local('one','sibling.jpg',b'existing data')
+        store = self.service._store
+        model = store.model
+        content = model.content('telegram','peer','10','channel','has two media')
+        with self.lock,self.db:
+            for order,(candidate,e,l) in enumerate(((path,entry,loc),(other,other_entry,other_loc)),1):
+                variant = model.variant(model.media(content,f'10:{order}','image'),'original','jpg')
+                assigned = model.location(variant,str(self.root/'one'),str(candidate))
+                self.db.execute('INSERT INTO telegram_saved VALUES (?,?,?,?,?,?,?)',('one',variant,e,l,assigned,order,''))
+        path.unlink()
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        row, = self.call('skip_details',{'include_paths':True})['items']
+        self.assertEqual((row['task_ref'],row['body']),('10:1','has two media'))
+        self.call('skip_ignore',{'id':row['id'],'confirmed':True})
+        self.assertEqual(self.service._telegram._archive.saved_media('one','peer'),{'10:1','10:2'})
+        self.assertEqual([r[0] for r in self.db.execute('SELECT entry FROM telegram_saved')],[other_entry])
+        card = self.service._groups.telegram_card('one',content)
+        self.assertEqual(card['body'],'has two media')
+        self.assertEqual(len(card['locations']),1)
+        self.assertTrue(other.exists())
+        other.unlink()
+        self.call('start',{'library_ids':self.ids})
+        self.wait()
+        last, = self.call('skip_details',{'include_paths':True})['items']
+        self.call('skip_ignore',{'id':last['id'],'confirmed':True})
+        with self.assertRaises(ValueError):
+            self.service._groups.telegram_card('one',content)
+        self.assertEqual(self.db.execute('SELECT text FROM model_contents WHERE id=?',(content,)).fetchone()[0],'')
+        self.assertEqual(self.service._telegram._archive.saved_media('one','peer'),{'10:1','10:2'})
 
     def test_batch_rechecks_each_group_and_skips_changed_file(self):
         for pair in ('aa','bb'):

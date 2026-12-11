@@ -53,6 +53,15 @@ class TelegramQueueTests(unittest.TestCase):
     def add(self):
         return self.queue.add([self.item], self.library['id'])
 
+    def test_duplicate_scan_ignore_blocks_one_attachment_without_touching_sibling(self):
+        self.queue.set_manual_hold(True)
+        library = self.library['id']
+        with self.store.lock, self.store.db:
+            self.store.db.execute('INSERT INTO telegram_scan_ignored_media VALUES (?,?,?)',
+                                  (library,self.item['peer_id'],'12:photo-34'))
+        self.assertEqual(self.queue.add([self.item,{**self.item,'media_id':'sibling'}],library),1)
+        self.assertEqual([row['media_key'] for row in self.queue.list(visible_only=True)],['-1001:12:sibling'])
+
     def test_ignore_covers_whole_card_and_survives_restart_and_automatic_enqueue(self):
         self.queue.set_manual_hold(True)
         first = {**self.item,'group_id':'123'}

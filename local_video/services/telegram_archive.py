@@ -215,7 +215,8 @@ class TelegramArchive:
             JOIN model_variants v ON v.id=t.variant JOIN model_media m ON m.id=v.media_id
             JOIN model_contents c ON c.id=m.content_id JOIN model_sources s ON s.id=c.source_id
             WHERE t.library=? AND s.platform='telegram' AND s.scope=?
-            """, (library, peer))}
+            UNION SELECT native_media FROM telegram_scan_ignored_media WHERE library=? AND peer_id=?
+            """, (library, peer, library, peer))}
 
     def saved_avatar(self, key):
         return self._collection.one('SELECT avatar_key FROM telegram_messages WHERE avatar_key=? LIMIT 1', (key,))

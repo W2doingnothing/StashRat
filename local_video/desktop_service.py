@@ -133,6 +133,7 @@ class DesktopService:
             'duplicates_cancel': self._duplicates.cancel, 'duplicates_pause': self._duplicates.pause,
             'duplicates_resume': self._duplicates.resume, 'duplicates_open_folder': self._duplicates.open_folder,
             'duplicates_skip_details': self._duplicates.skip_details,
+            'duplicates_skip_ignore': self._ignore_skipped_duplicate,
             'duplicates_preview': self._duplicates.preview, 'duplicates_play': self._play_duplicate,
             'duplicates_recycle': self._recycle_duplicates,
             'duplicates_batch_plan': self._duplicates.batch_plan,
@@ -503,6 +504,17 @@ class DesktopService:
             raise ValueError('仅支持从桌面媒体库播放')
         path, signature = self._duplicates.video_path(p)
         return self._playback.issue_path(path, signature[2], signature[:4], self._window.real_url or '')
+
+    def _ignore_skipped_duplicate(self, p):
+        if self._runtime.busy() or self._runtime.removing() or not self._storage_idle():
+            raise ValueError('媒体库正在写入，请稍后重试')
+        queue = self._telegram._queue
+        with queue.condition:
+            if queue.active:
+                raise ValueError('媒体库正在写入，请稍后重试')
+            result = self._duplicates.skip_ignore(p)
+        self._runtime.emit({'type':'changed'})
+        return result
 
     def _recycle_duplicates(self, p, *, batch=False):
         if (self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
