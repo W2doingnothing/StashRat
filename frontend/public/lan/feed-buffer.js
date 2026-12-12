@@ -44,8 +44,17 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
     }
     return media;
   }
-  function preload(targets, video) {
-    clearWarmVideos((item) => !targets.includes(item));
+  function retain(item, media) {
+    media.pause();
+    media.muted = true;
+    media.preload = 'metadata';
+    media.removeAttribute('id');
+    media.style.removeProperty('transform');
+    media.classList.add('feed-staged-video');
+    warmVideos.set(item, media);
+  }
+  function preload(targets, video, previous) {
+    clearWarmVideos((item) => item !== previous && !targets.includes(item));
     let priority = true;
     for (const item of targets) {
       const media = warmClip(item, priority);
@@ -65,7 +74,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
     void waitForClip(media, controller.signal)
       .then((result) => {
         // Retain the startup buffer without asking for the full remaining file.
-        if (result === 'ready') media.preload = 'metadata';
+        if (result === 'ready' && warmProbe === probe && !controller.signal.aborted) media.preload = 'metadata';
       })
       .finally(() => {
         clearTimeout(timeout);
@@ -108,7 +117,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
       // Some mobile browsers ignore preload=auto for detached videos. After authorization,
       // prime this one target muted and invisible; never expose it until a frame is available.
       media.classList.add('feed-staged-video');
-      feedStage.append(media);
+      if (!media.isConnected) feedStage.append(media);
       void media.play().catch((error) => {
         if (error.name === 'NotSupportedError') broken();
         // NotAllowedError can still be followed by a successful passive preload.
@@ -127,6 +136,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
     return media;
   }
   return {
+    retain,
     preload,
     prepare,
     take,

@@ -23,6 +23,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingChecks = false,
     ratingRevision = 0,
     deferredTrash;
+  const boundVideos = new WeakSet();
+  let playingItem;
   const pendingRatings = new Map();
   const ratingButtons = [...$('feed-ratings').querySelectorAll('button')];
   const ratingTicket = (item) => item.url.split('/').at(-1);
@@ -196,7 +198,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
 
   function warmNext() {
     if (!feed.open || document.hidden || current < 0 || stepAbort) return;
-    buffer.preload(playlist.slice(current + 1, current + 1 + FEED_LOOKAHEAD), video);
+    buffer.preload(playlist.slice(current + 1, current + 2), video, playlist[current - 1]);
   }
   async function reviewQueuedClip(item, signal) {
     if (!ratingChecks) return 'ready';
@@ -223,14 +225,22 @@ export function createVideoFeed({ $, request, formatError, message }) {
     const cached = buffer.take(item);
     if (cached && !cached.error) {
       const previous = video;
+      // Keep the outgoing element mounted: detaching it can discard its decoder.
+      if (playingItem && !previous.error && !document.hidden &&
+          (playingItem === playlist[current - 1] || playingItem === playlist[current + 1]) &&
+          deferredTrash?.item !== playingItem) {
+        buffer.retain(playingItem, previous);
+      } else {
+        releaseVideo(previous);
+        previous.remove();
+      }
       video = cached;
       video.id = 'feed-video';
       video.classList.remove('feed-staged-video');
       video.loop = true;
       video.preload = 'auto';
       bindFeedVideo(video);
-      previous.replaceWith(video);
-      releaseVideo(previous);
+      if (!video.isConnected) feedStage.append(video);
     } else {
       if (cached) {
         releaseVideo(cached);
@@ -267,20 +277,30 @@ export function createVideoFeed({ $, request, formatError, message }) {
       if (!valid()) return;
     }
     activateVideo(item);
+    playingItem = item;
     video.muted = muted;
     video.poster = item.cover || '';
     seen.delete(item.id);
     seen.add(item.id);
     if (seen.size > FEED_RECENT_LIMIT) seen.delete(seen.values().next().value);
     const active = video;
-    video
-      .play()
+    const stillActive = () => valid() && video === active && !document.hidden;
+    active.play().catch((error) => {
+        if (!stillActive()) return;
+        if (error.name === 'NotAllowedError' && !active.muted) {
+          active.muted = muted = true;
+          syncVideo();
+          return active.play();
+        }
+        if (error.name === 'AbortError' && active.paused && !active.error) return active.play();
+        throw error;
+      })
       .then(() => {
         if (valid() && video === active) warmNext();
       })
       .catch((e) => {
-        if (!valid() || video !== active) return;
-        if (e.name === 'NotAllowedError') {
+        if (!stillActive() || !active.paused) return;
+        if (e.name === 'NotAllowedError' || e.name === 'AbortError') {
           feedStatus('点一下播放');
           warmNext();
         }
@@ -481,6 +501,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingChecks = false;
     feedStatus('');
     deferredTrash = undefined;
+    playingItem = undefined;
     feedGeneration++;
     batchAbort?.abort();
     batchPending = undefined;
@@ -505,6 +526,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     syncVideo();
   };
   function bindFeedVideo(media) {
+    if (boundVideos.has(media)) return;
+    boundVideos.add(media);
     const active = () => media === video && feed.open;
     for (const event of ['timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'play', 'pause'])
       media.addEventListener(event, () => {

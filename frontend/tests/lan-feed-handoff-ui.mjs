@@ -136,6 +136,7 @@ try{
   await playing("second");
   // With the same mobile restriction but a responsive connection, the next
   // clip should be ready and paused before a gesture, not playing behind it.
+  await page.locator("#feed-close").click();
   batchCount=0;
   await page.reload();
   await page.locator("#open-feed").tap();
@@ -145,6 +146,24 @@ try{
     const staged=document.querySelector('video.feed-staged-video[src="/media/second"]');
     return !active.paused && staged?.paused && staged.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA;
   });
+  await page.evaluate(()=>{
+    window.initialVideo=document.querySelector('#feed-video');
+    document.querySelector('#feed-mute').click();
+    const play=HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play=function(){
+      if(!this.muted && this.id==='feed-video'){
+        window.denied=true;
+        return Promise.reject(new DOMException('blocked','NotAllowedError'));
+      }
+      return play.call(this);
+    };
+  });
+  await swipe();
+  await playing("second");
+  assert.ok(await page.evaluate(()=>window.denied && document.querySelector('#feed-video').muted));
+  await swipe(-1);
+  await playing("first");
+  assert.ok(await page.evaluate(()=>window.initialVideo===document.querySelector('#feed-video')));
   await swipe();
   await playing("second");
   // Expiration during a swipe must also release detached or primed elements.

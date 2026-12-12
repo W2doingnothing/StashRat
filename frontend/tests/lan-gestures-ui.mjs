@@ -46,9 +46,9 @@ try {
   await page.goto(origin);
   await page.locator("#open-feed").click();
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
-  await page.waitForFunction(()=>window.warmClips.has('/fixture/4'));
-  assert.deepEqual(await page.evaluate(()=>Array.from(window.warmClips.keys()).slice(0,4)),
-    ['/fixture/1','/fixture/2','/fixture/3','/fixture/4']);
+  await page.waitForFunction(()=>window.warmClips.has('/fixture/1'));
+  assert.deepEqual(await page.evaluate(()=>Array.from(window.warmClips.keys())),['/fixture/1'],
+    'only the imminent clip should compete with playback for bandwidth');
   const taps=async(x,count)=>{
     await page.locator("#feed-stage").evaluate((stage,{x,count})=>{
       const bounds=stage.getBoundingClientRect();
