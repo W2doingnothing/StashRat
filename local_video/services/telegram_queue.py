@@ -125,6 +125,45 @@ class TelegramQueue:
                 store.db.execute('ALTER TABLE telegram_downloads ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
             store.db.execute('CREATE INDEX IF NOT EXISTS telegram_download_state ON telegram_downloads(state)')
 
+        self._job_versions = {}
+        self._total_changes = -1
+        self._cursor = None
+        self._previous_active = set()
+        self._data_version = None
+
+    def changes(self, cursor):
+        # Only a consumer holding the last token can apply a patch. A lost reply,
+        # process restart or write from another connection requires a new snapshot.
+        with self.condition, self.store.lock:
+            db = self.store.db
+            version = db.execute('PRAGMA data_version').fetchone()[0]
+            reset = not cursor or cursor != self._cursor or version != self._data_version
+            active = set(self.active)
+            changed = active | self._previous_active
+            # Job payloads are immutable after enqueue. Read only mutable card fields
+            # on writes, without decoding all historical media or tracking writes via triggers.
+            versions = self._job_versions
+            if reset or self._total_changes != db.total_changes:
+                versions = {row[0]: tuple(row)[1:] for row in db.execute(f'''
+                    SELECT id,rowid,state,library_id,received,total,error,ignored,auto_paused,({_MOVABLE})
+                    FROM telegram_downloads WHERE hidden=0 AND state!='canceled'
+                ''')}
+                if not reset:
+                    changed.update(self._job_versions.keys() - versions.keys())
+                    changed.update(key for key, value in versions.items()
+                                   if value != self._job_versions.get(key))
+            if not reset and not changed:
+                self._total_changes = db.total_changes
+                return dict(cursor=cursor, reset=False, jobs=[], removed=[])
+            rows = self.list(visible_only=True, changed=None if reset else changed, with_order=True)
+            removed = [] if reset else sorted(changed.difference(row['id'] for row in rows))
+            self._job_versions = versions
+            self._total_changes = db.total_changes
+            self._previous_active = active
+            self._data_version = version
+            self._cursor = uuid4().hex
+            return dict(cursor=self._cursor, reset=reset, jobs=rows, removed=removed)
+
     def _rows(self, sql, args=()):
         with self.store.lock:
             return [dict(row) for row in self.store.db.execute(sql, args)]
@@ -190,10 +229,14 @@ class TelegramQueue:
             self.notify()
         return count
 
-    def list(self, *, visible_only=False):
+    def list(self, *, visible_only=False, changed=None, with_order=False):
         where = "WHERE hidden=0 AND state!='canceled'" if visible_only else ''
+        args = ()
+        if changed is not None:
+            where += (" AND " if where else "WHERE ") + "id IN (SELECT value FROM json_each(?))"
+            args = (json.dumps(list(changed)),)
         with self.condition:
-            rows = self._rows(f'SELECT *, ({_MOVABLE}) AS movable FROM telegram_downloads {where} ORDER BY rowid DESC')
+            rows = self._rows(f'SELECT rowid AS queue_order, *, ({_MOVABLE}) AS movable FROM telegram_downloads {where} ORDER BY rowid DESC', args)
             now = time.monotonic()
             progress = {key:(t.received, t.phase, t.speed if now-t.updated < 2 else 0)
                         for key,t in self.active.items()}
@@ -207,6 +250,8 @@ class TelegramQueue:
                                can_move=bool(row['movable']) and not row['ignored'] and row['id'] not in progress,
                                library_id=row['library_id'], **task_card_keys({**row, 'group_id': item.get('group_id')}),
                                **{key:item[key] for key in TASK_CARD_FIELDS if key in item}))
+            if with_order:
+                result[-1]['queue_order'] = row['queue_order']
         return result
 
     def download_totals(self):

@@ -145,7 +145,7 @@ ACTIONS={
                               cover=S,custom_cover=B),
     'cloud_status':{}, 'cloud_login':{}, 'cloud_pick_upload':{}, 'cloud_start_upload':dict(id=ID),
     'cloud_jobs':{}, 'cloud_retry':dict(id=S,all=B), 'cloud_cancel':dict(id=S,all=B),
-    'tg_status':{}, 'tg_import':{}, 'tg_logout':{}, 'tg_channels':{}, 'tg_jobs':{}, 'tg_disk_space':{},
+    'tg_status':{}, 'tg_import':{}, 'tg_logout':{}, 'tg_channels':{}, 'tg_jobs':dict(cursor=Field(str,max_length=32)), 'tg_disk_space':{},
     'tg_credentials':dict(api_id=Field(str,required=True,max_length=20),api_hash=Field(str,required=True,max_length=80)),
     'tg_send_code':dict(phone=Field(str,required=True,max_length=30)),
     'tg_resend_code':{}, 'tg_reset_code':{},

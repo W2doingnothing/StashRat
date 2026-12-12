@@ -6,6 +6,8 @@ import type { Progress } from "./progress";
 import type { Operation } from "./types";
 import "./overview-media.css";
 
+const OVERVIEW_REFRESH_MS = 1500;
+
 type States = Record<string, number>;
 type Summary = {
   x: States;
@@ -61,12 +63,13 @@ export function OverviewDownloads({ progress, operation, studio = false, onOpen 
     let timer: number;
     async function poll() {
       try {
+        if (document.hidden) return;
         const data = await call<Summary | null>("overview_downloads");
         if (live && data?.telegram && Array.isArray(data.x_ids)) { setSummary(data); setError(""); }
       } catch {
         if (live) setError("无法读取下载状态");
       } finally {
-        if (live) timer = window.setTimeout(poll, 1500);
+        if (live) timer = window.setTimeout(poll, OVERVIEW_REFRESH_MS);
       }
     }
     void poll();

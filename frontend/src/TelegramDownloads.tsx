@@ -94,7 +94,11 @@ const jobActionLabels: Record<JobAction, string> = {
 };
 const jobActions = Object.keys(jobActionLabels) as JobAction[];
 type JobState = keyof typeof jobStates;
+const JOB_REFRESH_MS = 1000;
+const SPACE_REFRESH_MS = 5000;
+type JobPatch = { cursor: string; reset: boolean; jobs: Job[]; removed: string[] };
 type Job = MediaMetadata & {
+  queue_order: number;
   library_id: string;
   state: JobState;
   phase?: string;
@@ -738,6 +742,7 @@ function TelegramWorkspace({
     keys: Set<string>;
   } | null>(null);
   const jobsRequest = useRef(0);
+  const jobsCursor = useRef("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [accountError, setAccountError] = useState("");
@@ -889,9 +894,27 @@ function TelegramWorkspace({
   const refreshJobs = useCallback(async () => {
     const request = ++jobsRequest.current;
     try {
-      const result = await call<Job[]>("tg_jobs");
+      const result = await call<JobPatch | Job[]>("tg_jobs", { cursor: jobsCursor.current });
       if (request !== jobsRequest.current) return;
-      setJobs(result.map((job) => ({ ...job })));
+      if (Array.isArray(result)) {
+        setJobs(result.map((job) => ({ ...job })));
+      } else {
+        jobsCursor.current = result.cursor;
+        if (result.reset) setJobs(result.jobs);
+        else if (result.jobs.length || result.removed.length) {
+          setJobs((old) => {
+            const rows = new Map(old?.map((job) => [job.id, job]));
+            for (const id of result.removed) rows.delete(id);
+            let reorder = false;
+            for (const job of result.jobs) {
+              if (rows.get(job.id)?.queue_order !== job.queue_order) reorder = true;
+              rows.set(job.id, job);
+            }
+            const next = [...rows.values()];
+            return reorder ? next.sort((a, b) => b.queue_order - a.queue_order) : next;
+          });
+        }
+      }
       setPendingMedia(null);
       setJobsError("");
     } catch {
@@ -1009,12 +1032,13 @@ function TelegramWorkspace({
     let alive = true;
     let timer: number;
     async function poll() {
-      await refreshJobs();
-      if (alive) timer = window.setTimeout(poll, 1000);
+      if (!document.hidden) await refreshJobs();
+      if (alive) timer = window.setTimeout(poll, JOB_REFRESH_MS);
     }
     void poll();
     return () => {
       alive = false;
+      jobsCursor.current = "";
       jobsRequest.current += 1;
       window.clearTimeout(timer);
     };
@@ -1026,12 +1050,12 @@ function TelegramWorkspace({
     let timer: number;
     async function pollSpace() {
       try {
-        const current = await call<DiskSpace>("tg_disk_space");
+        const current = !document.hidden && await call<DiskSpace>("tg_disk_space");
         if (!disposed && current) setDiskSpace(current);
       } catch {
         // A host without this action can still display its last capacity snapshot.
       }
-      if (!disposed) timer = window.setTimeout(pollSpace, 5000);
+      if (!disposed) timer = window.setTimeout(pollSpace, SPACE_REFRESH_MS);
     }
     void pollSpace();
     return () => {

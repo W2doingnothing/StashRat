@@ -53,6 +53,24 @@ class TelegramQueueTests(unittest.TestCase):
     def add(self):
         return self.queue.add([self.item], self.library['id'])
 
+    def test_incremental_jobs_recover_lost_replies_and_removals(self):
+        q = self.queue
+        q.set_manual_hold(True)
+        q.add([{**self.item, 'message_id':str(i)} for i in range(3000)], self.library['id'])
+        snapshot = q.changes('')
+        self.assertTrue(snapshot['reset'])
+        self.assertEqual(len(snapshot['jobs']), 3000)
+        first, second = snapshot['jobs'][:2]
+        self.assertGreater(first['queue_order'], second['queue_order'])
+        self.assertEqual(q.changes(snapshot['cursor'])['jobs'], [])
+        q._write("UPDATE telegram_downloads SET received=3 WHERE id=?", (first['id'],))
+        q._write("UPDATE telegram_downloads SET hidden=1 WHERE id=?", (second['id'],))
+        delta = q.changes(snapshot['cursor'])
+        self.assertFalse(delta['reset'])
+        self.assertEqual(delta['removed'], [second['id']])
+        self.assertEqual(delta['jobs'], [{**first, 'received':3, 'can_move':False}])
+        self.assertTrue(q.changes(snapshot['cursor'])['reset'])
+
     def test_large_pause_resume_updates_runnable_rows_in_one_batch(self):
         self.queue.set_manual_hold(True)
         items = [{**self.item,'message_id':str(i)} for i in range(2100)]

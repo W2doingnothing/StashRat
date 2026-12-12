@@ -213,7 +213,7 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
   }
   return <Modal open onClose={() => { if (!submitting.current) onClose(); }} title={title}>
     <div className="duplicate-dialog-body">
-      <p>{bytes(group.size_bytes)} · {group.physical_copies} 份磁盘文件。回收时至少保留一份。</p>
+      <p>{bytes(group.size_bytes)} · {group.physical_copies} 份磁盘文件。勾选保留，至少留一份。</p>
       {privateMode && <div className="duplicate-actions">
         <Button size="sm" variant="outline" disabled={working} onClick={toggleReveal}>
           {visiblePaths ? "隐藏文件路径和预览" : "显示文件路径和预览"}
@@ -223,7 +223,8 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
       {error && <p role="alert" className="duplicate-error">{visiblePaths ? error : "操作失败，显示文件路径后可查看详情。"}</p>}
       {step === "confirm" && visiblePaths ? (
         <section className="duplicate-confirm" aria-label="确认回收文件">
-          <h3>确认回收选中的 {marked.length} 份文件？</h3>
+          <h3>确认回收未勾选的 {marked.length} 份文件？</h3>
+          <p>保留 {group.physical_copies - marked.length} 份 · 预计节省 {bytes(group.size_bytes * marked.length)}</p>
           <p>桌面收藏会改用保留的文件，再把下面的副本移入回收站。改用其他库文件的卡片不会显示在原库的局域网分享中。</p>
           <ul>{group.copies.filter(copy => marked.includes(copy.id)).map(copy => <li key={copy.id}>{copy.path}</li>)}</ul>
           <div className="duplicate-actions duplicate-dialog-actions">
@@ -247,13 +248,13 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
                   {visiblePaths && !!copy.source_labels?.length && <small>来源：{copy.source_labels.join("、")}</small>}
                   {visiblePaths && copy.alias_paths?.map(path => <small key={path}>{path}</small>)}
                   <label className="duplicate-copy-select">
-                    <input type="checkbox" aria-label={`选择回收第 ${copyIndex + 1} 份文件`}
-                      checked={marked.includes(copy.id)} disabled={!visiblePaths || !copy.recyclable || working || (!marked.includes(copy.id) && marked.length >= max)}
+                    <input type="checkbox" aria-label={`保留第 ${copyIndex + 1} 份文件`}
+                      checked={!marked.includes(copy.id)} disabled={!visiblePaths || !copy.recyclable || working || (!marked.includes(copy.id) && marked.length >= max)}
                       onChange={event => {
                         const checked = event.target.checked;
-                        setSelected(ids => checked ? (marked.length < max ? [...ids, copy.id] : ids) : ids.filter(id => id !== copy.id));
+                        setSelected(ids => !checked ? (marked.length < max ? [...ids, copy.id] : ids) : ids.filter(id => id !== copy.id));
                       }} />
-                    <span>{copy.recyclable ? "选择回收" : "受保护，不可回收"}</span>
+                    <span>{copy.recyclable ? (marked.includes(copy.id) ? "移入回收站" : "保留") : "保留（受保护）"}</span>
                   </label>
                 </div>
                 {visiblePaths && <Button size="sm" variant="outline" disabled={working} onClick={() => {
@@ -266,7 +267,7 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
           ))}
         </ul>
         <footer className="duplicate-actions duplicate-dialog-actions">
-          <span>已选 {visiblePaths ? marked.length : 0} 份{group.physical_copies > RECYCLE_BATCH_LIMIT ? ` · 单次最多 ${RECYCLE_BATCH_LIMIT} 份` : ""}</span>
+          <span>待回收 {visiblePaths ? marked.length : 0} 份{group.physical_copies > RECYCLE_BATCH_LIMIT ? ` · 单次最多 ${RECYCLE_BATCH_LIMIT} 份` : ""}</span>
           <Button variant="outline" disabled={!visiblePaths || !marked.length || working} onClick={() => {
             setPreviewId("");
             setError("");

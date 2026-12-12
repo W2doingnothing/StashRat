@@ -9,6 +9,7 @@ import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import type { Event, Operation, Snapshot, Tweet } from "./types";
 
 const EVENT_POLL_MS = 600;
+const BACKGROUND_EVENT_POLL_MS = 3000;
 const emptyTasks: Tweet[] = [];
 
 export function useWorkspaceData(notify: (text: string) => void) {
@@ -300,7 +301,7 @@ export function useWorkspaceData(notify: (text: string) => void) {
       } catch (e) {
         if (alive) setLoadError((e as Error).message);
       } finally {
-        if (alive) timer = setTimeout(poll, EVENT_POLL_MS);
+        if (alive) timer = setTimeout(poll, document.hidden ? BACKGROUND_EVENT_POLL_MS : EVENT_POLL_MS);
       }
     }
     void poll();

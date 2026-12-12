@@ -264,7 +264,16 @@ try {
             jobs.push({ ...makeJob(item, "job-1", "downloading", p.library_id, 128), speed: 32 });
             return ok(p.ids.length);
           }
-          if (action === "tg_jobs") return ok(jobs.filter((job) => !job.hidden && job.state !== "canceled"));
+          if (action === "tg_jobs") {
+            const prior = window.taskSnapshot;
+            const visible = jobs.filter((job) => !job.hidden && job.state !== "canceled")
+              .map((job,index) => ({...job,queue_order:-index}));
+            const reset = !prior || !p.cursor;
+            window.taskSnapshot = structuredClone(visible);
+            return ok({cursor:"fixture",reset,
+              jobs:visible.filter(job=>reset || !prior.some(old=>JSON.stringify(old)===JSON.stringify(job))),
+              removed:reset?[]:prior.filter(old=>!visible.some(job=>job.id===old.id)).map(old=>old.id)});
+          }
           if (action === "tg_disk_space") {
             return ok({
               main: { free: constrainedDisk ? 768 : 1e10, volume: "one" },
