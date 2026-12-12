@@ -299,7 +299,11 @@ finally:
   await page.getByRole("button",{name:"搜索",exact:true}).click();
   await gallery.getByRole("button",{name:/Readable first page/}).waitFor();
   assert.equal(await page.locator("#page").textContent(),"第 1 页");
+  await page.route(browsePath,route=>route.fulfill({status:503}),{times:1});
   await page.locator("#next").click();
+  await page.locator("#retry-list").waitFor();
+  assert.ok(await gallery.getByRole("button",{name:/Readable first page/}).isVisible());
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
   await gallery.getByRole("button",{name:/Readable second page/}).waitFor();
   assert.ok(await page.locator("#next").isDisabled());
   await page.locator("#prev").click();

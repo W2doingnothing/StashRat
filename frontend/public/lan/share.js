@@ -9,11 +9,12 @@ let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
 function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
-let sessionGeneration=0, listRequest;
+let sessionGeneration=0, listRequest, renderedQuery, reconnecting;
 const LOGOUT_TIMEOUT_MS=5000;
 const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
   sessionGeneration++;
+  renderedQuery=undefined;
   listRequest?.abort();
   videoFeed.lock();
   reader.lock();
@@ -79,7 +80,7 @@ function tile(item){
   const badge=document.createElement('span'); badge.className='badge';
   badge.textContent=item.kind==='comic'?'漫画':item.kind==='video'?'▶ 视频':'图片';
   if(item.kind==='image'||item.cover){
-    const img=new Image(); img.loading='lazy';img.alt='';img.src=item.cover||item.url;
+    const img=new Image(); img.loading='lazy';img.decoding='async';img.alt='';img.src=item.cover||item.url;
     img.addEventListener('error',()=>img.remove()); b.append(img);
   }
   b.setAttribute('aria-label',item.title);
@@ -135,20 +136,31 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
   const controller=new AbortController();
   listRequest=controller;
   retryLoad=()=>load(scrollToResults, target, history);
-  grid.replaceChildren();
-  $('pages').hidden=true;
+  const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,view:'cards'});
+  const query=params.toString();
+  if(query!==renderedQuery){
+    grid.replaceChildren();
+    $('pages').hidden=true;
+    renderedQuery=undefined;
+  }
+  $('prev').disabled=$('next').disabled=true;
   $('retry-list').hidden=true;
   try{
     if(!library.value){message('没有正在共享的媒体库。');return;}
     grid.setAttribute('aria-busy','true');
     message('正在读取媒体…');
-    const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,view:'cards'});
+
     let cursor=target, data, following, cards;
     do{
       params.set('offset',String(cursor));
       const r=await request('/api/items?'+params,{signal:controller.signal});
       if(requestId!==revision)return;
-      if(!r.ok)throw Error('无法读取这个媒体库。');
+      if(!r.ok){
+        if(r.status===403||r.status===404){
+          grid.replaceChildren();renderedQuery=undefined;$('pages').hidden=true;
+        }
+        throw Error('无法读取这个媒体库。');
+      }
       data=await r.json();
       if(requestId!==revision)return;
       // Leave room for older LAN bundles/test servers which report a raw total.
@@ -159,6 +171,7 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
       if(cards.length||following===null)break;
       cursor=following;
     }while(true);
+    renderedQuery=query;retryLoad=null;
     offset=target; nextOffset=following; pageHistory=history;
     grid.replaceChildren(...cards.filter(card=>card.media.length).map(messageCard));
     $('pages').hidden=!pageHistory.length&&nextOffset===null;
@@ -169,7 +182,11 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     if(scrollToResults)gallery.scrollIntoView({block:'start'});
   }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
   finally{
-    if(listRequest===controller){listRequest=undefined;grid.setAttribute('aria-busy','false');}
+    if(listRequest===controller){
+      listRequest=undefined;grid.setAttribute('aria-busy','false');
+      $('prev').disabled=!pageHistory.length;
+      $('next').disabled=nextOffset===null;
+    }
   }
 }
 async function begin(session=sessionGeneration){
@@ -278,7 +295,7 @@ function renderLibraries(libs){
     card.setAttribute('aria-label',lib.name);
     if(lib.cover){
       const cover=new Image();
-      cover.alt='';cover.loading='lazy';cover.src=lib.cover;
+      cover.alt='';cover.loading='lazy';cover.decoding='async';cover.src=lib.cover;
       cover.addEventListener('error',()=>cover.remove(),{once:true});
       card.append(cover);
     }
@@ -306,6 +323,28 @@ function renderLibraries(libs){
   }));
 }
 $('back-to-libraries').onclick=()=>showHome(true);
+
+async function reconnect(){
+  if(document.hidden||!signedIn||reconnecting)return;
+  const session=sessionGeneration;
+  reconnecting=true;
+  try{
+    const access=await request('/api/rating-session');
+    if(!access.ok||session!==sessionGeneration)return;
+    const {permission}=await access.json();
+    if(session!==sessionGeneration||document.hidden)return;
+    if((permission==='guest')!==!$('guest-home').hidden){
+      locked();message('共享权限已更改，请重新登录。');return;
+    }
+    if(!gallery.hidden&&!listRequest&&!$('retry-list').hidden)void retryLoad?.();
+    videoFeed.resume();
+  }catch{
+    if(session===sessionGeneration)message('连接暂时中断，请检查网络。');
+  }finally{reconnecting=false;}
+}
+window.addEventListener('online',reconnect);
+window.addEventListener('pageshow',event=>{if(event.persisted)void reconnect();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void reconnect();});
 
 let autoLogin=true;
 try{autoLogin=!localStorage.getItem(LOCAL_LOCK);}catch{}
