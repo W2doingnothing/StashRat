@@ -196,6 +196,54 @@ class DuplicateScanTests(unittest.TestCase):
             native.assert_not_called()
         self.assertTrue(target.is_file())
 
+    def test_unfinished_job_cannot_be_a_keeper(self):
+        keep = self.add_x('one', 'keep', b'copy')
+        target = self.add_x('two', 'target', b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        selected = next(copy for copy in group['copies'] if copy['path'] == str(target))
+        with self.lock, self.db:
+            self.db.execute("UPDATE jobs SET state='downloading' WHERE local_path=?", (str(keep),))
+        with patch.object(duplicates, 'recycle_file') as recycle:
+            result = self.service.call('duplicates_recycle', {'group_id':group['id'], 'copy_ids':[selected['id']]})
+            self.assertFalse(result['ok'])
+            recycle.assert_not_called()
+
+    def test_new_membership_during_verification_blocks_recycle(self):
+        target, entry, _ = self.local('one', 'target.jpg', b'copy')
+        self.local('two', 'keeper.jpg', b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        selected = next(copy for copy in group['copies'] if copy['path'] == str(target))
+        verify = duplicates.recycle_verified
+
+        def change_owner(path, size, digest, recycle):
+            with self.lock, self.db:
+                self.db.execute('INSERT INTO local_memberships VALUES (?,?)', ('three', entry))
+            verify(path, size, digest, recycle)
+
+        with patch.object(duplicates, 'recycle_verified', side_effect=change_owner), patch.object(duplicates, 'recycle_file') as recycle:
+            result = self.call('recycle', {'group_id':group['id'], 'copy_ids':[selected['id']]})
+            self.assertEqual(result['failed'], 1)
+            recycle.assert_not_called()
+
+    def test_replacement_at_failed_recycle_does_not_discard_redirect(self):
+        keeper = self.add_x('one', 'keep', b'copy')
+        target = self.add_x('two', 'target', b'copy')
+        self.call('start', {'library_ids': self.ids})
+        group, = self.wait()['groups']
+        selected = next(copy for copy in group['copies'] if copy['path'] == str(target))
+
+        def replace_source(path):
+            path.write_bytes(b'another file')
+            raise OSError('synthetic late failure')
+
+        with patch.object(duplicates, 'recycle_file', side_effect=replace_source):
+            result = self.call('recycle', {'group_id':group['id'], 'copy_ids':[selected['id']]})
+            self.assertEqual(result['failed'], 1)
+        job, = self.service._store.rows_for_tweets(['target'])
+        self.assertEqual(self.service._store.duplicate_links.resolve('x', job['id'], target), keeper)
+
     def test_partial_recycling_removes_only_successful_copies_from_report(self):
         for name in ('keep', 'recycle', 'locked'):
             self.add_x('one', name, b'copy')
@@ -472,6 +520,9 @@ class DuplicateScanTests(unittest.TestCase):
         with patch.object(duplicates,'recycle_file') as recycle:
             result = self.call('batch_apply',self.batch_request(plan,(group,[retained])))
             self.assertEqual(result['recycled'],0)
+            source = next(copy for copy in group['copies'] if copy['path'] == str(keeper))
+            self.assertFalse(self.service.call('duplicates_recycle',
+                {'group_id':group['id'],'copy_ids':[source['id']]})['ok'])
             recycle.assert_not_called()
         self.assertTrue(keeper.exists())
         changed, = self.call('batch_plan')['groups']
@@ -557,6 +608,37 @@ class DuplicateScanTests(unittest.TestCase):
         from local_video.discovery import Video
         self.assertIsNone(store.enqueue(Video('missing','missing','author','unused','unused'),self.root/'one','best'))
         self.assertIsNotNone(store.enqueue(Video('missing','sibling','author','unused','unused'),self.root/'one','best'))
+
+    def test_ignore_failed_job_preserves_file_that_reappeared(self):
+        target = self.add_x('one', 'target', None, state='failed')
+        self.call('start', {'library_ids': self.ids})
+        self.wait()
+        row, = self.call('skip_details')['items']
+        target.write_bytes(b'copy')
+        result = self.service.call('duplicates_skip_ignore', {'id':row['id'], 'confirmed':True})
+        self.assertFalse(result['ok'])
+        job, = self.service._store.rows_for_tweets(['target'])
+        self.assertEqual((job['state'], job['local_path']), ('failed', str(target)))
+
+    def test_telegram_failed_task_checks_actual_download_directory_before_ignore(self):
+        root = self.root / 'one'
+        target = root / 'Telegram' / 'job-file.jpg'
+        target.parent.mkdir()
+        with self.lock, self.db:
+            self.db.execute("""INSERT INTO telegram_downloads
+                (id, library_id, peer_id, message_id, media_id, payload, state, root, filename, total)
+                VALUES ('job','one','peer','10','1','{}','failed',?,?,4)""", (str(root), target.name))
+        self.call('start', {'library_ids': self.ids})
+        self.wait()
+        row, = self.call('skip_details', {'include_paths':True})['items']
+        self.assertEqual(row['path'], str(target))
+        target.write_bytes(b'copy')
+        request = {'id':row['id'], 'confirmed':True}
+        self.assertFalse(self.service.call('duplicates_skip_ignore', request)['ok'])
+        self.assertEqual(self.db.execute('SELECT state FROM telegram_downloads').fetchone()[0], 'failed')
+        target.unlink()
+        self.call('skip_ignore', request)
+        self.assertEqual(self.db.execute('SELECT state FROM telegram_downloads').fetchone()[0], 'media_ignored')
 
     def test_telegram_missing_ignore_removes_only_selected_archive_and_blocks_requeue(self):
         path, entry, loc = self.local('one','missing.jpg',b'missing data')

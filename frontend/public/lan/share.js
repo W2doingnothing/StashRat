@@ -6,18 +6,35 @@ let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
 function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
+let sessionGeneration=0, listRequest;
+const LOGOUT_TIMEOUT_MS=5000;
+const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
+  sessionGeneration++;
+  listRequest?.abort();
+  pendingRatings.clear();
+  muted=true;video.muted=true;
+  for(const id of ['title','viewer-title','feed-title','feed-neighbor-title','comic-title','comic-count','page']){
+    $(id).textContent='';
+  }
+  neighborImage.removeAttribute('src');
+  grid.removeAttribute('aria-busy');
+  $('password').value='';
   revision++; signedIn=false; guestMode=false; $('guest-home').hidden=true;resetPagination();
   setRatingPermission('view');
   grid.replaceChildren(); library.replaceChildren();
   $('search').value='';$('kind').value='all';$('pages').hidden=true;$('retry-list').hidden=true;
   $('libraries').replaceChildren();overview.hidden=true;
-  if(feed.open)feed.close();if(comic.open)comic.close();
+  if(feed.open)feed.close();
+  resetFeed();
+  if(comic.open)comic.close();
   if(viewer.open){clearPreview();viewer.close();}
   gallery.hidden=true; gate.hidden=false; $('logout').hidden=true;
 }
 async function request(url, options){
+  const session=sessionGeneration;
   const r=await fetch(url,{cache:'no-store',...options});
+  if(session!==sessionGeneration)throw new DOMException('会话已切换','AbortError');
   if(r.status===401 && url!=='/api/login' && !options?.signal?.aborted){
     const expired=signedIn;locked();
     if(expired)message('共享会话已结束，请重新登录。');
@@ -50,11 +67,18 @@ function openMedia(item){
     hint.setAttribute('role','status');
     hint.textContent=item.kind==='video'?'视频无法播放。文件可能已移动，或浏览器不支持该格式。':'图片暂不可用。';
     clearPreview();
-    $('media').append(hint);
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent='重新加载';
+    retry.onclick=()=>openMedia(item);
+    $('media').append(hint,retry);
+    // Native media errors do not include the HTTP status. Recheck the session
+    // without fetching the media a second time or persisting its ticket.
+    void request('/api/rating-session').catch(()=>{});
   };
   media.addEventListener('error',failed,{once:true});
   clearPreview();
-  media.src=item.url; $('media').replaceChildren(media); viewer.showModal();
+  media.src=item.url; $('media').replaceChildren(media);
+  if(!viewer.open)viewer.showModal();
   // Keep native controls available when the device requires a second tap.
   if(item.kind==='video')void media.play().catch(error=>{
     if(error.name==='NotSupportedError')failed();
@@ -117,6 +141,9 @@ function messageCard(card){
 }
 async function load(scrollToResults=false, target=offset, history=pageHistory){
   const requestId=++revision;
+  listRequest?.abort();
+  const controller=new AbortController();
+  listRequest=controller;
   retryLoad=()=>load(scrollToResults, target, history);
   grid.replaceChildren();
   $('pages').hidden=true;
@@ -129,7 +156,7 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     let cursor=target, data, following, cards;
     do{
       params.set('offset',String(cursor));
-      const r=await request('/api/items?'+params);
+      const r=await request('/api/items?'+params,{signal:controller.signal});
       if(requestId!==revision)return;
       if(!r.ok)throw Error('无法读取这个媒体库。');
       data=await r.json();
@@ -151,13 +178,22 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     message(cards.length?'':'没有可查看的媒体。');
     if(scrollToResults)gallery.scrollIntoView({block:'start'});
   }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
-  finally{if(requestId===revision)grid.setAttribute('aria-busy','false');}
+  finally{
+    if(listRequest===controller){listRequest=undefined;grid.setAttribute('aria-busy','false');}
+  }
 }
-async function begin(){
+async function begin(session=sessionGeneration){
   const access=await fetch('/api/rating-session',{cache:'no-store'});
+  if(session!==sessionGeneration)return;
+  if(access.status===401){
+    if(session!==0)message('共享会话未建立，请重新登录。');
+    return;
+  }
   if(access.ok){
     const {permission}=await access.json();
+    if(session!==sessionGeneration)return;
     if(permission==='guest'){
+      message('');
       guestMode=true;signedIn=true;gate.hidden=true;gallery.hidden=true;overview.hidden=true;
       $('logout').hidden=false;$('guest-home').hidden=false;
       openFeed();
@@ -168,23 +204,41 @@ async function begin(){
   const r=await request('/api/libraries?view=cards');
   if(!r.ok)throw Error('无法读取共享的媒体库。');
   const libs=await r.json();
+  if(session!==sessionGeneration)return;
   library.replaceChildren(...libs.map(lib=>new Option(lib.name,lib.id)));
   signedIn=true;resetPagination();gate.hidden=true;$('logout').hidden=false;renderLibraries(libs);showHome();
 }
 $('login').onsubmit=async e=>{
   e.preventDefault();
   const b=e.currentTarget.querySelector('button');b.disabled=true;
+  const session=++sessionGeneration;
+  message('');
   try{
     const username=$('username').value.trim();
     if(!username)throw Error('请输入账号。');
     const r=await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:$('password').value})});
     if(!r.ok)throw Error(r.status===429?'尝试次数过多，稍等半分钟再试。':'无法登录，请核对账号和密码。');
-    $('password').value='';await begin();
+    try{localStorage.removeItem(LOCAL_LOCK);}catch{}
+    $('password').value='';await begin(session);
   }catch(e){message(e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message);}
   finally{b.disabled=false;}
 };
-$('logout').onclick=async()=>{try{const r=await request('/api/logout',{method:'POST',body:''});if(!r.ok)throw Error();}
-  catch{message('无法确认已退出，请在电脑端停止共享。');return;}locked();message('已退出。');};
+$('logout').onclick=async()=>{
+  // Hide private content immediately, even if the host has gone offline.
+  locked();
+  try{localStorage.setItem(LOCAL_LOCK,'1');}catch{}
+  const button=$('login').querySelector('button');
+  button.disabled=true;
+  message('正在退出…');
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),LOGOUT_TIMEOUT_MS);
+  try{
+    const r=await request('/api/logout',{method:'POST',body:'',signal:controller.signal});
+    if(!r.ok)throw Error();
+    message('已退出。');
+  }catch{message('本页已锁定。无法确认电脑端已退出，请在电脑端停止共享。');}
+  finally{clearTimeout(timeout);button.disabled=false;}
+};
 $('filters').onsubmit=e=>{e.preventDefault();resetPagination();void load();};
 library.onchange=()=>{updateLibraryTitle();resetPagination();void load();};
 $('kind').onchange=()=>{resetPagination();void load();};
@@ -205,6 +259,7 @@ function formatError(e){
 function showHome(returning=false){
   if(!signedIn)return;
   revision++;
+  listRequest?.abort();
   overview.hidden=false;
   gallery.hidden=true;
   message($('libraries').childElementCount?'':'没有共享的媒体库。');
@@ -694,8 +749,8 @@ function setCleanFeed(clean){
   $('feed-clean-toggle').setAttribute('aria-pressed',String(clean));
 }
 $('feed-clean-toggle').onclick=()=>setCleanFeed(!feed.classList.contains('clean'));
-feed.addEventListener('close',()=>{
-  if(feed.open)return;
+function resetFeed(){
+  playlist=[];current=-1;seen.clear();ratingChecks=false;feedStatus('');
   deferredTrash=undefined;
   clearFeedTaps();
   feedGeneration++;batchAbort?.abort();batchPending=undefined;stepAbort?.abort();stepAbort=undefined;clearWarmVideos();
@@ -703,7 +758,8 @@ feed.addEventListener('close',()=>{
   busyFeed=false;moving=false;finger=null;delete feedStage.dataset.gesture;
   fingerFeedback.hidden=true;activeAnimations.forEach(track=>track.cancel());activeAnimations.clear();clearDrag();
   video.pause();video.removeAttribute('src');video.removeAttribute('poster');video.load();
-});
+}
+feed.addEventListener('close',()=>{if(!feed.open)resetFeed();});
 $('feed-prev').onclick=()=>stepFeed(-1);
 $('feed-next').onclick=()=>stepFeed(1);
 $('feed-mute').onclick=()=>{muted=!muted;video.muted=muted;syncVideo();};
@@ -996,10 +1052,15 @@ comic.addEventListener('touchend',event=>{
 },{capture:true,passive:false});
 comic.addEventListener('touchcancel',()=>{comicTouch=null;},{capture:true,passive:true});
 comic.addEventListener('close',()=>{
+  if(comic.open)return;
   comicGeneration++;book=null;comicTouch=null;comicStage.replaceChildren();comicImages.clear();
 });
 comic.addEventListener('keydown',e=>{
   const step=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
   if(step){e.preventDefault();turnComic(step);}
 });
-begin().catch(e=>{if(e.message!=='请重新登录。')message('连接不上电脑，请检查共享是否仍开启。');});
+let autoLogin=true;
+try{autoLogin=!localStorage.getItem(LOCAL_LOCK);}catch{}
+if(autoLogin)begin().catch(e=>{
+  if(sessionGeneration===0&&e.message!=='请重新登录。')message('连接不上电脑，请检查共享是否仍开启。');
+});

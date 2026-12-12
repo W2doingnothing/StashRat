@@ -48,6 +48,9 @@ def _file(path, root):
 def _digest(path, signature):
     value = hashlib.sha256()
     with path.open('rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != tuple(signature):
+            raise ValueError('打开的媒体文件与登记的文件不一致')
         while block := stream.read(HASH_CHUNK):
             value.update(block)
     if file_signature(path) != tuple(signature):
@@ -159,6 +162,7 @@ class VideoRatings:
                         entry_id=entry,media_id=media_id,location_id=location_row['id'] if location_row else None,
                         root=root,title=item['display_title'] or item['title'], jobs=[],
                         path=Path(location_row['path']) if location_row else None,
+                        registered_sig=location_row['sig'] if location_row else None,
                         owned=bool(location_row and location_row['managed'] and location_row['owner']==library))
         row = self.db.execute("SELECT * FROM jobs WHERE id=? AND output=? AND media_type='video' AND state IN ('completed','media_ignored')",
                               (job,str(root))).fetchone()
@@ -170,7 +174,8 @@ class VideoRatings:
         title = next((line.strip() for line in row['tweet_text'].splitlines() if line.strip()),row['author'])
         return dict(key=self._key('x',library,row['tweet_id'],row['media_id']), source='x', entry_id=None,
                     media_id=None,location_id=None,root=root,title=title or 'X 视频',
-                    jobs=[list(record) for record in jobs],path=destination_for(dict(row)),owned=True)
+                    jobs=[list(record) for record in jobs],path=destination_for(dict(row)),
+                    job_id=row['id'],size=row['bytes'],checksum=row['sha256'],owned=not row['relocation_source'])
 
     def describe(self, library, job, entry, location, *, content_id=None):
         with self.lock:
@@ -307,8 +312,10 @@ class VideoRatings:
             with self.lock:
                 identity = self._identity(library,job,entry,location,content_id)
                 key = identity['key']
-                saved = self.db.execute('SELECT id,rating.score FROM video_trash trash JOIN video_ratings rating ON trash.key=rating.key WHERE trash.key=?',(key,)).fetchone()
+                saved = self.db.execute('SELECT id,phase FROM video_trash WHERE key=?',(key,)).fetchone()
                 if saved:
+                    if saved['phase'] in ('moving','restoring'):
+                        raise ValueError('垃圾库操作尚未完成，请稍后重试')
                     return dict(key=key,rating=0,trash_id=saved['id'])
                 old = self.db.execute('SELECT score FROM video_ratings WHERE key=?',(key,)).fetchone()
             identifier = secrets.token_hex(16)
@@ -318,8 +325,18 @@ class VideoRatings:
             if path and identity['owned'] and path.exists() and self._exclusive(identity, path, library):
                 path = _file(path, identity['root'])
                 stamp = file_signature(path)
+                if identity['source'] == 'x':
+                    if identity['size'] and identity['size'] != stamp[2]:
+                        raise ValueError('视频大小与下载记录不一致，已保留文件')
+                elif json.dumps(stamp) != identity['registered_sig']:
+                    raise ValueError('视频与登记的文件不一致，已保留文件')
                 digest = _digest(path,stamp)
+                if identity.get('checksum') and digest != identity['checksum']:
+                    raise ValueError('视频校验与下载记录不一致，已保留文件')
                 dest = root / (identifier + path.suffix.lower())
+            # A large file can take long enough to hash for the LAN session to expire.
+            if authorize is not None and not authorize():
+                raise PermissionError('当前账号不能移入垃圾库')
             now = int(time.time())
             with self.lock,self.db:
                 self.db.execute("""INSERT INTO video_trash VALUES
@@ -346,12 +363,20 @@ class VideoRatings:
         from .services.duplicates import _inventory
         with self.libraries.lock:
             libraries = list(self.libraries.items)
-        matches = [item for item in _inventory(self.store,libraries) if item.path==path]
+        path = comparable_path(path)
+        matches = [item for item in _inventory(self.store,libraries,check_paths={path}) if item.path==path]
+        if len(matches) != 1:
+            return False
+        item = matches[0]
+        origin_id = identity['job_id'] if identity['source'] == 'x' else identity['location_id']
+        if (item.reason or item.external or item.protected or item.library_id != library
+                or item.platform != identity['source'] or item.origin_id != origin_id
+                or path.stat().st_nlink != 1):
+            return False
+        # SQLite text equality misses case variants and Windows extended path prefixes.
         with self.lock:
-            linked = self.db.execute('SELECT 1 FROM duplicate_links WHERE target_path=? OR source_path=?',
-                                     (str(path),str(path))).fetchone()
-        return bool(len(matches)==1 and not linked and not matches[0].external and not matches[0].protected
-                    and matches[0].library_id==library and path.stat().st_nlink==1)
+            links = self.db.execute('SELECT source_path,target_path FROM duplicate_links')
+            return not any(comparable_path(name) == path for link in links for name in link)
 
     def _activate(self,identifier,key,jobs):
         self.db.execute("UPDATE video_trash SET phase='active' WHERE id=?",(identifier,))
@@ -383,7 +408,7 @@ class VideoRatings:
                 try:
                     _move(source,trash,target,target.parent,stamp,row['digest'])
                 except (OSError,ValueError):
-                    if source.is_file() and not target.exists():
+                    if source.is_file():
                         with self.lock,self.db:
                             self.db.execute("UPDATE video_trash SET phase='active' WHERE id=?",(identifier,))
                     raise
@@ -421,8 +446,17 @@ class VideoRatings:
                 try:
                     if row['phase']=='moving':
                         if row['dest']:
+                            original = Path(row['src'])
+                            if original.exists() and not Path(row['dest']).exists():
+                                # Interrupted after journaling but before moving. Only roll
+                                # back a pending operation while the original is intact.
+                                original = _file(original, Path(row['src_root']))
+                                if json.dumps(file_signature(original)) == row['signature']:
+                                    with self.lock,self.db:
+                                        self.db.execute("DELETE FROM video_trash WHERE id=? AND phase='moving'",(row['id'],))
+                                continue
                             dest = _file(Path(row['dest']),root)
-                            if Path(row['src']).exists() or _digest(dest,file_signature(dest))!=row['digest']:
+                            if original.exists() or _digest(dest,file_signature(dest))!=row['digest']:
                                 continue
                         with self.lock,self.db:
                             self._activate(row['id'],row['key'],json.loads(row['jobs']))
@@ -430,7 +464,9 @@ class VideoRatings:
                         continue
                     if row['phase']=='restoring':
                         dest, original = Path(row['dest']), Path(row['src'])
-                        if dest.is_file() and not original.exists():
+                        if dest.is_file():
+                            # A competing file or an interrupted copy may occupy the
+                            # original path. Keep both and let the user retry safely.
                             with self.lock,self.db:
                                 self.db.execute("UPDATE video_trash SET phase='active' WHERE id=?",(row['id'],))
                         elif not dest.exists() and original.is_file():

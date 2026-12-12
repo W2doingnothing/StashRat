@@ -940,6 +940,12 @@ class ShareHandler(BaseHTTPRequestHandler):
         self.reply(status, json.dumps(data, ensure_ascii=False).encode('utf-8'),
                    'application/json; charset=utf-8')
 
+    def _session_json(self, grants, data):
+        # Projection and ticket issuance can outlive a login or an account change.
+        if not self.session_active(grants):
+            return self.reply(401)
+        return self.json_reply(200, data)
+
     def _valid_host(self):
         hosts = self.headers.get_all('Host') or []
         return hosts == [self.server.host] and not self.server.stopping.is_set()
@@ -1018,6 +1024,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             if writing and not available:
                 return self.reply(404)
             current = self.rating_description(library, access)
+            if current is None:
+                return self.reply(404)
             # Authorize immediately before the action, but do not hold the
             # LAN lock across the desktop storage guard (stop/revoke may be
             # called by the desktop while its own lock is held).
@@ -1039,7 +1047,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             status = {'permission':permission, 'excluded':not available or current.get('rating') == 0}
             if allowed and current:
                 status['rating'] = current.get('rating')
-            return self.json_reply(200, status)
+            return self._session_json(grants, status)
         if not allowed:
             return self.reply(403)
         if not current or current.get('rating') == 0 and score != 0:
@@ -1100,9 +1108,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                         continue
                     card['counts'] = {key:counts[key] for key in ('video_count','image_count','comic_count')
                                       if key in counts}
-                if not self.session_active(grants):
-                    return self.reply(401)
-            return self.json_reply(200, libs)
+            return self._session_json(grants, libs)
         if parts.path == '/api/library-cover':
             try:
                 params = parse_qs(parts.query, max_num_fields=1)
@@ -1125,7 +1131,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                     continue
             recent.sort(key=lambda pair: pair[1].added_at,reverse=True)
             recent = self.dedup(recent)[:8]
-            return self.json_reply(200,{'recent':self.grant_items(grants,recent),
+            return self._session_json(grants, {'recent':self.grant_items(grants,recent),
                                        'stats':catalog.summary({k:v.get('root') for k,v in active.items()})})
         if parts.path == '/api/random-videos':
             try:
@@ -1147,7 +1153,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             def emit(candidate):
                 key, item, _ = candidate
                 data = self.rating_description(key, item)
-                if data.get('rating') == 0:
+                if data is None or data.get('rating') == 0:
                     return None
                 try:
                     if not catalog.file(key, item, active[key].get('root')):
@@ -1231,7 +1237,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                         if media:
                             result.append({'id':card.public_id,'source':card.source,'author':card.author,
                                            'body':card.body,'media':media})
-                    return self.json_reply(200, {'cards':result,'offset':offset,'limit':PAGE_SIZE,
+                    return self._session_json(grants, {'cards':result,'offset':offset,'limit':PAGE_SIZE,
                                                  'next_offset':next_offset})
                 if hasattr(catalog, 'browse_page'):
                     entries, next_offset = catalog.browse_page(library, kind, q, offset, root)
@@ -1243,7 +1249,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             except (ValueError,OSError):
                 return self.reply(404)
             result = self.grant_items(grants,((library,item) for item in entries))
-            return self.json_reply(200, {'items':result,'offset':offset,'limit':PAGE_SIZE,**pagination})
+            return self._session_json(grants, {'items':result,'offset':offset,'limit':PAGE_SIZE,**pagination})
         if parts.query:
             return self.reply(404)
         match = comic or media
@@ -1256,7 +1262,7 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self.reply(403)
         root = self.server.selected[grant[0]]
         if not self.grant_visible(*grant, root) or (grant[1].kind == 'video'
-                and self.rating_description(*grant).get('rating') == 0):
+                and not self._visible_video(*grant)):
             return self.reply(404)
         if comic:
             return self.serve_comic(grant, root, ticket, comic.group(2), grants)
@@ -1279,7 +1285,12 @@ class ShareHandler(BaseHTTPRequestHandler):
         try:
             return catalog.describe_rating(library, access) or {}
         except (OSError, ValueError, KeyError):
-            return {}
+            # A missing or reassigned attachment is distinct from an unrated one.
+            return None
+
+    def _visible_video(self, library, access):
+        description = self.rating_description(library, access)
+        return description is not None and description.get('rating') != 0
 
     @staticmethod
     def dedup(entries):
@@ -1302,7 +1313,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         # for a card recycled between catalog projection and serialization.
         available = [(library, access) for library, access in entries
                      if self.grant_visible(library, access, self.server.selected[library])
-                     and (access.kind != 'video' or self.rating_description(library, access).get('rating') != 0)]
+                     and (access.kind != 'video' or self._visible_video(library, access))]
         with self.server.lock:
             for library, access in available:
                 ticket = secrets.token_hex(24)

@@ -38,7 +38,7 @@ class DuplicateLinks:
             signature = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
             if stat.S_ISREG(info.st_mode) and signature == tuple(json.loads(expected)):
                 return path
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, TypeError):
             pass
         return None
 
@@ -93,13 +93,10 @@ class DuplicateLinks:
         except Exception:
             # Undo the redirect if recycling failed and the original remains.
             # Otherwise keep it durable so existing cards never lose their copy.
-            try:
-                source.stat()
-            except OSError:
-                raise
-            with self.lock, self.db:
-                self.db.execute('DELETE FROM duplicate_links WHERE origin_type=? AND origin_id=?', key)
-                self.db.executemany(statement, previous)
+            if self.verified(source, source_root, source_stamp):
+                with self.lock, self.db:
+                    self.db.execute('DELETE FROM duplicate_links WHERE origin_type=? AND origin_id=?', key)
+                    self.db.executemany(statement, previous)
             raise
 
     def discard(self, origin_type, origin_id):

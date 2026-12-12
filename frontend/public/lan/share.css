@@ -16,7 +16,7 @@ input,select{background:var(--panel);min-width:0;width:100%}label{display:grid;g
 dialog{width:min(56rem,calc(100% - 24px));max-height:94vh;background:var(--panel);border:1px solid var(--line);border-radius:.8rem;color:var(--ink);padding:1rem}dialog::backdrop{background:#050806de}
 .viewer-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.8rem}.viewer-head h2{font-size:1rem;overflow-wrap:anywhere}
 #media video,#media img{display:block;max-width:100%;max-height:73vh;margin:auto}#media video{width:100%}
-@media(max-width:600px){#filters{grid-template-columns:1fr 1fr}#filters .search{grid-area:2/1}main{padding-top:1.6rem}}
+@media(max-width:600px){main{padding-top:1.6rem}}
 /* Shared-library posters follow the desktop card order, without admin controls. */
 :root {
   --lan-library-card-ratio:16 / 9;
@@ -51,7 +51,7 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 .feed-tools{display:flex;align-items:center;gap:.45rem}
 #feed.clean .immersive-top{background:none;justify-content:flex-end;padding-bottom:0}
 #feed.clean #feed-close,#feed.clean #feed-mute,#feed.clean .immersive-bottom,
-#feed.clean:not([data-buffering]) #feed-notice,#feed.clean #feed-neighbor-title{display:none}
+#feed.clean #feed-neighbor-title{display:none}
 #feed.clean #feed-gesture-feedback{bottom:max(1.7rem,calc(env(safe-area-inset-bottom,0px) + .8rem));font-size:.72rem;padding:.28rem .48rem}
 .feed-nav{display:flex;justify-content:space-between}
 #feed-seek{min-height:28px;display:block;width:100%;accent-color:var(--accent);padding:0;background:transparent;border:0;touch-action:pan-x}
@@ -76,7 +76,12 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 .viewer-head button,.immersive-top button { flex:none; }
 #libraries button { max-width:100%; overflow-wrap:anywhere; }
 #filters label { min-width:0; }
-@media(max-width:600px) { #filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+#filters input, #filters select { font-size:var(--lan-field-font); color:var(--ink); }
+#filters input::placeholder { color:var(--muted); opacity:1; }
+#media > button { display:block; margin:var(--lan-shell-help-padding) 0 0 auto; }
+@media(max-width:600px) {
+  #filters { grid-template-columns:minmax(0,1fr) var(--lan-filter-action-width); }
+}
 
 /* Home-screen shell: keep controls inside the safe area on notched phones. */
 :root {
@@ -88,6 +93,8 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
   --lan-shell-help-padding: 1rem;
   --lan-shell-help-width: 30rem;
   --lan-shell-action-font: .85rem;
+  --lan-field-font: 1rem;
+  --lan-filter-action-width: 6rem;
   --lan-safe-left: max(var(--lan-shell-gutter), env(safe-area-inset-left));
   --lan-safe-right: max(var(--lan-shell-gutter), env(safe-area-inset-right));
 }

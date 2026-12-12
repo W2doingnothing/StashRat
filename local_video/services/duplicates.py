@@ -2,7 +2,6 @@
 """Full-file duplicate inventory and guarded recycling over catalogued libraries."""
 from base64 import b64encode
 from collections import Counter, OrderedDict, defaultdict
-from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import hashlib
@@ -129,7 +128,7 @@ def _telegram_detail(row):
                 task_ref=f"消息 {row['message_id']} · 媒体 {row['media_id']}", task_state=row['state'])
 
 
-def _inventory(store, libraries, *, include_hidden=True):
+def _inventory(store, libraries, *, include_hidden=True, check_paths=None):
     """Snapshot registered queue/collection rows, then yield paths without a held DB lock."""
     with store.lock:
         plans = []
@@ -182,6 +181,8 @@ def _inventory(store, libraries, *, include_hidden=True):
                 continue
             try:
                 path = comparable_path(destination_for(row))
+                if check_paths is not None and path not in check_paths:
+                    continue
                 if row['id'] in linked_x and not path.is_file():
                     if _resolved_duplicate(store,'x',row['id'],registered or path):
                         continue
@@ -193,19 +194,21 @@ def _inventory(store, libraries, *, include_hidden=True):
                                 cause=_missing_cause(registered,root))
         for raw in incomplete_telegram:
             item = dict(raw)
-            target = (Path(item['root']) / item['filename']) if item['root'] else None
+            target = (Path(item['root']) / 'Telegram' / item['filename']) if item['root'] else None
             yield Candidate(key, 'telegram', _path_or_none(target), reason='incomplete', detail=_telegram_detail(item),
                             action=('telegram_task',item['id'],item['state']))
-        for row in telegram:
-            if candidate := _location(store, key, 'telegram', dict(row), root, shared_entries):
-                yield candidate
-        for row in local:
-            if candidate := _location(store, key, 'local', dict(row), root, shared_entries):
-                yield candidate
+        # Ownership checks still read every library and membership. Avoid
+        # opening unrelated local/Telegram files when checking a known path.
+        for platform, rows in (('telegram', telegram), ('local', local)):
+            for row in rows:
+                if check_paths is not None and (not row['path'] or comparable_path(row['path']) not in check_paths):
+                    continue
+                if candidate := _location(store, key, platform, dict(row), root, shared_entries):
+                    yield candidate
 
 
 def _path_or_none(value):
-    path = Path(value) if value else None
+    path = comparable_path(value) if value else None
     return path if path and path.is_absolute() else None
 
 
@@ -349,15 +352,17 @@ class DuplicateScan:
             key = tuple(job[name] for name in ('tweet_id','media_id','media_type','output'))
             same = db.execute("""SELECT * FROM jobs WHERE tweet_id=? AND media_id=? AND media_type=? AND output=?""",key).fetchall()
             for version in same:
-                if version['state'] == 'downloading':
-                    raise ValueError('媒体正在下载，请稍后重试')
-                if version['state'] == 'completed':
-                    original = destination_for(dict(version))
-                    if _missing_cause(original,Path(library['path'])) != 'file_missing' or self._store.duplicate_links.link('x',version['id'],original):
-                        raise ValueError('还有可用文件或去重引用，未移除收藏')
+                if version['state'] in ('downloading', 'removing') or version['relocation_source']:
+                    raise ValueError('媒体正在下载、移除或转移，请稍后重试')
+                if version['state'] in ('removed','media_ignored'):
+                    continue
+                original = destination_for(dict(version))
+                if _missing_cause(original,Path(library['path'])) != 'file_missing' or self._store.duplicate_links.link('x',version['id'],original):
+                    raise ValueError('还有可用文件或去重引用，未移除收藏')
             db.execute("""UPDATE jobs SET state='media_ignored',force_download=0,error='',url='',source='',
                 local_path='',tweet_text='',preview_url='',author='',sha256='',bytes=0
-                WHERE tweet_id=? AND media_id=? AND media_type=? AND output=?""", key)
+                WHERE tweet_id=? AND media_id=? AND media_type=? AND output=?
+                AND state NOT IN ('removed','media_ignored')""", key)
             if not db.execute('''SELECT 1 FROM jobs WHERE tweet_id=?
                     AND state NOT IN ('removed','removing','media_ignored','canceled')''',(key[0],)).fetchone():
                 db.execute("DELETE FROM catalog_message_tags WHERE platform='x' AND message_id=?",(key[0],))
@@ -365,6 +370,8 @@ class DuplicateScan:
                     AND source_id IN (SELECT id FROM model_sources WHERE platform='x')''',(key[0],))
             return
         if kind == 'telegram_task':
+            if candidate.path is not None and _missing_cause(candidate.path, Path(library['path'])) != 'file_missing':
+                raise ValueError('文件已存在或媒体库不可用，未忽略任务')
             row = db.execute('SELECT peer_id,message_id,media_id FROM telegram_downloads WHERE id=? AND library_id=?',
                              (ident,scope)).fetchone()
             native = f'{row[1]}:{row[2]}'
@@ -401,8 +408,9 @@ class DuplicateScan:
         # Do not hide a separate local copy that still exists in this library.
         for other in db.execute('SELECT * FROM local_locations WHERE entry=? AND id<>?',(entry,location)):
             row = dict(other)
-            if row['owner'] in (None, scope) and LocalCollection.state(row) == 'available':
-                return
+            if row['owner'] in (None, scope) and (LocalCollection.state(row) == 'available'
+                    or _resolved_duplicate(self._store, 'local', row['id'], Path(row['path']))):
+                raise ValueError('这条收藏还有可用文件或去重引用，未移除收藏')
         db.execute('INSERT OR IGNORE INTO local_scan_exclusions VALUES(?,?)',(scope,entry))
         db.execute('DELETE FROM local_memberships WHERE library=? AND entry=?',(scope,entry))
         if not db.execute('SELECT 1 FROM local_memberships WHERE entry=?',(entry,)).fetchone():
@@ -411,6 +419,9 @@ class DuplicateScan:
 
     def _ignore_telegram(self, library, peer, native):
         db = self._store.db
+        if db.execute("""SELECT 1 FROM telegram_downloads WHERE library_id=? AND peer_id=?
+                AND message_id || ':' || media_id=? AND state='downloading'""",(library,str(peer),native)).fetchone():
+            raise ValueError('媒体正在下载，请稍后重试')
         db.execute('INSERT OR IGNORE INTO telegram_scan_ignored_media VALUES(?,?,?)',(library,str(peer),native))
         db.execute("""UPDATE telegram_downloads SET state='media_ignored',hidden=1,auto_paused=0,resume_on_start=0,
                    retry_at=0,error='' WHERE library_id=? AND peer_id=? AND message_id || ':' || media_id=?
@@ -848,16 +859,20 @@ class DuplicateScan:
             targets = {self._copy_path(copy)[0]:copy for copy in chosen}
             paths = {Path(copy['path']) for copy in copies.values()}
             roots = {library['id']:Path(library['path']) for library in libraries}
-            if expected_roots is not None and (
-                any(roots.get(owner) != root for owner, root in expected_roots.items())
-                or any(not matches for matches in self._store.duplicate_links.incoming_matches(
-                    {path:self._opened_paths[str(path)] for path in targets}).values())
-            ):
+            if ((expected_roots is not None and any(roots.get(owner) != root for owner, root in expected_roots.items()))
+                    or not all(self._store.duplicate_links.incoming_matches(
+                        {path:self._opened_paths[str(path)] for path in targets}).values())):
                 raise ValueError('保留位置或已有的文件引用已变化，请重新生成计划')
-            owners = defaultdict(list)
-            for candidate in _inventory(self._store, libraries):
-                if candidate.path in paths:
-                    owners[candidate.path].append(candidate)
+
+            def current_owners():
+                result = defaultdict(list)
+                for candidate in _inventory(self._store, libraries, check_paths=paths):
+                    if candidate.path in paths:
+                        result[candidate.path].append(candidate)
+                return result
+
+            revision = self._store.db.total_changes
+            owners = current_owners()
             scope = set(self._snapshot['library_ids'])
 
             def verify_shared(copy, path, signature):
@@ -897,7 +912,8 @@ class DuplicateScan:
                         root = roots[owner]
                     else:
                         root = next((roots[ref.library_id] for ref in owners[path]
-                                     if not ref.external and path.is_relative_to(roots[ref.library_id])
+                                     if not ref.reason and ref.origin_id is not None and not ref.external
+                                     and ref.library_id in copy['library_ids'] and path.is_relative_to(roots[ref.library_id])
                                      and (retained_ids is None or copy['library_ids'] == [ref.library_id])), None)
                     if root is not None and _no_alias(path) and _read_hash(path, signature, lambda: None) == group['sha256']:
                         survivors.append((copy, root))
@@ -921,22 +937,33 @@ class DuplicateScan:
                     survivor, survivor_root = by_library.get(owner, survivors[0])
 
                     def guarded_recycle(target):
+                        nonlocal revision
                         retained, retained_sig = self._copy_path(survivor)
                         self._copy_path(copy)
-                        with self._store.lock if copy['id'] in shared or survivor['id'] in shared else nullcontext():
+                        with self._libraries.lock:
+                            if {row['id']:Path(row['path']) for row in self._libraries.items} != roots:
+                                raise ValueError('媒体库已变化，请重新扫描')
+                        with self._store.lock:
+                            # Hashing large files leaves time for downloads, moves or new memberships.
+                            # Re-read registrations only when the catalog changed during verification.
+                            if revision != self._store.db.total_changes:
+                                fresh = current_owners()
+                                if any(fresh[p] != owners[p] for p in paths if str(p) in self._opened_paths):
+                                    raise ValueError('文件引用已变化，请重新扫描')
                             if copy['id'] in shared:
                                 verify_shared(copy,path,signature)
                             if survivor['id'] in shared:
                                 verify_shared(survivor,retained,retained_sig)
                             with self._store.duplicate_links.before_recycling(
                                 origin_type, origin_id, path, roots[owner], signature,
-                                retained, survivor_root, retained_sig, require_matching_incoming=retained_ids is not None,
+                                retained, survivor_root, retained_sig, require_matching_incoming=True,
                             ):
                                 self._copy_path(survivor)
                                 self._copy_path(copy)
                                 recycle_file(target)
                                 if target.exists():
                                     raise OSError('文件未移入回收站')
+                            revision = self._store.db.total_changes
 
                     recycle_verified(path, group['size_bytes'], group['sha256'], guarded_recycle)
                 except (OSError, ValueError, RuntimeError, sqlite3.Error):

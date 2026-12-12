@@ -265,7 +265,10 @@ try {
   assert.ok(narrowPlayer.y>=narrowStrip.y+narrowStrip.height,"player should stack at narrow widths");
   await page.setViewportSize({width:1440,height:1000});
   assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
+  await safeFirst.check();
   await dialog.getByRole("button",{name:"隐藏文件路径和预览"}).click();
+  assert.equal(await safeFirst.isChecked(),false,"hidden copies should no longer be queued for batch review");
+  assert.equal(await dialog.getByRole("button",{name:"下一批"}).isDisabled(),false);
   await video.waitFor({state:"detached"});
   await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-3"));
   await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
@@ -275,8 +278,18 @@ try {
   for (const checkbox of await allGroup.getByRole("checkbox").all()) await checkbox.check();
   await crossGroup.getByText(/只分享合成库时/).waitFor();
   await dialog.getByText("待回收 2 组 · 2 份",{exact:false}).waitFor();
+  await page.setViewportSize({width:640,height:650});
+  const batchList = dialog.getByRole("list",{name:"重复组"});
+  await batchList.evaluate(list => {
+    list.scrollTop = list.scrollHeight;
+    for (const strip of list.querySelectorAll(".duplicate-batch-strip")) strip.scrollLeft = strip.scrollWidth;
+  });
   await dialog.getByRole("button",{name:"检查回收选择"}).click();
   await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
+  assert.equal(await batchList.evaluate(list => list.scrollTop),0);
+  assert.equal(await sameGroup.locator(".duplicate-batch-strip").evaluate(strip => strip.scrollLeft),0);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize({width:1440,height:1000});
   assert.equal(await dialog.getByRole("group",{name:/第 [34] 组/}).count(),0);
   await crossGroup.getByText(/已有收藏引用会改用保留的文件/).waitFor();
   await crossGroup.getByText(/跨库共用/).first().waitFor();
