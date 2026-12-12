@@ -59,6 +59,7 @@ ACCESS_LOG_MAX_ROWS = 100
 _LOGGER = logging.getLogger(__name__)
 PAGE_SIZE = 24
 MAX_BROWSE_BATCHES = 12
+STREAM_CHUNK_BYTES = 256 * 1024
 FEED_CANDIDATES_PER_LIBRARY = 96
 FEED_BATCH_MAX = 12
 FEED_POOL_REFRESH_SECONDS = 90
@@ -1399,11 +1400,12 @@ class ShareHandler(BaseHTTPRequestHandler):
             if self.command == 'HEAD':
                 return
             file.seek(start)
+            buffer = memoryview(bytearray(min(STREAM_CHUNK_BYTES, remaining)))
             while remaining:
                 if not active():
                     return
-                block = file.read(min(256 * 1024, remaining))
-                if not block:
+                count = file.readinto(buffer[:remaining])
+                if not count:
                     return
-                self.wfile.write(block)
-                remaining -= len(block)
+                self.wfile.write(buffer[:count])
+                remaining -= count

@@ -24,7 +24,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingRevision = 0,
     deferredTrash;
   const boundVideos = new WeakSet();
-  let playingItem;
+  let playingItem, resumeItem, recovering;
   const pendingRatings = new Map();
   const ratingButtons = [...$('feed-ratings').querySelectorAll('button')];
   const ratingTicket = (item) => item.url.split('/').at(-1);
@@ -278,6 +278,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     }
     activateVideo(item);
     playingItem = item;
+    resumeItem = undefined;
     video.muted = muted;
     video.poster = item.cover || '';
     seen.delete(item.id);
@@ -501,7 +502,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingChecks = false;
     feedStatus('');
     deferredTrash = undefined;
-    playingItem = undefined;
+    recovering?.abort();
+    playingItem = resumeItem = recovering = undefined;
     feedGeneration++;
     batchAbort?.abort();
     batchPending = undefined;
@@ -544,13 +546,22 @@ export function createVideoFeed({ $, request, formatError, message }) {
       }
     });
     media.addEventListener('error', () => {
-      if (active() && media.getAttribute('src')) feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+      if (!active() || !media.getAttribute('src')) return;
+      if (media.error?.code === MediaError.MEDIA_ERR_NETWORK) {
+        resumeItem = playingItem;
+        feedStatus('网络中断，恢复连接后继续播放。');
+      } else feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
     });
   }
   bindFeedVideo(video);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) buffer.clear();
-    else warmNext();
+    if (!document.hidden) return;
+    if (feed.open && !video.paused) {
+      resumeItem = playingItem;
+      video.pause();
+    }
+    stepAbort?.abort();
+    buffer.clear();
   });
   seek.oninput = () => {
     if (Number.isFinite(video.duration) && video.seekable.length)
@@ -579,5 +590,35 @@ export function createVideoFeed({ $, request, formatError, message }) {
     pendingRatings.clear();
     setRatingPermission('view');
   }
-  return { open: openFeed, lock };
+  async function resume() {
+    const item = playlist[current];
+    if (!feed.open || !item || document.hidden || recovering || busyFeed) return;
+    const generation = feedGeneration;
+    const controller = new AbortController();
+    recovering = controller;
+    const timeout = setTimeout(() => controller.abort(), FEED_LOAD_TIMEOUT_MS);
+    try {
+      const result = await reviewQueuedClip(item, controller.signal);
+      if (generation !== feedGeneration || item !== playlist[current] || !feed.open || document.hidden || busyFeed) return;
+      if (result === 'removed') return discardRatedVideo(item);
+      if (result !== 'ready') return feedStatus('连接暂时中断，请稍后重试。');
+      if (resumeItem === item && video.paused) {
+        resumeItem = undefined;
+        if (video.error?.code === MediaError.MEDIA_ERR_NETWORK) {
+          const position = video.currentTime;
+          video.load();
+          if (Number.isFinite(position)) video.currentTime = position;
+        }
+        const active = video;
+        void active.play().catch(() => {
+          if (active === video && generation === feedGeneration && active.paused) feedStatus('点一下播放');
+        });
+      }
+      warmNext();
+    } finally {
+      clearTimeout(timeout);
+      if (recovering === controller) recovering = undefined;
+    }
+  }
+  return { open: openFeed, lock, resume };
 }
