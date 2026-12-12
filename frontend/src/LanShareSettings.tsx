@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call, desktop } from "./api";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
-import type { Library } from "./types";
+import type { Library, Payload } from "./types";
 
 const ACCOUNT_PASSWORD_MIN = 4;
 const ACCOUNT_PASSWORD_MAX = 128;
@@ -139,7 +139,7 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
           <label className="grid gap-2">权限<select value={permission} onChange={event => setPermission(event.target.value as RatingPermission)}>
             {Object.entries(permissionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          {permission === "trash" && <p>打 0 分会把符合条件的视频移入桌面的垃圾库。</p>}
+          {permission === "trash" && <p>打 0 分后，切换视频时会把符合条件的视频移入桌面的垃圾库。</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={!canSave} onClick={() => void mutate(false)}>保存账号</Button>
             {editing && <Button type="button" variant="outline" onClick={() => {
@@ -201,11 +201,12 @@ function AccessLog({ onClose }: { onClose: () => void }) {
   </Modal>;
 }
 
-export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
+export function LanShareSettings({ libraries, share, request, pending, focusRequest = 0,
   launchOnStart, onLaunchOnStartChange, settingsPending }: {
   libraries: Library[];
   share?: LanShareStatus;
-  onChange: (value: LanShareStatus) => void;
+  request: (action: "lan_share_start" | "lan_share_stop" | "lan_share_status", payload?: Payload) => Promise<LanShareStatus>;
+  pending: boolean;
   focusRequest?: number;
   launchOnStart: boolean;
   onLaunchOnStartChange: (enabled: boolean) => void;
@@ -215,7 +216,6 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
   const [port, setPort] = useState("8080");
   const [https, setHttps] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const [manageAccounts, setManageAccounts] = useState(false);
   const [showAccessLog, setShowAccessLog] = useState(false);
@@ -231,6 +231,10 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
     const changed = new Set(share.changed_library_ids ?? []);
     const newlyChanged = [...changed].filter(id => !reportedChangedLibraries.current.has(id));
     reportedChangedLibraries.current = changed;
+    if (share.running) {
+      initialized.current = false;
+      return;
+    }
     if (initialized.current) {
       if (newlyChanged.length) {
         setSelected(current => current.filter(id => !newlyChanged.includes(id)));
@@ -243,34 +247,31 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
       : share.addresses.length === 1 ? share.addresses[0] : "");
     setPort(String(saved?.port ?? 8080));
     setHttps(saved?.https === true);
-    setSelected(share.running ? share.library_ids : (saved?.library_ids ?? []).filter(id => !share.changed_library_ids?.includes(id)));
+    setSelected((saved?.library_ids ?? []).filter(id => !share.changed_library_ids?.includes(id)));
   }, [share]);
   useEffect(() => {
     if (focusRequest) section.current?.scrollIntoView({ block: "nearest" });
   }, [focusRequest]);
   if (!desktop) return null;
   async function refreshAddresses() {
-    setPending(true);
     setNotice("");
     try {
-      const next = validatedLanStatus(await call<LanShareStatus>("lan_share_status"));
-      onChange(next);
+      const next = await request("lan_share_status");
       setAddress(current => next.addresses.includes(current) ? current :
         (next.addresses.length === 1 && !next.saved_config ? next.addresses[0] : ""));
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "无法读取局域网地址。");
-    } finally { setPending(false); }
+    }
   }
   async function change(enable: boolean) {
-    setPending(true); setNotice("");
+    if (pending || (enable && (!address || !validLibraryIds.length))) return;
+    setNotice("");
     try {
-      const updated = validatedLanStatus(await call<LanShareStatus>(enable ? "lan_share_start" : "lan_share_stop", enable
-        ? { address, port: Number(port), library_ids: validLibraryIds, ...(https ? { https } : {}) } : {}));
-      initialized.current = false;
-      onChange(updated);
+      await request(enable ? "lan_share_start" : "lan_share_stop", enable
+        ? { address, port: Number(port), library_ids: validLibraryIds, ...(https ? { https } : {}) } : {});
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "无法更新共享。");
-    } finally { setPending(false); }
+    }
   }
 
   return (
@@ -301,11 +302,11 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void change(true); }}>
           <div className="lan-network-fields">
-            <label>本机局域网地址<select required value={address} onChange={(event) => setAddress(event.target.value)}>
+            <label>本机局域网地址<select required disabled={pending} value={address} onChange={(event) => setAddress(event.target.value)}>
               <option value="">请选择</option>
               {share?.addresses.map((value) => <option key={value}>{value}</option>)}
             </select></label>
-            <label>端口<input type="number" value={port} min={1024} max={65535} required onChange={(event) => setPort(event.target.value)} /></label>
+            <label>端口<input type="number" disabled={pending} value={port} min={1024} max={65535} required onChange={(event) => setPort(event.target.value)} /></label>
             <Button type="button" variant="outline" disabled={pending} onClick={() => void refreshAddresses()}>刷新地址</Button>
           </div>
           {share && !share.addresses.length && <p>未发现局域网地址。连接 Wi-Fi 后可刷新。</p>}
@@ -316,7 +317,7 @@ export function LanShareSettings({ libraries, share, onChange, focusRequest = 0,
             <label htmlFor="lan-https">使用 HTTPS</label>
           </div>
           <p id="lan-https-help">{https ? "手机只需信任一次本机证书，不需要安装客户端。" : "HTTP 不加密账号和媒体，仅用于可信网络。"}</p>
-          <fieldset>
+          <fieldset disabled={pending}>
             <legend>选要共享的媒体库</legend>
             {savedLibraryMissing && <p>部分媒体库已移动或移除，需重新勾选要共享的库。</p>}
             {libraries.map((library) => <label key={library.id}><input type="checkbox" aria-label={"共享 " + library.name} checked={selected.includes(library.id)}

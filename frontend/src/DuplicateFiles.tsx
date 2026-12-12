@@ -220,7 +220,7 @@ function DuplicateGroupDialog({group, index, libraryNames, privateMode, reveal, 
         </Button>
       </div>}
       {message && <p role="status">{message}</p>}
-      {error && <p role="alert" className="duplicate-error">{error}</p>}
+      {error && <p role="alert" className="duplicate-error">{visiblePaths ? error : "操作失败，显示文件路径后可查看详情。"}</p>}
       {step === "confirm" && visiblePaths ? (
         <section className="duplicate-confirm" aria-label="确认回收文件">
           <h3>确认回收选中的 {marked.length} 份文件？</h3>
@@ -342,7 +342,7 @@ function DuplicateSkippedDialog({skips, libraryNames, privateMode, onIgnore, onC
         }}>{visiblePaths ? "隐藏文件路径" : "显示文件路径"}</Button>}
       </div>
       {error ? <div className="duplicate-actions">
-          <p role="alert" className="duplicate-error">{error}</p>
+          <p role="alert" className="duplicate-error">{visiblePaths ? error : "读取详情失败，请重试。"}</p>
           {!confirming && <Button size="sm" variant="outline" onClick={() => {
             setError("");
             setAttempt(value => value + 1);
@@ -464,6 +464,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
 
   useEffect(() => {
     setReveal(false);
+    setSelected(new Map());
     setPreview(null);
     setImage(null);
     setStage("review");
@@ -502,14 +503,16 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
       {privateMode && <div className="duplicate-actions">
         <Button size="sm" variant="outline" disabled={working} onClick={() => {
           setStage("review");
+          setSelected(new Map());
           setPreview(null);
           setImage(null);
           setReveal(value => !value);
         }}>{visiblePaths ? "隐藏文件路径和预览" : "显示文件路径和预览"}</Button>
+        {!!selected.size && <small>隐藏后将清空本批勾选。</small>}
       </div>}
       {loading && <p role="status">正在准备核对方案…</p>}
       {plan && plan.skipped > 0 && <p>有 {plan.skipped} 组未列入此方案。</p>}
-      {error && <p role="alert" className="duplicate-error">{error}</p>}
+      {error && <p role="alert" className="duplicate-error">{visiblePaths ? error : "无法读取批量方案，请重新生成。"}</p>}
       {result && <p role="status">已移入回收站 {result.recycled} 份，{result.failed} 份失败，{result.skipped} 组跳过。</p>}
       {!loading && !plan && <div className="duplicate-actions">
         <Button ref={regenerate} variant="outline" onClick={() => { resetPlan(); setOffsets([0]); setNonce(value => value + 1); }}>重新生成方案</Button>
@@ -532,7 +535,7 @@ function DuplicateBatchDialog({libraries, privateMode, onClose, apply}: {
           <h3 ref={confirmHeading} tabIndex={-1}>确认回收 {totalCopies} 份未勾选的文件？</h3>
           <p>收藏会改用保留的文件。清单中标为回收的副本会移入回收站，不是永久删除。</p>
         </section>}
-        <ul className="duplicate-copy-list duplicate-batch-list" aria-label="重复组">
+        <ul key={stage} className="duplicate-copy-list duplicate-batch-list" aria-label="重复组">
           {(stage === "confirm" ? marked : groups).map(({group,index}) => {
             const chosen = selected.get(group.id);
             const keptLibraries = new Set(group.copies.filter(copy => chosen?.has(copy.id))
@@ -651,6 +654,7 @@ export function DuplicateFiles({
   const [recycleMessage, setRecycleMessage] = useState("");
   const [reveal, setReveal] = useState(false);
   const revision = useRef(0);
+  const pollingRevision = useRef<number | null>(null);
   const commandBusy = useRef(false);
   const groupOpener = useRef<HTMLButtonElement | null>(null);
   const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -663,13 +667,19 @@ export function DuplicateFiles({
 
   useEffect(() => { setReveal(false); }, [privateMode]);
   const refresh = useCallback(async () => {
-    if (commandBusy.current) return;
     const seen = revision.current;
+    if (commandBusy.current || pollingRevision.current === seen) return;
+    pollingRevision.current = seen;
     try {
       const latest = await call<Snapshot>("duplicates_status");
-      if (seen === revision.current && !commandBusy.current) setReport(latest);
+      if (seen === revision.current && !commandBusy.current) {
+        setReport(latest);
+        setError("");
+      }
     } catch (cause) {
       if (seen === revision.current && !commandBusy.current) setError(String((cause as Error).message ?? cause));
+    } finally {
+      if (pollingRevision.current === seen) pollingRevision.current = null;
     }
   }, []);
   useEffect(() => {
@@ -798,7 +808,7 @@ export function DuplicateFiles({
           {total > 0 && active && <><span>{done} / {total}</span><progress aria-label="检查进度" max={total} value={done} /></>}
         </div>
       )}
-      {(error || report?.state === "failed") && <p role="alert" className="duplicate-error">{error || report?.error || "检查失败，请重试。"}</p>}
+      {(error || report?.state === "failed") && <p role="alert" className="duplicate-error">{visiblePaths ? error || report?.error || "检查失败，请重试。" : "检查失败，请重试。"}</p>}
       {recycleMessage && <p role="status">{recycleMessage}</p>}
       {report?.state === "completed" && (
         <div className="duplicate-results">

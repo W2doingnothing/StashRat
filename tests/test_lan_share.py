@@ -325,6 +325,23 @@ class LanShareTest(unittest.TestCase):
                 ticket = video['url'].split('/')[-1]
                 def rate(session, score, video_ticket=ticket, **kwargs):
                     return request('/api/rating',session,{'ticket':video_ticket,'score':score},**kwargs)[0]
+                # A removed rating identity must not become an unrated, visible video.
+                from unittest.mock import patch
+                with patch.object(catalog, 'describe_rating', side_effect=ValueError('removed')):
+                    self.assertEqual(request(video['url'],owner)[0],404)
+                    self.assertEqual(items(owner),[])
+                    self.assertEqual(items(owner, '/api/items?library=demo'),[])
+                    self.assertEqual(request('/api/rating',owner,{'ticket':ticket})[0],404)
+
+                # Account deletion while a slow page is being assembled also revokes its metadata.
+                share.save_rating_account({'username':'temp','permission':'view','password':'temp-password'})
+                temp = login('temp','temp-password')
+                def revoke(*args):
+                    share.delete_rating_account({'username':'temp'})
+                    return [access],1,0
+                with patch.object(catalog, 'page', side_effect=revoke):
+                    code,_,body = request('/api/items?library=demo',temp)
+                    self.assertEqual((code,body),(401,b''))
                 self.assertEqual(rate(guest,4),403)
                 self.assertEqual(rate(viewer,4),403)
                 self.assertEqual(rate(owner,True),400)

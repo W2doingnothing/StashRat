@@ -522,8 +522,9 @@ function Workspace() {
     [],
   );
   const [lanShare, setLanShare] = useState<LanShareStatus>();
-  const [lanQuickPending, setLanQuickPending] = useState(false);
-  const lanQuickBusy = useRef(false);
+  const [lanPending, setLanPending] = useState(false);
+  const lanBusy = useRef(false);
+  const lanRevision = useRef(0);
   const [lanHolding, setLanHolding] = useState(false);
   const lanHold = useRef<{ source: number | "Space"; x: number; y: number; timer: number } | null>(null);
   const suppressLanClick = useRef(false);
@@ -546,10 +547,11 @@ function Workspace() {
   const [lanSettingsFocus, setLanSettingsFocus] = useState(0);
   const viewingLanSettings = page === "settings" && settingsTab === "files";
   useEffect(() => {
-    if (!desktop) return;
+    if (!desktop || lanBusy.current) return;
+    const revision = lanRevision.current;
     let disposed = false;
     void call<LanShareStatus>("lan_share_status").then(validatedLanStatus).then((value) => {
-      if (!disposed) setLanShare(value);
+      if (!disposed && revision === lanRevision.current) setLanShare(value);
     }).catch(() => {});
     return () => { disposed = true; };
   }, [viewingLanSettings]);
@@ -558,30 +560,43 @@ function Workspace() {
     setSettingsTab("files");
     setLanSettingsFocus((value) => value + 1);
   }
+  async function requestLan(action: "lan_share_start" | "lan_share_quick_start" | "lan_share_stop" | "lan_share_status", payload: Payload = {}) {
+    if (lanBusy.current) throw Error("正在更新局域网共享，请稍候。");
+    lanBusy.current = true;
+    lanRevision.current += 1;
+    cancelLanHold(true);
+    setLanPending(true);
+    try {
+      const status = validatedLanStatus(await call<LanShareStatus>(action, payload));
+      setLanShare(status);
+      return status;
+    } catch (error) {
+      if (action !== "lan_share_status") {
+        try { setLanShare(validatedLanStatus(await call<LanShareStatus>("lan_share_status"))); } catch {}
+      }
+      throw error;
+    } finally {
+      lanBusy.current = false;
+      setLanPending(false);
+    }
+  }
   async function handleLanBrand(held = false) {
-    if (lanQuickBusy.current) return;
+    if (lanBusy.current) return;
     const stopping = held && !!lanShare?.running;
     if (!stopping && (lanShare?.running || !lanShare?.quick_start_ready)) {
       openLanSettings();
       return;
     }
-    lanQuickBusy.current = true;
-    setLanQuickPending(true);
     try {
-      const status = validatedLanStatus(await call<LanShareStatus>(stopping ? "lan_share_stop" : "lan_share_quick_start"));
-      setLanShare(status);
+      await requestLan(stopping ? "lan_share_stop" : "lan_share_quick_start");
       notify(stopping ? "局域网共享已关闭" : "局域网共享已开启");
     } catch (error) {
       notify(error instanceof Error ? error.message : stopping ? "无法快捷关闭局域网共享。" : "无法快捷开启局域网共享。");
-      try { setLanShare(validatedLanStatus(await call<LanShareStatus>("lan_share_status"))); } catch {}
       if (!stopping) openLanSettings();
-    } finally {
-      lanQuickBusy.current = false;
-      setLanQuickPending(false);
     }
   }
   function startLanHold(source: number | "Space", x = 0, y = 0) {
-    if (lanQuickBusy.current || lanHold.current) return;
+    if (lanBusy.current || lanHold.current) return;
     suppressLanClick.current = false;
     const timer = window.setTimeout(() => {
       cancelLanHold(true);
@@ -1453,10 +1468,10 @@ function Workspace() {
             {desktop ? <button type="button" className="lan-share-brand" aria-label={lanBrandLabel}
               title={`${lanBrandLabel}；长按${lanShare?.running ? "关闭" : "开启"}共享`}
               aria-description={`也可长按鼠标主键或空格键${lanShare?.running ? "关闭" : "开启"}共享`}
-              aria-pressed={!!lanShare?.running} aria-disabled={lanQuickPending} data-holding={lanHolding}
+              aria-pressed={!!lanShare?.running} aria-disabled={lanPending} data-holding={lanHolding}
               style={{ "--lan-hold-time": `${LAN_HOLD_MS}ms` } as CSSProperties}
               onPointerDown={(event) => {
-                if (event.button !== 0 || !event.isPrimary || lanQuickBusy.current) return;
+                if (event.button !== 0 || !event.isPrimary || lanBusy.current) return;
                 startLanHold(event.pointerId, event.clientX, event.clientY);
                 event.currentTarget.setPointerCapture(event.pointerId);
               }}
@@ -2346,7 +2361,7 @@ function Workspace() {
                 {settingsTab === "files" && (
                   <div className="settings-files-sections">
                     <div><LibraryPanel libraries={data.libraries} action={action} /></div>
-                    <LanShareSettings libraries={data.libraries} share={lanShare} onChange={setLanShare} focusRequest={lanSettingsFocus}
+                    <LanShareSettings libraries={data.libraries} share={lanShare} request={requestLan} pending={lanPending} focusRequest={lanSettingsFocus}
                       launchOnStart={data.settings.lan_share_on_start === true} settingsPending={transition}
                       onLaunchOnStartChange={(enabled) => void save({ lan_share_on_start: enabled })} />
                     {data.library_storage && <AutoFlattenSettings

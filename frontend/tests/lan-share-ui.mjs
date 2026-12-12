@@ -153,6 +153,11 @@ finally:
   const recent = page.locator("#grid");
   await recent.locator(".message-card").first().waitFor({timeout:4000});
   assert.equal(await recent.locator(".message-card").count(),3);
+  await page.setViewportSize({width:320,height:700});
+  const searchWidth=(await page.locator("#search").boundingBox()).width;
+  assert.ok(searchWidth>(await page.locator("#filters button").boundingBox()).width);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.setViewportSize({width:390,height:844});
   const post = recent.locator(".message-card").filter({hasText:"Two clips, one post"});
   assert.equal(await post.locator(".message-source").textContent(),"X · Test author");
   const previousMedia = post.getByRole("button",{name:"上一个媒体"});
@@ -186,8 +191,8 @@ finally:
   await page.locator("#viewer #media p").waitFor();
   assert.equal(await page.evaluate(() => window.failedPreview.hasAttribute("src")), false);
   assert.equal(await page.evaluate(() => window.failedPreview.controls), false);
-  await page.getByRole("button",{name:"关闭预览"}).tap();
-  await recentVideo.tap();
+  await page.locator("#media").getByRole("button",{name:"重新加载",exact:true}).tap();
+  assert.equal(await page.locator("#media p").count(),0);
   await page.waitForFunction(() => document.querySelector("#media video")?.currentTime > 0);
   assert.ok(await page.locator("#media video").evaluate(el=>el.controls));
   await page.getByRole("button",{name:"关闭预览"}).tap();

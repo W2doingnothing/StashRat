@@ -34,7 +34,17 @@ try {
       });
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
+      if (action === "lan_share_status" && window.stallStatus) {
+        const previous = status();
+        window.stallStatus = false;
+        await new Promise(resolve => { window.releaseStatus = resolve; });
+        return ok(previous);
+      }
       if (action === "lan_share_start") {
+        if (window.stallStart) {
+          window.stallStart = false;
+          await new Promise(resolve => { window.releaseStart = resolve; });
+        }
         window.lanCalls.push(p); running = true; canStart = true;
         saved = {address:p.address, port:p.port, library_ids:p.library_ids, https:p.https};
       }
@@ -54,10 +64,16 @@ try {
   await page.getByRole("button", { name: "局域网共享已开启，查看设置" }).waitFor();
   assert.equal(await icon.getAttribute("aria-pressed"),"true");
   assert.equal(await icon.evaluate(el=>getComputedStyle(el).boxShadow !== "none"),true);
+  await page.evaluate(() => { window.stallStatus = true; });
   await icon.click();
+  await page.waitForFunction(() => !!window.releaseStatus);
   await page.getByRole("button", { name: "停止共享", exact: true }).click();
   await page.getByRole("button", { name: "快捷开启局域网共享" }).waitFor();
-  assert.equal(await icon.getAttribute("aria-pressed"),"false");
+  await page.evaluate(async () => {
+    window.releaseStatus();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await icon.getAttribute("aria-pressed"),"false", "a delayed status must not undo a successful stop");
   await page.locator(".settings-tabs").getByRole("button", { name: "媒体库与文件", exact: true }).click();
   await page.getByText("网页端必须用单独创建的账号登录。", {exact:true}).waitFor();
   const panel = page.getByRole("region",{name:"局域网共享"});
@@ -73,7 +89,13 @@ try {
   assert.ok(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth));
   await page.setViewportSize({width:1280,height:720});
   assert.equal(await start.isEnabled(),true);
+  await page.evaluate(() => { window.stallStart = true; });
   await start.click();
+  await page.waitForFunction(() => !!window.releaseStart);
+  assert.equal(await icon.getAttribute("aria-disabled"), "true");
+  assert.ok(await page.getByLabel("端口").isDisabled());
+  assert.ok(await page.getByRole("checkbox",{name:"共享 合成测试库"}).isDisabled());
+  await page.evaluate(() => window.releaseStart());
   await page.getByRole("button", { name: "停止共享", exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.lanCalls), ["quick", {
     address:"192.168.1.20", port:8766, library_ids:["fixture"],

@@ -37,6 +37,9 @@
 .duplicate-skips { justify-self: start; }
 .duplicate-copy-list .duplicate-skipped-item { gap: var(--space-2); overflow-wrap: anywhere; }
 .duplicate-error { color: var(--danger-text); }
+.modal:has(.duplicate-dialog-body) .dialog-header h2,
+.duplicate-dialog-body, .duplicate-files { overflow-wrap: anywhere; }
+.modal:has(.duplicate-dialog-body) .dialog-header .icon-btn { flex-shrink: 0; }
 .modal:has(.duplicate-dialog-body) {
   --duplicate-dialog-width: 780px;
   --duplicate-thumbnail-width: 96px;
@@ -85,7 +88,7 @@
 }
 .duplicate-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .duplicate-thumbnail:has(img) svg { position: relative; color: var(--on-accent); background: var(--accent); border-radius: 50%; }
-.duplicate-inline-preview { display: grid; gap: var(--space-2); }
+.duplicate-inline-preview { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .duplicate-inline-preview > button { justify-self: end; }
 .duplicate-inline-preview video, .duplicate-inline-preview img {
   display: block;

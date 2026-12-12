@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
+import hashlib
+import os
 from pathlib import Path
 import random
 import tempfile
@@ -141,6 +143,74 @@ class VideoRatingsTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         self.assertEqual([item['id'] for item in groups.telegram_card('one',content)['telegram_items']], [entry])
 
+    def test_replaced_local_video_is_never_moved(self):
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        entry, location, path = self.local_video('replaced', None)
+        path.write_bytes(b'unrelated')
+        rating.set_score('one', None, entry, location, 0)
+        self.assertEqual(path.read_bytes(), b'unrelated')
+        self.assertTrue(rating.status()['items'][0]['shared'])
+
+    def test_replaced_download_with_same_size_is_not_moved(self):
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        job, path, _ = self.video()
+        self.store.set_state(job, 'completed', bytes=path.stat().st_size,
+                             sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        path.write_bytes(b'x' * path.stat().st_size)
+        with self.assertRaises(ValueError):
+            rating.set_score('one', job, None, None, 0)
+        self.assertTrue(path.is_file())
+        self.assertEqual(rating.status()['items'], [])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows path comparison')
+    def test_duplicate_link_target_kept_across_path_case_changes(self):
+        from local_video.local_collection import file_signature
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        job, path, _ = self.video()
+        other, alias, _ = self.video(item='2')
+        links = self.store.duplicate_links
+        with links.before_recycling('x', other, alias, self.lib, file_signature(alias),
+                                    Path(str(path).upper()), self.lib, file_signature(path)):
+            alias.unlink()
+        rating.set_score('one', job, None, None, 0)
+        self.assertTrue(rating.status()['items'][0]['shared'])
+        self.assertEqual(links.resolve('x', other, alias).read_bytes(), b'synthetic-video')
+
+    def test_restart_rolls_back_interruption_before_move(self):
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        job, path, _ = self.video()
+        rating.set_score('one', job, None, None, 4)
+        with patch('local_video.video_ratings._move', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                rating.set_score('one', job, None, None, 0)
+        with self.assertRaises(ValueError):
+            rating.set_score('one', job, None, None, 0)
+        rating.cleanup()
+        self.assertTrue(path.is_file())
+        self.assertEqual(rating.describe('one', job, None, None)['rating'], 4)
+        self.assertEqual(rating.set_score('one', job, None, None, 0)['rating'], 0)
+        self.assertFalse(path.exists())
+
+    def test_restart_keeps_both_files_if_restore_destination_is_occupied(self):
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        job, path, _ = self.video()
+        identifier = rating.set_score('one', job, None, None, 0)['trash_id']
+        with patch('local_video.video_ratings._move', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                rating.restore(identifier)
+        path.write_bytes(b'unrelated')
+        rating.cleanup()
+        self.assertEqual(rating.status()['items'][0]['id'], identifier)
+        with self.assertRaises(ValueError):
+            rating.restore(identifier)
+        self.assertEqual(path.read_bytes(), b'unrelated')
+        self.assertEqual(next(self.garbage.iterdir()).read_bytes(), b'synthetic-video')
+
     def test_shared_local_video_keeps_physical_other_reference(self):
         rating = self.store.video_ratings
         rating.configure(self.garbage)
@@ -221,6 +291,29 @@ class VideoRatingsTests(unittest.TestCase):
             recycle.assert_not_called()
         self.assertEqual(dest.read_bytes(),b'changed content')
         self.assertEqual(len(rating.status()['items']),1)
+
+    def test_zero_does_not_probe_unrelated_local_files(self):
+        from local_video.services import duplicates
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        entry,location,path = self.local_video('selected', None)
+        others = [self.local_video('other'+str(n), None)[2] for n in range(8)]
+        with patch.object(duplicates, '_location', wraps=duplicates._location) as probe:
+            rating.set_score('one',None,entry,location,0)
+        self.assertEqual(probe.call_count, 1)
+        self.assertFalse(path.exists())
+        self.assertTrue(all(other.is_file() for other in others))
+
+    def test_revocation_during_verification_keeps_original(self):
+        rating = self.store.video_ratings
+        rating.configure(self.garbage)
+        job,path,_ = self.video()
+        approvals = iter([True, False])
+        with self.assertRaises(PermissionError):
+            rating.set_score('one',job,None,None,0,authorize=lambda:next(approvals))
+        self.assertTrue(path.is_file())
+        self.assertIsNone(rating.describe('one',job,None,None)['rating'])
+        self.assertEqual(rating.status()['items'],[])
 
     def test_revoked_web_permission_does_not_write_or_move(self):
         rating = self.store.video_ratings

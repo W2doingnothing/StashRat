@@ -138,6 +138,36 @@ try {
   await page.locator("#guest-home").waitFor();
   assert.equal(await page.locator("#overview").isVisible(),false);
   assert.equal(await page.locator("#gallery").isVisible(),false);
+  // No stale metadata or sound preference should survive an account change.
+  await page.locator("#guest-open-feed").tap();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").hasAttribute("src"));
+  await guestMute.tap();
+  await page.locator("#feed-close").tap();
+  await page.locator("#logout").tap();
+  await page.locator("#gate").waitFor();
+  assert.equal(await page.locator("#feed-title").textContent(),"");
+  assert.equal(await page.locator("#feed-video").getAttribute("src"),null);
+  catalog.clear();
+  await page.locator("#username").fill("restricted");
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#feed-notice").filter({hasText:"没有可播放的视频"}).waitFor();
+  assert.equal(await guestMute.getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator("#notice").textContent(),"");
+  await page.locator("#feed-close").tap();
+  await page.locator("#logout").tap();
+  await page.locator("#gate").waitFor();
+  await page.route(origin+"/api/logout",route=>route.abort());
+  await page.locator("#username").fill("reader");
+  await page.locator("#password").fill("fixture-pass");
+  await page.locator("#login button").tap();
+  await page.locator("#overview").waitFor();
+  await page.locator("#logout").tap();
+  await page.locator("#gate").waitFor();
+  assert.equal(await page.locator("#libraries").textContent(),"");
+  await page.reload();
+  await page.locator("#gate").waitFor();
+  assert.equal(await page.locator("#overview").isVisible(),false);
   console.log("LAN account permissions, persisted scores, stale queue exclusion and restricted clean feed passed");
 } finally {
   await browser.close();
