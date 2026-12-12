@@ -29,7 +29,10 @@ export function useMasonry(
     root.classList.add("masonry-ready");
     let frame = 0,
       disposed = false;
-    const layout = () => {
+    const rowPx = parseFloat(getComputedStyle(root).gridAutoRows);
+    const gapPx = parseFloat(getComputedStyle(root).columnGap);
+    const dirty = new Set<HTMLElement>();
+    const layout = (targets: HTMLElement[]) => {
       if (disposed) return;
       const anchor =
         window.scrollY > 0
@@ -39,10 +42,10 @@ export function useMasonry(
             })
           : null;
       const before = anchor?.getBoundingClientRect().top;
-      const spans = cards.map((c) =>
-        Math.ceil((c.getBoundingClientRect().height + 20) / 8),
+      const spans = targets.map((c) =>
+        Math.ceil((c.getBoundingClientRect().height + gapPx) / rowPx),
       );
-      cards.forEach((c, i) => {
+      targets.forEach((c, i) => {
         const value = `span ${spans[i]}`;
         if (c.style.gridRowEnd !== value) c.style.gridRowEnd = value;
       });
@@ -51,13 +54,23 @@ export function useMasonry(
         if (Math.abs(delta) > 1) window.scrollBy(0, delta);
       }
     };
-    layout();
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(layout);
+    // Existing spans survive appends. Observe card dimensions only, never the
+    // grid height which is itself changed by writing spans.
+    layout(cards.filter(card => !card.style.gridRowEnd));
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize?.[0]?.blockSize;
+        const card = entry.target as HTMLElement;
+        if (!height || card.style.gridRowEnd !== `span ${Math.ceil((height + gapPx) / rowPx)}`) dirty.add(card);
+      }
+      if (!dirty.size || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layout([...dirty]);
+        dirty.clear();
+      });
     });
-    observer.observe(root);
-    cards.forEach((c) => observer.observe(c));
+    cards.forEach((card) => observer.observe(card, {box: "border-box"}));
     return () => {
       disposed = true;
       observer.disconnect();

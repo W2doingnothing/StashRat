@@ -142,6 +142,20 @@ try {
   assert.ok(await page.evaluate(() => window.scrollY > 300), "second append stays down the list");
   assert.equal(await localGrid.locator(".local-card").count(), 62);
 
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const savedCard = await page.evaluate(() => {
+    const card = [...document.querySelectorAll(".local-card")].find(c => c.getBoundingClientRect().bottom > 80);
+    return { key: card.dataset.cardKey, top: card.getBoundingClientRect().top };
+  });
+  await sidebar.getByRole("button", { name: "总览", exact: true }).click();
+  await localGrid.waitFor({state:"detached"});
+  await sidebar.getByRole("button", { name: "媒体库", exact: true }).click();
+  await page.getByRole("button", { name: "进入连续加载样本库" }).click();
+  await localFooter.getByText("已加载全部 · 62 项").waitFor();
+  await page.waitForFunction(({key,top}) => {
+    const card = [...document.querySelectorAll(".local-card")].find(c => c.dataset.cardKey === key);
+    return card && Math.abs(card.getBoundingClientRect().top - top) < 10;
+  }, savedCard);
   const offsets = await page.evaluate(() => window.x2ltContinuousFixture.history
     .filter(({ action, query }) => action === "local_library" && !query)
     .map(({ offset }) => offset));

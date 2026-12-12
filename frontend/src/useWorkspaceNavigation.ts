@@ -12,7 +12,22 @@ type CollectionRoute = {
   source?: Source | null;
   group?: "active" | "archive";
 };
+const HEADER_CLEARANCE_PX = 80;
+export type LibraryAnchor = { key: string; top: number; through: number; scroll: number };
+
+function libraryAnchor(): LibraryAnchor | undefined {
+  if (!window.scrollY) return;
+  const cards = document.querySelectorAll<HTMLElement>(".local-grid > [data-card-key]");
+  for (const card of cards) {
+    const { top, bottom } = card.getBoundingClientRect();
+    if (bottom > HEADER_CLEARANCE_PX && top < innerHeight) {
+      return { key: card.dataset.cardKey!, top, through: cards.length, scroll: window.scrollY };
+    }
+  }
+}
+
 type View = {
+  anchor?: LibraryAnchor;
   filter: Filter;
   query: string;
   offset: number;
@@ -75,6 +90,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
   const [untagged, setUntagged] = useState(false);
   const views = useRef<Record<string, View>>({});
   const sectionScope = useRef<Partial<Record<Page, string | null>>>({});
+  const pendingAnchor = useRef<LibraryAnchor | undefined>(undefined);
   const pendingScroll = useRef<number | null>(null);
   const lastDownloadPage = useRef<"downloads" | "telegram">("downloads");
   const [downloadsOpen, setDownloadsOpen] = useState(false);
@@ -92,6 +108,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
       offsets: { ...offsets },
       detail,
       detailIndex,
+      anchor: isCollection ? libraryAnchor() : undefined,
       scroll: window.scrollY,
       library,
     };
@@ -122,7 +139,8 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     setAdding(null);
     if (nextScope) setLibrary(nextScope);
     else if (view?.library) setLibrary(view.library);
-    pendingScroll.current = view?.scroll || 0;
+    pendingAnchor.current = view?.anchor;
+    pendingScroll.current = view?.anchor ? null : view?.scroll || 0;
   }
   function enterLibrary(
     id: string,
@@ -174,6 +192,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     }
   }
   function paginate(next: number) {
+    pendingAnchor.current = undefined;
     pendingScroll.current = 0;
     setSelected([]);
     setOffset(next);
@@ -235,7 +254,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     setLibrary,
     adding,
     setAdding,
-    pendingScroll,
+    pendingScroll, pendingAnchor,
     resourceKind,
     chooseResourceKind,
     toolOpen,
