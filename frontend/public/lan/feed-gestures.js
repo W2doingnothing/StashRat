@@ -25,7 +25,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   function toggleFeedPlayback() {
     if (player.video.paused) {
       player.feedStatus('');
-      void player.video.play().catch(() => {});
+      player.startVideo();
     } else player.video.pause();
   }
   function clearFeedTaps() {
@@ -36,6 +36,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   feedStage.onclick = (event) => {
     const now = performance.now();
     if (now < ignoreClickUntil || moving || player.busy || player.current < 0) return;
+    if (player.restoreSound()) {
+      clearFeedTaps();
+      return;
+    }
     // A browser-blocked start must consume the tap synchronously. A timer
     // used for double-tap seeking can lose the browser's activation grant.
     if (event.detail === 0 || (player.needsTap && player.video.paused)) {
@@ -214,7 +218,15 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     finger = null;
     delete feedStage.dataset.gesture;
     fingerFeedback.hidden = true;
-    if (cancelled || state.axis || Math.hypot(delta?.dx || 0, delta?.dy || 0) > TAP_SLOP_PX) {
+    const tap = !cancelled && !state.axis && Math.hypot(delta.dx, delta.dy) <= TAP_SLOP_PX;
+    // Touch browsers may omit click after a captured pointer. Consume the
+    // activation on release, and ignore the synthetic click if one follows.
+    if (tap && !moving && !player.busy && player.restoreSound()) {
+      clearFeedTaps();
+      ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
+      return;
+    }
+    if (!tap) {
       clearFeedTaps();
       ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
     }
@@ -239,6 +251,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   }
   feedStage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' || !e.isPrimary || moving || player.busy || finger) return;
+    ignoreClickUntil = 0;
     finger = {
       id: e.pointerId,
       x: e.clientX,

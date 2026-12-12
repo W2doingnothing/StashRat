@@ -17,7 +17,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     current = -1,
     busyFeed = false,
     feedGeneration = 0,
-    muted = true;
+    preferMuted = true;
+  let playAttempt = 0;
   let batchPending, batchAbort, stepAbort;
   let ratingPermission = 'view',
     ratingChecks = false,
@@ -47,6 +48,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     feedStage,
     seek,
     player: {
+      restoreSound,
+      startVideo,
       get needsTap() {
         return needsTap;
       },
@@ -196,12 +199,58 @@ export function createVideoFeed({ $, request, formatError, message }) {
     }
   }
 
+  // Only explicit user actions change the session preference. The element can
+  // temporarily be muted when the browser rejects audible autoplay.
+  function soundBlocked() {
+    return !preferMuted && video.muted;
+  }
+
+  function restoreSound() {
+    if (!soundBlocked()) return false;
+    ++playAttempt;
+    video.muted = false;
+    if (video.paused) startVideo();
+    else syncVideo();
+    return true;
+  }
+
+  function startVideo() {
+    const active = video;
+    const attempt = ++playAttempt;
+    const currentAttempt = () => attempt === playAttempt && video === active && feed.open && !document.hidden;
+    active.muted = preferMuted;
+    active.play()
+      .catch((error) => {
+        if (!currentAttempt()) return;
+        if (error.name === 'NotAllowedError' && !active.muted) {
+          active.muted = true;
+          syncVideo();
+          return active.play();
+        }
+        if (error.name === 'AbortError' && active.paused && !active.error) return active.play();
+        throw error;
+      })
+      .then(() => {
+        if (currentAttempt()) warmNext();
+      })
+      .catch((error) => {
+        if (!currentAttempt() || !active.paused) return;
+        if (error.name === 'NotAllowedError' || error.name === 'AbortError') {
+          needsTap = true;
+          feedStatus('点一下播放');
+          warmNext();
+        }
+      });
+    syncVideo();
+  }
+
   function syncVideo() {
+    const muted = video.muted;
     $('feed-mute').textContent = muted ? '取消静音' : '静音';
     $('feed-mute').setAttribute('aria-pressed', String(muted));
     updateControls();
     feedStage.disabled = current === -1;
-    feedStage.setAttribute('aria-label', video.paused ? '播放视频' : '暂停视频');
+    feedStage.setAttribute('aria-label', soundBlocked() ? '恢复声音' : video.paused ? '播放视频' : '暂停视频');
     seek.disabled = !Number.isFinite(video.duration) || video.duration <= 0 || !video.seekable.length;
     if (!gestures.seeking)
       seek.value = seek.disabled ? '0' : String(Math.round((video.currentTime / video.duration) * seek.max));
@@ -291,35 +340,11 @@ export function createVideoFeed({ $, request, formatError, message }) {
     needsTap = retryUsed = false;
     activateVideo(item);
     playingItem = item;
-    video.muted = muted;
     video.poster = item.cover || '';
     seen.delete(item.id);
     seen.add(item.id);
     if (seen.size > FEED_RECENT_LIMIT) seen.delete(seen.values().next().value);
-    const active = video;
-    const stillActive = () => valid() && video === active && !document.hidden;
-    active.play().catch((error) => {
-        if (!stillActive()) return;
-        if (error.name === 'NotAllowedError' && !active.muted) {
-          active.muted = muted = true;
-          syncVideo();
-          return active.play();
-        }
-        if (error.name === 'AbortError' && active.paused && !active.error) return active.play();
-        throw error;
-      })
-      .then(() => {
-        if (valid() && video === active) warmNext();
-      })
-      .catch((e) => {
-        if (!stillActive() || !active.paused) return;
-        if (e.name === 'NotAllowedError' || e.name === 'AbortError') {
-          needsTap = true;
-          feedStatus('点一下播放');
-          warmNext();
-        }
-      });
-    syncVideo();
+    startVideo();
     if (playlist.length - current - 1 < FEED_LOOKAHEAD) void fillFeed();
   }
   async function fetchBatch(exclude, signal) {
@@ -509,6 +534,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
   }
   $('feed-clean-toggle').onclick = () => setCleanFeed(!feed.classList.contains('clean'));
   function resetFeed() {
+    ++playAttempt;
+    needsTap = false;
     playlist = [];
     current = -1;
     seen.clear();
@@ -529,6 +556,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     $('feed-title').textContent = '';
     video.removeAttribute('poster');
     releaseVideo(video);
+    video.muted = preferMuted;
   }
   feed.addEventListener('close', () => {
     if (!feed.open) resetFeed();
@@ -536,8 +564,11 @@ export function createVideoFeed({ $, request, formatError, message }) {
   $('feed-prev').onclick = () => stepFeed(-1);
   $('feed-next').onclick = () => stepFeed(1);
   $('feed-mute').onclick = () => {
-    muted = !muted;
-    video.muted = muted;
+    gestures.clearTaps();
+    if (restoreSound()) return;
+    ++playAttempt;
+    preferMuted = !video.muted;
+    video.muted = preferMuted;
     syncVideo();
   };
   function bindFeedVideo(media) {
@@ -606,7 +637,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     if (feed.open) feed.close();
     resetFeed();
     guestMode = false;
-    muted = true;
+    preferMuted = true;
     video.muted = true;
     pendingRatings.clear();
     setRatingPermission('view');
@@ -631,13 +662,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
           video.load();
           if (Number.isFinite(position)) video.currentTime = position;
         }
-        const active = video;
-        void active.play().catch(() => {
-          if (active === video && generation === feedGeneration && active.paused) {
-            needsTap = true;
-            feedStatus('点一下播放');
-          }
-        });
+        startVideo();
       }
       warmNext();
     } finally {
