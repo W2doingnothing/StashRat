@@ -754,6 +754,19 @@ class DuplicateScanTests(unittest.TestCase):
             self.assertEqual(self.wait()['groups'], [])
             self.assertEqual(read.call_count, 3)
 
+    def test_pending_layout_skips_only_the_affected_library(self):
+        self.add_x('one', 'first', b'data')
+        self.add_x('one', 'second', b'data')
+        self.add_x('two', 'other', b'data')
+        for item in self.service._libraries.items:
+            if item['id'] == 'two':
+                item['auto_flatten_pending'] = True
+        self.call('start', {'library_ids': self.ids})
+        result = self.wait()
+        self.assertEqual(result['skipped'], {'migrating': 1})
+        self.assertEqual(result['hash_total'], 2)
+        self.assertEqual(len(result['groups']), 1)
+
     def test_migrating_library_is_not_hashed(self):
         self.add_x('one', 'first', b'data')
         self.add_x('two', 'other', b'data')

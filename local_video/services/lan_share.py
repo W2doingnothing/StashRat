@@ -39,8 +39,13 @@ MEDIA_TYPES = {**VIDEO_TYPES, '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web' / 'lan'
 if not WEB_ROOT.is_dir():
     WEB_ROOT = Path(__file__).resolve().parents[2] / 'frontend' / 'public' / 'lan'
-CORE_ASSETS = {'/': ('index.html', 'text/html'), '/share.css': ('share.css', 'text/css'),
-               '/share.js': ('share.js', 'text/javascript')}
+CORE_ASSETS = {
+    '/': ('index.html', 'text/html'),
+    '/share.css': ('share.css', 'text/css'),
+    **{f'/{name}': (name, 'text/javascript') for name in (
+        'share.js', 'comic-reader.js', 'video-feed.js', 'feed-buffer.js', 'feed-gestures.js',
+    )},
+}
 HOME_SCREEN_ASSETS = {
     '/install.js': ('install.js', 'text/javascript'),
     '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'),

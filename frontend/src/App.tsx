@@ -1,89 +1,42 @@
 import { useSettingsDrafts } from "./settingsDrafts";
-import { useThumbnail } from "./useThumbnail";
-import { DownloadQueue, QueueSelectButton, DownloadSourcePanel, TaskStatus } from "./DownloadQueue";
+import { DownloadQueue, QueueSelectButton, DownloadSourcePanel } from "./DownloadQueue";
 import "./studio.css";
-import { useMasonry } from "./Masonry";
-import { DownloadDialog, type DownloadMode } from "./DownloadDialog";
+import { DownloadDialog } from "./DownloadDialog";
 import { TelegramDownloads } from "./TelegramDownloads";
 import { TelegramAccountSettings } from "./TelegramAccountSettings";
 import { AutomationSettings, DesktopSettings } from "./AutomationSettings";
 import { XAccounts } from "./XAccounts";
 import { XLikesStatus } from "./XLikesStatus";
-import { MediaStack, useStackPreviewReady } from "./MediaStack";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
-import { LibraryCard } from "./LibraryCard";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
-import { LanShareSettings, validatedLanStatus, type LanShareStatus } from "./LanShareSettings";
+import { LanShareSettings } from "./LanShareSettings";
 import { RandomVideoPicker } from "./RandomVideoPicker";
 import { TRASH_CARD_ID, useVideoTrash, VideoTrash, VideoTrashSettings } from "./VideoTrash";
-import {
-  ContentMenu,
-  ContentContextMenu,
-  RemovalDialog,
-  FiltersPanel,
-  type ContextTarget,
-} from "./Removal";
-import { ContentIdentity } from "./ContentIdentity";
-import { contentPresentation } from "./contentPresentation";
-import { useState, useEffect, useRef, useCallback, type CSSProperties } from "react";
+import { ContentContextMenu, RemovalDialog, FiltersPanel, type ContextTarget } from "./Removal";
+import { useState, useEffect, useCallback } from "react";
 import {
   ArrowDownToLine,
-  LayoutDashboard,
   Layers,
   FolderOpen,
-  Settings as SettingsIcon,
-  Sun,
-  Moon,
-  Plus,
   Search,
-  ChevronLeft,
   ChevronRight,
-  ArrowUpRight,
   Play,
   Pause,
-  Check,
   CheckCheck,
   X,
   EyeOff,
   Undo2,
-  Image,
-  Film,
   RefreshCw,
-  HardDrive,
   ScanSearch,
   ShieldCheck,
-  Clock,
-  Download,
   CheckCircle2,
-  Info,
-  ExternalLink,
 } from "lucide-react";
-import type {
-  Snapshot,
-  Media,
-  Tweet,
-  Filter,
-  Payload,
-  Event,
-  Operation,
-  Author,
-  AuthorPreference,
-  Library,
-  Source,
-} from "./types";
-import { call, desktop, demoProgress } from "./api";
+import type { Tweet, Filter, Payload, AuthorPreference, Library } from "./types";
+import { call, desktop } from "./api";
 import { applyTheme } from "./theme";
 import { appIconUrl, applyAppIcon, resolveAppIcon } from "./app-icons";
-import { reconcileProgress, type Progress } from "./progress";
-import {
-  RevealIcon,
-  PrivacyProvider,
-  PrivacyPanel,
-  PrivateText,
-  usePrivateReveal,
-} from "./Privacy";
-import { art } from "./art";
+import { PrivacyProvider, PrivacyPanel } from "./Privacy";
 import {
   ThemePanel,
   LibraryPanel,
@@ -92,21 +45,19 @@ import {
   type Action,
 } from "./Preferences";
 import { Button } from "./components/ui/button";
-import { Modal } from "./components/ui/dialog";
 import { ScrollNavigation } from "./ScrollNavigation";
 import { Authors } from "./Authors";
-import { ResourceBrowser, type ResourceKind } from "./ResourceBrowser";
-import { PlaybackProvider, usePlayback } from "./Playback";
-import { useBackNavigation } from "./BackNavigation";
-import { ContinuousFooter, useAppendScroll } from "./ContinuousPages";
-import {
-  Collections,
-  Tags,
-  TagFilters,
-  Avatar,
-  OperationStatus,
-  LibraryCover,
-} from "./Collections";
+import { ResourceBrowser } from "./ResourceBrowser";
+import { PlaybackProvider } from "./Playback";
+import { ContinuousFooter } from "./ContinuousPages";
+import { Collections, TagFilters, OperationStatus, LibraryCover } from "./Collections";
+
+import { useWorkspaceData } from "./useWorkspaceData";
+import type { Page } from "./useWorkspaceNavigation";
+import { useLanShare } from "./useLanShare";
+import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import { TweetCard } from "./TweetCard";
+import { TweetDetail } from "./TweetDetail";
 
 const settingsGroups = [
   ["general", "通用与外观"],
@@ -116,21 +67,9 @@ const settingsGroups = [
   ["files", "媒体库与文件"],
 ] as const;
 type SettingsGroup = (typeof settingsGroups)[number][0];
-type Page =
-  "overview" | "downloads" | "telegram" | "archive" | "organize" | "settings" | "video-trash";
 const taskPageSize = 50;
-const LAN_HOLD_MS = 600;
-const LAN_HOLD_MOVE_TOLERANCE_PX = 10;
-const emptyTasks: Tweet[] = [];
-type TaskFeed = {
-  scope: string;
-  tasks: Tweet[];
-  firstIds: string;
-  next: number;
-  total: number;
-  loading: boolean;
-  error: string;
-};
+const TOAST_TIMEOUT_MS = 5500;
+const SPEED_FRESHNESS_MS = 2000;
 const titles: Record<Page, string> = {
   overview: "总览",
   downloads: "推特下载",
@@ -140,257 +79,36 @@ const titles: Record<Page, string> = {
   settings: "偏好设置",
   "video-trash": "垃圾库",
 };
-const labels: Record<string, string> = {
-  pending: "等待下载",
-  downloading: "下载中",
-  paused: "已暂停",
-  failed: "失败可重试",
-  completed: "已保存",
-};
-function groups(media: Media[]) {
-  const map = new Map<string, Media[]>();
-  media.forEach((m) => {
-    const key = m.media_type + ":" + m.media_id;
-    map.set(key, [...(map.get(key) || []), m]);
-  });
-  return [...map.values()].sort(
-    (a, b) => Number(a[0].media_id) - Number(b[0].media_id),
-  );
-}
-const representative = (rows: Media[]) =>
-  rows.find((m) => m.state === "downloading") ||
-  rows.find((m) => m.state !== "completed") ||
-  rows[0];
-function Thumbnail({
-  media,
-  tweet,
-  index,
-  progress,
-  onClick,
-  detail = false,
-  compact = false,
-  onSwipe,
-}: {
-  media: Media;
-  tweet: Tweet;
-  index: number;
-  progress?: Progress;
-  onClick: () => void;
-  detail?: boolean;
-  compact?: boolean;
-  onSwipe?: (delta: number) => void;
-}) {
-  const { hidden, reveal } = usePrivateReveal(String(media.id));
-  const stackReady = useStackPreviewReady();
-  const [visible, setVisible] = useState(false);
-  const { image, failed, onError } = useThumbnail("x", media.id, {
-    available: desktop, visible, version: media.state === "completed" ? "saved" : "remote",
-  });
-  const [dimensions, setDimensions] = useState<[number, number] | null>(null);
-  useEffect(() => setDimensions(null), [media.id]);
-  const [previewWidth, previewHeight] = dimensions || [
-    media.width,
-    media.height,
-  ];
-  const element = useRef<HTMLButtonElement>(null);
-  const startX = useRef(0),
-    swiped = useRef(false);
-  useEffect(() => {
-    if (!desktop || !element.current) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => setVisible(entries[0].isIntersecting),
-      { rootMargin: "100px" },
-    );
-    observer.observe(element.current);
-    return () => observer.disconnect();
-  }, [media.id]);
-  useEffect(() => { if (failed) stackReady?.(); }, [failed, stackReady]);
-  const percent =
-    media.state === "completed"
-      ? 100
-      : progress?.total
-        ? Math.min(100, (100 * progress.done) / progress.total)
-        : desktop
-          ? 0
-          : demoProgress(media);
-  const state =
-    media.state === "downloading" && progress && !progress.total
-      ? "下载中"
-      : labels[media.state];
-  const determinate = !!progress?.total || (!desktop && percent > 0);
-  const mediaAction = hidden ? "显示" :
-    desktop && media.media_type === "video" && media.state === "completed" ? "播放" : "预览";
-  return (
-    <button
-      ref={element}
-      style={
-        !detail && !stackReady
-          ? {
-              aspectRatio:
-                previewWidth > 0 && previewHeight > 0
-                  ? `${previewWidth} / ${previewHeight}`
-                  : "16 / 9",
-              width: `min(100%, ${(compact ? 280 : 420) * (previewWidth > 0 && previewHeight > 0 ? previewWidth / previewHeight : 16 / 9)}px)`,
-            }
-          : undefined
-      }
-      className={
-        "media-tile " +
-        (media.state !== "completed" && !detail ? "unfinished " : "") +
-        (detail ? "detail-tile" : "")
-      }
-      onPointerDown={(e) => {
-        startX.current = e.clientX;
-        swiped.current = false;
-      }}
-      onPointerUp={(e) => {
-        const delta = e.clientX - startX.current;
-        if (Math.abs(delta) > 30 && onSwipe) {
-          swiped.current = true;
-          onSwipe(delta > 0 ? -1 : 1);
-        }
-      }}
-      onClick={() => {
-        if (hidden) {
-          reveal();
-          return;
-        }
-        if (!swiped.current) onClick();
-      }}
-      title={hidden ? "显示预览" : undefined}
-      aria-label={`${mediaAction}第 ${index + 1} 个媒体`}
-    >
-      {image || !desktop ? (
-        <img
-          draggable={false}
-          onLoad={(e) => {
-            stackReady?.(e.currentTarget);
-            if (
-              !stackReady &&
-              desktop &&
-              image &&
-              e.currentTarget.naturalWidth &&
-              e.currentTarget.naturalHeight
-            )
-              setDimensions([
-                e.currentTarget.naturalWidth,
-                e.currentTarget.naturalHeight,
-              ]);
-          }}
-          onError={stackReady ? () => {
-            onError();
-            stackReady();
-          } : undefined}
-          src={image || art(tweet.demoColor || "gold", index)}
-          alt={hidden ? "已模糊的媒体" : `${tweet.author}的媒体 ${index + 1}`}
-          className={hidden ? "privacy-blurred" : ""}
-        />
-      ) : (
-        <div className="no-preview">
-          <Image size={26} />
-          <span>暂无预览</span>
-        </div>
-      )}
-      {hidden && (
-        <>
-          <span className="privacy-shield" />
-          <RevealIcon />
-        </>
-      )}
-      <span className="media-type">
-        {media.media_type === "video" ? (
-          <Film size={12} />
-        ) : (
-          <Image size={12} />
-        )}{" "}
-        {media.extension.toUpperCase()}
-      </span>
-      {media.state === "completed" ? (
-        <span className="media-done">
-          <Check size={12} /> 已保存
-        </span>
-      ) : media.error === "超过单个媒体体积上限" ? (
-        <span className="media-done">超过体积上限</span>
-      ) : (
-        !detail && (
-          <div className="media-cover">
-            <div
-              className="media-progress-ring"
-              role="progressbar"
-              aria-label={state}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={determinate ? Math.floor(percent) : undefined}
-            >
-              <svg viewBox="0 0 64 64">
-                <circle cx="32" cy="32" r="27" />
-                <circle
-                  className={
-                    media.state === "downloading" && !determinate
-                      ? "indeterminate"
-                      : ""
-                  }
-                  cx="32"
-                  cy="32"
-                  r="27"
-                  strokeDasharray={`${determinate ? percent * 1.696 : media.state === "downloading" ? 55 : 0} 170`}
-                />
-              </svg>
-              <span>
-                {determinate ? (
-                  `${Math.floor(percent)}%`
-                ) : media.state === "downloading" ? (
-                  <Download size={18} />
-                ) : (
-                  <Clock size={18} />
-                )}
-              </span>
-            </div>
-            <small>{state}</small>
-          </div>
-        )
-      )}
-      <span className="media-size">
-        {media.bytes ? bytes(media.bytes) : ""}
-      </span>
-    </button>
-  );
-}
 export default function App() {
   return <PlaybackProvider><Workspace /></PlaybackProvider>;
 }
 
 function Workspace() {
-  const play = usePlayback();
-  const [data, setData] = useState<Snapshot | null>(null),
-    [page, setPage] = useState<Page>("overview"),
-    [filter, setFilter] = useState<Filter>("all"),
-    [telegramFailureRequest, setTelegramFailureRequest] = useState(0),
-    [query, setQuery] = useState(""),
-    [offset, setOffset] = useState(0),
-    [selected, setSelected] = useState<string[]>([]),
-    [offsets, setOffsets] = useState<Record<string, number>>({}),
-    [progress, setProgress] = useState<Record<number, Progress>>({}),
-    [detail, setDetail] = useState<Tweet | null>(null),
-    [detailIndex, setDetailIndex] = useState(0),
-    [adding, setAdding] = useState<DownloadMode>(null),
-    [library, setLibrary] = useState(""),
-    [settingsTab, setSettingsTab] = useState<SettingsGroup>("general"),
-    [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(
-      null,
-    ),
-    [loadError, setLoadError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [transition, setTransition] = useState(false);
+  const [telegramFailureRequest, setTelegramFailureRequest] = useState(0);
+  const [settingsTab, setSettingsTab] = useState<SettingsGroup>("general");
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(
+    null,
+  );
+  const [transition, setTransition] = useState(false);
+  const notify = useCallback(
+    (text: string, undo?: () => void) => setToast({ text, undo }),
+    [],
+  );
+  const {
+    navigation, data, tagsForTask, busy, loadError, progress, resetProgress,
+    operation, organizeProgress, setOrganizeProgress, refresh, refreshCurrent,
+    infiniteScroll, infiniteTasks, activeFeed, appendTasks, taskRows, contentList,
+    mixedCollection, mixedTasks, mixedTasksChanged, localChanged, localRevision,
+    setLocalRevision, localQueryKey, localCount, setLocalCount,
+  } = useWorkspaceData(notify);
+  const {
+    page, scope, collectionRoute, isCollection, authorView, sourceView, localView,
+    filter, setFilter, query, setQuery, offset, setOffset, paginate, tagFilters,
+    setTagFilters, untagged, setUntagged, selected, setSelected, detail, setDetail,
+    library, setLibrary, adding, setAdding, pendingScroll, resourceKind,
+    chooseResourceKind, toolOpen, setToolOpen, navigate, enterLibrary, changeCollection,
+  } = navigation;
   const settingsDrafts = useSettingsDrafts(data?.settings);
-  const progressRun = useRef<string | null>(null);
-  const dataRef = useRef(data);
-  dataRef.current = data;
-  const [scope, setScope] = useState<string | null>(null);
   const [localImport, setLocalImport] = useState<Library | null>(null);
   const [scanRunning, setScanRunning] = useState(false);
   const [localScan, setLocalScan] = useState<Library | null>(null);
@@ -398,420 +116,12 @@ function Workspace() {
   const videoTrash = useVideoTrash(desktop);
   const [telegramAccountReset, setTelegramAccountReset] = useState(0);
   const [lastRandomVideoLibraries, setLastRandomVideoLibraries] = useState<string[]>();
-  const [localRevision, setLocalRevision] = useState(0);
-  const [localCount, setLocalCount] = useState<{ key: string; total: number } | null>(null);
-  const [mixedPage, setMixedPage] = useState<{ key: string; tasks: Tweet[] }>();
   const [removeIds, setRemoveIds] = useState<string[] | null>(null);
   const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
     null,
   );
-  type CollectionRoute = {
-    mode: "tweets" | "authors" | "sources" | "local";
-    author: Author | null;
-    source?: Source | null;
-    group?: "active" | "archive";
-  };
-  const [collectionRoute, setCollectionRoute] = useState<CollectionRoute>({
-    mode: "tweets",
-    author: null,
-  });
-  const libraryRoutes = useRef<Record<string, CollectionRoute>>({});
-  const [resourceKind, setResourceKind] = useState<ResourceKind | null>(null);
-  const overviewRootScroll = useRef(0);
-  const resourceScroll = useRef<Partial<Record<ResourceKind, number>>>({});
-  function chooseResourceKind(kind: ResourceKind | null) {
-    if (resourceKind === null) overviewRootScroll.current = window.scrollY;
-    else resourceScroll.current[resourceKind] = window.scrollY;
-    setResourceKind(kind);
-    const y =
-      kind === null
-        ? overviewRootScroll.current
-        : resourceScroll.current[kind] || 0;
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => window.scrollTo(0, y)),
-    );
-  }
-  const [toolOpen, setToolOpen] = useState<"migration" | "duplicates" | null>(null);
   const [authorBusy, setAuthorBusy] = useState(false);
-  const isCollection = (page === "overview" || page === "archive") && !!scope;
-  const authorView =
-    isCollection &&
-    collectionRoute.mode === "authors" &&
-    !collectionRoute.author;
-  const sourceView =
-    isCollection &&
-    collectionRoute.mode === "sources" &&
-    !collectionRoute.source;
-  const localView = isCollection && collectionRoute.mode === "local";
-  const mixedCollection = desktop && !!data?.library_cards
-    && isCollection && collectionRoute.mode === "tweets";
-  const [tagFilters, setTagFilters] = useState<string[]>([]);
-  const [untagged, setUntagged] = useState(false);
-  const localQueryKey = JSON.stringify([scope, query, tagFilters, untagged]);
-  const mixedPageKey = JSON.stringify([localQueryKey, offset]);
-  const mixedTasks = mixedPage?.key === mixedPageKey ? mixedPage.tasks : emptyTasks;
-  const infiniteScroll = data?.settings.infinite_scroll === true;
-  const infiniteTasks = infiniteScroll && isCollection && !authorView && !sourceView && !localView && !mixedCollection;
-  const feedScope = JSON.stringify([
-    page, scope, filter, query, tagFilters, untagged,
-    collectionRoute.mode, collectionRoute.group, collectionRoute.author?.key, collectionRoute.source?.key,
-  ]);
-  const [feed, setFeed] = useState<TaskFeed | null>(null);
-  const activeFeed = infiniteTasks && feed?.scope === feedScope ? feed : null;
-  const taskRows = infiniteTasks ? activeFeed?.tasks || emptyTasks : data?.tasks || emptyTasks;
-  const feedRef = useRef<TaskFeed | null>(null);
-  const appendRequest = useRef(0);
-  const liveFeedScope = useRef("");
-  liveFeedScope.current = infiniteTasks ? feedScope : "";
-  const updateFeed = useCallback((value: TaskFeed | null) => {
-    feedRef.current = value;
-    setFeed(value);
-  }, []);
-  const contentList = useRef<HTMLDivElement>(null);
-  useMasonry(
-    contentList,
-    isCollection && !authorView && !sourceView && !localView && !mixedCollection,
-    taskRows.map((t) => t.id).join(",") + ":" + page + ":" + scope,
-  );
-  const captureTaskScroll = useAppendScroll(contentList, liveFeedScope.current);
-  const routeKey = (p: Page, s: string | null, route: CollectionRoute) =>
-    p +
-    ":" +
-    (s || "") +
-    ((p === "overview" || p === "archive") && s
-      ? ":" +
-        route.mode +
-        ":" +
-        (route.group || "active") +
-        ":" +
-        (route.author?.key || route.source?.key || "")
-      : "");
-  const [operation, setOperation] = useState<Operation | null>(null);
-  const [organizeProgress, setOrganizeProgress] = useState<{
-    done: number;
-    total: number;
-    text: string;
-  } | null>(null);
-  type View = {
-    filter: Filter;
-    query: string;
-    offset: number;
-    tags: string[];
-    untagged: boolean;
-    selected: string[];
-    offsets: Record<string, number>;
-    detail: Tweet | null;
-    detailIndex: number;
-    scroll: number;
-    library: string;
-  };
-  const views = useRef<Record<string, View>>({});
-  const sectionScope = useRef<Partial<Record<Page, string | null>>>({});
-  const pendingScroll = useRef<number | null>(null);
-  const lastDownloadPage = useRef<"downloads" | "telegram">("downloads");
   const studio = (data?.settings.interface_style ?? document.documentElement.dataset.interface) === "studio";
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
-  const [librariesOpen, setLibrariesOpen] = useState(() => document.documentElement.dataset.interface === "studio");
-  const started = data !== null;
-  const summaryOnly = page !== "downloads" && (!isCollection || localView || mixedCollection);
-  const request = useRef(0);
-  const detailId = useRef<string | null>(null);
-  detailId.current = detail?.id || null;
-  const notify = useCallback(
-    (text: string, undo?: () => void) => setToast({ text, undo }),
-    [],
-  );
-  const [lanShare, setLanShare] = useState<LanShareStatus>();
-  const [lanPending, setLanPending] = useState(false);
-  const lanBusy = useRef(false);
-  const lanRevision = useRef(0);
-  const [lanHolding, setLanHolding] = useState(false);
-  const lanHold = useRef<{ source: number | "Space"; x: number; y: number; timer: number } | null>(null);
-  const suppressLanClick = useRef(false);
-  const cancelLanHold = useCallback((suppress = false) => {
-    const hold = lanHold.current;
-    if (!hold) return;
-    window.clearTimeout(hold.timer);
-    lanHold.current = null;
-    suppressLanClick.current ||= suppress;
-    setLanHolding(false);
-  }, []);
-  useEffect(() => {
-    const cancelOnBlur = () => cancelLanHold(true);
-    window.addEventListener("blur", cancelOnBlur);
-    return () => {
-      window.removeEventListener("blur", cancelOnBlur);
-      if (lanHold.current) window.clearTimeout(lanHold.current.timer);
-    };
-  }, [cancelLanHold]);
-  const [lanSettingsFocus, setLanSettingsFocus] = useState(0);
-  const viewingLanSettings = page === "settings" && settingsTab === "files";
-  useEffect(() => {
-    if (!desktop || lanBusy.current) return;
-    const revision = lanRevision.current;
-    let disposed = false;
-    void call<LanShareStatus>("lan_share_status").then(validatedLanStatus).then((value) => {
-      if (!disposed && revision === lanRevision.current) setLanShare(value);
-    }).catch(() => {});
-    return () => { disposed = true; };
-  }, [viewingLanSettings]);
-  function openLanSettings() {
-    navigate("settings");
-    setSettingsTab("files");
-    setLanSettingsFocus((value) => value + 1);
-  }
-  async function requestLan(action: "lan_share_start" | "lan_share_quick_start" | "lan_share_stop" | "lan_share_status", payload: Payload = {}) {
-    if (lanBusy.current) throw Error("正在更新局域网共享，请稍候。");
-    lanBusy.current = true;
-    lanRevision.current += 1;
-    cancelLanHold(true);
-    setLanPending(true);
-    try {
-      const status = validatedLanStatus(await call<LanShareStatus>(action, payload));
-      setLanShare(status);
-      return status;
-    } catch (error) {
-      if (action !== "lan_share_status") {
-        try { setLanShare(validatedLanStatus(await call<LanShareStatus>("lan_share_status"))); } catch {}
-      }
-      throw error;
-    } finally {
-      lanBusy.current = false;
-      setLanPending(false);
-    }
-  }
-  async function handleLanBrand(held = false) {
-    if (lanBusy.current) return;
-    const stopping = held && !!lanShare?.running;
-    if (!stopping && (lanShare?.running || !lanShare?.quick_start_ready)) {
-      openLanSettings();
-      return;
-    }
-    try {
-      await requestLan(stopping ? "lan_share_stop" : "lan_share_quick_start");
-      notify(stopping ? "局域网共享已关闭" : "局域网共享已开启");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : stopping ? "无法快捷关闭局域网共享。" : "无法快捷开启局域网共享。");
-      if (!stopping) openLanSettings();
-    }
-  }
-  function startLanHold(source: number | "Space", x = 0, y = 0) {
-    if (lanBusy.current || lanHold.current) return;
-    suppressLanClick.current = false;
-    const timer = window.setTimeout(() => {
-      cancelLanHold(true);
-      void handleLanBrand(true);
-    }, LAN_HOLD_MS);
-    lanHold.current = { source, x, y, timer };
-    setLanHolding(true);
-  }
-  const lanBrandLabel = lanShare?.running ? "局域网共享已开启，查看设置"
-    : lanShare?.quick_start_ready ? "快捷开启局域网共享" : "配置局域网共享";
-  const fetchSnapshot = useCallback((nextOffset: number) =>
-    call<Snapshot>("snapshot", {
-      filter: page === "archive" ? "completed" : filter,
-      query,
-      offset: nextOffset,
-      library_id: scope || undefined,
-      tags: tagFilters,
-      untagged,
-      collection: isCollection,
-      view: authorView ? "authors" : sourceView ? "sources" : "tweets",
-      source_key: isCollection ? collectionRoute.source?.key : undefined,
-      author_key: isCollection ? collectionRoute.author?.key : undefined,
-      author_group: collectionRoute.group || "active",
-      summary_only: summaryOnly || undefined,
-    }), [
-      page, filter, query, scope, tagFilters, untagged, isCollection, authorView,
-      sourceView, collectionRoute, summaryOnly,
-    ]);
-  const refresh = useCallback(async () => {
-    const revision = ++request.current;
-    try {
-      if (desktop && !dataRef.current) {
-        try {
-          const shell = await call<Snapshot>("bootstrap");
-          if (revision !== request.current) return;
-          if (shell?.settings && Array.isArray(shell.libraries)) {
-            applyTheme(shell.settings.accent, shell.settings.theme === "dark", shell.settings.interface_style);
-            setData(shell);
-            dataRef.current = shell;
-            setLibrary(shell.default_library || "");
-            setOperation(shell.operation || null);
-            setBusy(shell.busy);
-            setLoadError("");
-          }
-        } catch {
-          // Older hosts and fixtures may only provide snapshot.
-        }
-        if (revision !== request.current) return;
-      }
-      const requestedOffset = infiniteTasks || summaryOnly || mixedCollection ? 0 : offset;
-      const result = await fetchSnapshot(requestedOffset);
-      if (revision !== request.current) return;
-      applyTheme(result.settings.accent, result.settings.theme === "dark", result.settings.interface_style);
-      setData(result);
-      let available = result.tasks;
-      if (infiniteTasks && liveFeedScope.current === feedScope) {
-        const old = feedRef.current;
-        const firstIds = result.tasks.map((task) => task.id).join(",");
-        if (old?.scope === feedScope && old.total === result.total && old.firstIds === firstIds) {
-          available = [...result.tasks, ...old.tasks.slice(result.tasks.length)];
-          updateFeed({ ...old, tasks: available });
-        } else {
-          appendRequest.current++;
-          updateFeed({
-            scope: feedScope, tasks: available, firstIds,
-            next: result.tasks.length || result.total, total: result.total, loading: false, error: "",
-          });
-        }
-      }
-      if (!mixedCollection) {
-        setSelected((prev) =>
-          prev.filter((id) => available.some((t) => t.id === id)),
-        );
-      }
-      if (!mixedCollection && !infiniteTasks && !summaryOnly && result.offset !== offset) {
-        pendingScroll.current = 0;
-        setSelected([]);
-        setOffset(result.offset);
-      }
-      const snapshotRun = result.operation?.run_id || null;
-      if (progressRun.current !== snapshotRun) {
-        setProgress({});
-        progressRun.current = snapshotRun;
-      }
-      setOperation(result.operation || null);
-      setBusy(result.busy);
-      setLoadError("");
-      if (pendingScroll.current !== null) {
-        const y = pendingScroll.current;
-        pendingScroll.current = null;
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            if (revision === request.current) window.scrollTo(0, y);
-          }),
-        );
-      }
-      setLibrary((prev) =>
-        result.libraries.some((l) => l.id === prev)
-          ? prev
-          : result.default_library || "",
-      );
-      if (!mixedCollection && detailId.current) {
-        const updated = available.find((t) => t.id === detailId.current);
-        if (updated) setDetail(updated);
-      }
-    } catch (e) {
-      if (revision === request.current) setLoadError((e as Error).message);
-    }
-  }, [offset, fetchSnapshot, infiniteTasks, feedScope, summaryOnly, updateFeed, mixedCollection]);
-  const latestRefresh = useRef(refresh);
-  latestRefresh.current = refresh;
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  useEffect(() => {
-    if (!infiniteTasks || feedRef.current?.scope !== feedScope) {
-      appendRequest.current++;
-      if (feedRef.current) updateFeed(null);
-    }
-  }, [infiniteTasks, feedScope, updateFeed]);
-  const appendTasks = useCallback(async () => {
-    const current = feedRef.current;
-    if (!infiniteTasks || !current || current.scope !== feedScope ||
-        current.loading || current.next >= current.total) return;
-    const next = current.next;
-    const revision = ++appendRequest.current;
-    updateFeed({ ...current, loading: true, error: "" });
-    try {
-      const result = await fetchSnapshot(next);
-      const latest = feedRef.current;
-      if (revision !== appendRequest.current || liveFeedScope.current !== feedScope || latest?.scope !== feedScope ||
-          !latest.loading || latest.next !== next) return;
-      const seen = new Set(latest.tasks.map((task) => task.id));
-      const additions = [];
-      for (const task of result.tasks) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
-        additions.push(task);
-      }
-      captureTaskScroll();
-      updateFeed({
-        ...latest, tasks: [...latest.tasks, ...additions],
-        next: result.offset === next && result.tasks.length
-          ? result.offset + result.tasks.length : result.total,
-        total: result.total, loading: false,
-      });
-    } catch (error) {
-      const latest = feedRef.current;
-      if (revision === appendRequest.current && liveFeedScope.current === feedScope && latest?.scope === feedScope &&
-          latest.loading && latest.next === next)
-        updateFeed({ ...latest, loading: false, error: (error as Error).message });
-    }
-  }, [infiniteTasks, feedScope, fetchSnapshot, updateFeed, captureTaskScroll]);
-  useEffect(() => {
-    if (!started) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const result = await call<{
-          events: Event[];
-          busy: boolean;
-          operation?: Operation | null;
-        }>("poll");
-        if (!alive) return;
-        setBusy(result.busy);
-        if (result.operation !== undefined) setOperation(result.operation);
-        const runId = result.operation?.run_id || null;
-        const priorRun = progressRun.current;
-        const events = result.events.filter(
-          (e) => !e.run_id || e.run_id === runId,
-        );
-        if (runId !== priorRun || events.some((e) => e.type === "progress")) {
-          setProgress((prev) =>
-            reconcileProgress(prev, result.events, runId, priorRun, Date.now()),
-          );
-        }
-        progressRun.current = runId;
-        events
-          .filter(
-            (e) =>
-              e.type === "message" &&
-              e.text &&
-              (e.scope === "organize"
-                ? page === "organize"
-                : page === "downloads"),
-          )
-          .forEach((e) => notify(e.text!));
-        for (const event of events)
-          if (event.scope === "organize" && event.type === "operation_progress")
-            setOrganizeProgress({
-              done: event.done || 0,
-              total: event.total || 0,
-              text: event.text || "整理",
-            });
-        if (
-          events.some((e) =>
-            (e.scope !== "telegram" || page !== "downloads") &&
-            ["changed", "finished", "resync"].includes(e.type))
-        ) {
-          if (mixedCollection) setLocalRevision((value) => value + 1);
-          void refresh();
-        }
-      } catch (e) {
-        if (alive) setLoadError((e as Error).message);
-      } finally {
-        if (alive) timer = setTimeout(poll, 600);
-      }
-    }
-    void poll();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [refresh, notify, started, page, mixedCollection]);
   useEffect(() => {
     if (data) applyTheme(data.settings.accent, data.settings.theme === "dark", data.settings.interface_style);
   }, [data?.settings.accent, data?.settings.theme, data?.settings.interface_style]);
@@ -821,21 +131,27 @@ function Workspace() {
   useEffect(() => applyAppIcon(appIcon), [appIcon]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 5500);
+    const timer = setTimeout(() => setToast(null), TOAST_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [toast]);
+  const { brand, ...lanSettings } = useLanShare({
+    appIcon, notify,
+    viewingLanSettings: page === "settings" && settingsTab === "files",
+    openSettings: () => {
+      navigate("settings");
+      setSettingsTab("files");
+    },
+  });
   const action: Action = async (name, payload = {}, message) => {
     try {
       setTransition(true);
       const oldTags =
         name === "tags_set"
-          ? (mixedCollection ? mixedTasks : dataRef.current?.tasks)
-            ?.find((t) => t.id === payload.id)?.tags || []
+          ? tagsForTask(payload.id)
           : [];
-      const result = await call(name, payload);
+      await call(name, payload);
       if (name === "start" || name === "x_likes_retry") {
-        setProgress({});
-        progressRun.current = null;
+        resetProgress();
       }
       if (name === "tags_set")
         setDetail((prev) =>
@@ -853,7 +169,7 @@ function Workspace() {
       if (mixedCollection || name === "tag_rename" || name === "tag_delete")
         setLocalRevision((value) => value + 1);
       if (message) notify(message);
-      await latestRefresh.current();
+      await refreshCurrent();
       if (
         name === "tags_set" &&
         oldTags.length > (payload.tags as string[]).length
@@ -874,93 +190,6 @@ function Workspace() {
     }
   };
   const save = async (p: Payload) => action("settings", p, "设置已保存");
-  function rememberView() {
-    views.current[routeKey(page, scope, collectionRoute)] = {
-      filter,
-      query,
-      offset,
-      tags: tagFilters,
-      untagged,
-      selected: [...selected],
-      offsets: { ...offsets },
-      detail,
-      detailIndex,
-      scroll: window.scrollY,
-      library,
-    };
-    sectionScope.current[page] = scope;
-    if (isCollection && scope)
-      libraryRoutes.current[page + ":" + scope] = collectionRoute;
-  }
-  function restoreView(
-    p: Page,
-    nextScope: string | null,
-    targetRoute?: CollectionRoute,
-  ) {
-    request.current++;
-    appendRequest.current++;
-    if (feedRef.current?.loading) updateFeed({ ...feedRef.current, loading: false });
-    const route = targetRoute ||
-      (nextScope ? libraryRoutes.current[p + ":" + nextScope] : null) || {
-        mode: "tweets",
-        author: null,
-      };
-    const view = views.current[routeKey(p, nextScope, route)];
-    setCollectionRoute(route);
-    setPage(p);
-    setScope(nextScope);
-    sectionScope.current[p] = nextScope;
-    setFilter(view?.filter || (nextScope ? "completed" : "all"));
-    setQuery(view?.query || "");
-    setOffset(view?.offset || 0);
-    setTagFilters(view?.tags || []);
-    setUntagged(view?.untagged || false);
-    setSelected(view?.selected || []);
-    setOffsets(view?.offsets || {});
-    setDetail(view?.detail || null);
-    setDetailIndex(view?.detailIndex || 0);
-    setAdding(null);
-    if (nextScope) setLibrary(nextScope);
-    else if (view?.library) setLibrary(view.library);
-    pendingScroll.current = view?.scroll || 0;
-  }
-  function enterLibrary(id: string, parent: "archive" | "overview" = page === "archive" ? "archive" : "overview") {
-    rememberView();
-    restoreView(parent, id);
-  }
-  function changeCollection(
-    mode: CollectionRoute["mode"],
-    author: Author | null = null,
-    group: "active" | "archive" = mode === "authors"
-      ? collectionRoute.group || "active"
-      : "active",
-    source: Source | null = null,
-  ) {
-    rememberView();
-    restoreView(page, scope, { mode, author, group, source });
-    const enteringOther =
-      group === "archive" && collectionRoute.group !== "archive" && !author;
-    if (author || source || enteringOther) {
-      const previous =
-        views.current[routeKey(page, scope, { mode, author, group, source })];
-      setTagFilters([...tagFilters]);
-      setUntagged(untagged);
-      if (enteringOther) {
-        setQuery(query);
-        setOffset(0);
-        pendingScroll.current = 0;
-      }
-      if (
-        !previous ||
-        previous.untagged !== untagged ||
-        JSON.stringify([...previous.tags].sort()) !==
-          JSON.stringify([...tagFilters].sort())
-      ) {
-        setOffset(0);
-        pendingScroll.current = 0;
-      }
-    }
-  }
   async function authorPreferences(
     keys: string[],
     changes: { starred?: boolean; archived?: boolean },
@@ -974,7 +203,7 @@ function Workspace() {
         keys,
         ...changes,
       });
-      await latestRefresh.current();
+      await refreshCurrent();
       notify("作者设置已更新", () => {
         void (async () => {
           try {
@@ -983,7 +212,7 @@ function Workspace() {
               keys,
               restore: before,
             });
-            await latestRefresh.current();
+            await refreshCurrent();
             notify("已撤销");
           } catch (e) {
             notify((e as Error).message);
@@ -996,28 +225,6 @@ function Workspace() {
       return false;
     } finally {
       setAuthorBusy(false);
-    }
-  }
-  function navigate(p: Page, root = false) {
-    rememberView();
-    const remembered = sectionScope.current[p] || null;
-    const target =
-      root || ((p === "overview" || p === "archive") && p === page && scope)
-        ? null
-        : remembered;
-    restoreView(
-      p,
-      target && dataRef.current?.libraries.some((l) => l.id === target)
-        ? target
-        : null,
-    );
-    if (p === "overview" && root) {
-      setResourceKind(null);
-      pendingScroll.current = overviewRootScroll.current;
-    }
-    if (p === "downloads" || p === "telegram") {
-      lastDownloadPage.current = p;
-      setDownloadsOpen(true);
     }
   }
   async function ignore(ids: string[], value = true) {
@@ -1033,22 +240,6 @@ function Workspace() {
       );
     }
   }
-  function paginate(next: number) {
-    pendingScroll.current = 0;
-    setSelected([]);
-    setOffset(next);
-  }
-  function openDetail(t: Tweet, index = 0) {
-    setDetail(t);
-    setDetailIndex(index);
-  }
-  function openCardMedia(t: Tweet, media: Media) {
-    if (desktop && media.media_type === "video" && media.state === "completed") {
-      play({ source: "x", id: media.id });
-      return;
-    }
-    openDetail(t, t.media.findIndex((row) => row.id === media.id));
-  }
   async function start(mode: string, extra: Payload = {}) {
     await action(
       "start",
@@ -1056,22 +247,6 @@ function Workspace() {
       mode === "verify" ? "正在检查本地文件" : "任务已开始",
     );
   }
-  useBackNavigation(() => {
-    if (scope && (page === "overview" || page === "archive")) {
-      if (localView) changeCollection("tweets");
-      else if (collectionRoute.source) changeCollection("sources");
-      else if (collectionRoute.author)
-        changeCollection("authors", null, collectionRoute.group);
-      else if (collectionRoute.group === "archive")
-        changeCollection("authors", null, "active");
-      else {
-        rememberView();
-        restoreView(page, null);
-      }
-    } else if (page === "overview" && resourceKind) chooseResourceKind(null);
-    else if (page === "organize" && toolOpen) setToolOpen(null);
-    else if (page !== "overview") navigate("overview", true);
-  });
   if (!data)
     return (
       <div className="boot-screen">
@@ -1093,25 +268,8 @@ function Workspace() {
     && !authorView && !sourceView && !collectionRoute.author && !collectionRoute.source;
   const visibleLocalCount = showLocalContent && localCount?.key === localQueryKey ? localCount.total : 0;
   const collectionTotal = mixedCollection ? visibleLocalCount : (localView ? 0 : data.total) + visibleLocalCount;
-  function mixedTasksChanged(tasks: Tweet[]) {
-    setMixedPage({ key: mixedPageKey, tasks });
-    const available = new Set(tasks.map((task) => task.id));
-    setSelected((previous) => {
-      const next = previous.filter((id) => available.has(id));
-      return next.length === previous.length ? previous : next;
-    });
-    if (detailId.current) {
-      const updated = tasks.find((task) => task.id === detailId.current);
-      if (updated) setDetail(updated);
-    }
-  }
-  function localChanged() {
-    setLocalRevision((value) => value + 1);
-    void latestRefresh.current();
-  }
-  const selectedMedia = detail?.media[detailIndex];
   const speed = Object.values(progress).reduce(
-    (n, p) => n + (Date.now() - p.received < 2000 ? p.speed : 0),
+    (n, p) => n + (Date.now() - p.received < SPEED_FRESHNESS_MS ? p.speed : 0),
     0,
   );
   const pickLibrary = (
@@ -1138,194 +296,12 @@ function Workspace() {
       </Button>
     </div>
   );
-  function card(t: Tweet) {
-    const media = groups(t.media);
-    const shift = (delta: number) =>
-      setOffsets((prev) => ({
-        ...prev,
-        [t.id]: Math.max(
-          0,
-          Math.min(media.length - 3, (prev[t.id] || 0) + delta),
-        ),
-      }));
-    const off = Math.min(offsets[t.id] || 0, Math.max(0, media.length - 3));
-    return (
-      <LibraryCard
-        source="x"
-        key={t.id}
-        className={"tweet-card " + (selected.includes(t.id) ? "selected" : "")}
-        onContextMenu={(e) => {
-          if ((e.target as HTMLElement).closest("input,textarea,a")) return;
-          e.preventDefault();
-          setContextTarget({
-            ids: selected.includes(t.id) ? selected : [t.id],
-            x: e.clientX,
-            y: e.clientY,
-          });
-        }}
-      >
-        <Tags
-          tweet={t}
-          options={data!.tag_options || []}
-          libraryId={scope || library || data!.default_library || undefined}
-          action={action}
-          onFilter={(tag) => {
-            setTagFilters((prev) =>
-              prev.includes(tag) ? prev : [...prev, tag],
-            );
-            setOffset(0);
-          }}
-        />
-        <div className="tweet-head library-media-card-header">
-          {(page === "downloads" || isCollection) && (
-            <button
-              className={
-                "checkbox " + (selected.includes(t.id) ? "checked" : "")
-              }
-              aria-label={`选择内容 ${t.id}`}
-              aria-pressed={selected.includes(t.id)}
-              onClick={() =>
-                selected.includes(t.id)
-                  ? setSelected((prev) => prev.filter((id) => id !== t.id))
-                  : (infiniteTasks || mixedCollection) && selected.length >= taskPageSize
-                    ? notify("每次最多选择 50 条内容")
-                    : setSelected((prev) => [...prev, t.id])
-              }
-            >
-              {selected.includes(t.id) && <Check size={12} />}
-            </button>
-          )}
-          <ContentIdentity content={t} action={action} />
-          {page === "downloads" && (
-            <TaskStatus states={t.media.map(m => m.state)} ignored={!!t.ignored} />
-          )}
-        </div>
-        {isCollection ? (
-          <MediaStack
-            count={media.length}
-            index={offsets[t.id] || 0}
-            onChange={(index) =>
-              setOffsets((prev) => ({ ...prev, [t.id]: index }))
-            }
-            render={(index, swipe) => {
-              const versions = media[index];
-              const m = representative(versions);
-              return (
-                <div key={m.id} className="tile-wrap">
-                  <Thumbnail
-                    media={m}
-                    tweet={t}
-                    index={index}
-                    progress={progress[m.id]}
-                    onSwipe={swipe}
-                    onClick={() => openCardMedia(t, m)}
-                  />
-                  {versions.length > 1 && (
-                    <span className="version-count">
-                      {versions.length} 个版本
-                    </span>
-                  )}
-                </div>
-              );
-            }}
-          />
-        ) : (
-          <>
-            <div
-              className="media-grid"
-              onWheel={(e) => {
-                if (e.shiftKey || Math.abs(e.deltaX) > 20)
-                  shift((e.deltaX || e.deltaY) > 0 ? 1 : -1);
-              }}
-            >
-              {media.slice(off, off + 3).map((versions, i) => {
-                const m = representative(versions);
-                const failedByLibrary = new Map(versions.filter(v => v.state === "failed").map(v => [v.output, v]));
-                return (
-                  <div
-                    className="tile-wrap"
-                    key={m.media_id + ":" + m.media_type}
-                  >
-                    <Thumbnail
-                      media={m}
-                      tweet={t}
-                      index={off + i}
-                      compact
-                      progress={progress[m.id]}
-                      onSwipe={shift}
-                      onClick={() => openCardMedia(t, m)}
-                    />
-                    {page === "downloads" && filter === "failed" && [...failedByLibrary.values()].map(v => (
-                      <Button key={v.id} size="sm" variant="outline" disabled={transition}
-                        onClick={() => void action("ignore_failed_media", {job_id: v.id}, "已忽略此媒体")}>
-                        忽略此媒体{failedByLibrary.size > 1 && ` · ${data!.libraries.find(l => l.path === v.output)?.name || v.output}`}
-                      </Button>
-                    ))}
-                    {versions.length > 1 && (
-                      <span className="version-count">
-                        {versions.length} 个版本
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-        <footer className="tweet-footer library-media-card-footer">
-          <span>
-            <Film size={13} />
-            {media.filter((g) => g[0].media_type === "video").length} 视频
-            <i>·</i>
-            <Image size={13} />
-            {media.filter((g) => g[0].media_type === "image").length} 图片
-            <span className="footer-divider" />
-            {media.filter((g) => g.some((m) => m.state === "completed")).length}
-            /{media.length} 已保存
-          </span>
-          <div className="card-actions">
-            <ContentMenu onRemove={() => setRemoveIds([t.id])} />
-            {!isCollection && media.length > 3 && (
-              <div className="pager">
-                <small>
-                  {off + 1}–{Math.min(off + 3, media.length)} / {media.length}
-                </small>
-                <button
-                  className="icon-btn"
-                  aria-label="上一组媒体"
-                  disabled={!off}
-                  onClick={() => setOffsets({ ...offsets, [t.id]: off - 1 })}
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  className="icon-btn"
-                  aria-label="下一组媒体"
-                  disabled={off + 3 >= media.length}
-                  onClick={() => setOffsets({ ...offsets, [t.id]: off + 1 })}
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            )}
-            {page === "downloads" && (
-              <button
-                className="text-btn"
-                onClick={() => ignore([t.id], !t.ignored)}
-              >
-                {t.ignored ? <Undo2 size={13} /> : <EyeOff size={13} />}{" "}
-                {t.ignored ? "取消忽略" : filter === "failed" ? "忽略整条内容" : "忽略"}
-              </button>
-            )}
-            <button className="text-btn" onClick={() => openDetail(t)}>
-              详情
-              <ArrowUpRight size={13} />
-            </button>
-          </div>
-        </footer>
-      </LibraryCard>
-    );
-  }
+  const card = (tweet: Tweet) => (
+    <TweetCard key={tweet.id} tweet={tweet} navigation={navigation} data={data}
+      action={action} progress={progress} transition={transition} notify={notify}
+      selectionLimit={infiniteTasks || mixedCollection ? taskPageSize : undefined}
+      ignore={ignore} onContextMenu={setContextTarget} onRemove={setRemoveIds} />
+  );
   const selectionLabel = mixedCollection
     ? (infiniteScroll ? "选择已加载的 X 内容（最多 50 条）" : "选择本页 X 内容")
     : infiniteTasks ? "选择已加载内容（最多 50 条）" : "选择本页";
@@ -1455,7 +431,7 @@ function Workspace() {
     <PrivacyProvider
       enabled={!!data.settings.privacy_mode}
       scopeKey={
-        routeKey(page, scope, collectionRoute) +
+        navigation.routeKey +
         ":" +
         (resourceKind || "") +
         ":" +
@@ -1463,157 +439,7 @@ function Workspace() {
       }
     >
       <div className="app">
-        <aside className="sidebar">
-          <div className="brand">
-            {desktop ? <button type="button" className="lan-share-brand" aria-label={lanBrandLabel}
-              title={`${lanBrandLabel}；长按${lanShare?.running ? "关闭" : "开启"}共享`}
-              aria-description={`也可长按鼠标主键或空格键${lanShare?.running ? "关闭" : "开启"}共享`}
-              aria-pressed={!!lanShare?.running} aria-disabled={lanPending} data-holding={lanHolding}
-              style={{ "--lan-hold-time": `${LAN_HOLD_MS}ms` } as CSSProperties}
-              onPointerDown={(event) => {
-                if (event.button !== 0 || !event.isPrimary || lanBusy.current) return;
-                startLanHold(event.pointerId, event.clientX, event.clientY);
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                const hold = lanHold.current;
-                if (hold?.source === event.pointerId &&
-                    Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > LAN_HOLD_MOVE_TOLERANCE_PX) cancelLanHold(true);
-              }}
-              onPointerUp={(event) => {
-                if (lanHold.current?.source === event.pointerId) cancelLanHold();
-              }}
-              onPointerCancel={(event) => {
-                if (lanHold.current?.source === event.pointerId) cancelLanHold(true);
-              }}
-              onLostPointerCapture={(event) => {
-                if (lanHold.current?.source === event.pointerId) cancelLanHold(true);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === " " && !event.repeat) startLanHold("Space");
-                if (event.key === "Enter" && !event.repeat && !lanHold.current) suppressLanClick.current = false;
-              }}
-              onKeyUp={(event) => {
-                if (event.key === " " && lanHold.current?.source === "Space") cancelLanHold();
-              }}
-              onBlur={() => cancelLanHold(true)}
-              onClick={(event) => {
-                if (suppressLanClick.current) {
-                  suppressLanClick.current = false;
-                  event.preventDefault();
-                  return;
-                }
-                void handleLanBrand();
-              }}>
-              <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />
-            </button> : <img className="brand-mark" src={appIconUrl(appIcon)} alt="" />}
-            <a aria-label="StashRat · 总览" href="#" onClick={(e) => {
-              e.preventDefault();
-              navigate("overview", true);
-            }}><strong>StashRat</strong></a>
-          </div>
-          {!studio && <div className="workspace-label">工作空间</div>}
-          <nav>
-            <button className={page === "overview" ? "active" : ""} onClick={() => navigate("overview")}>
-              <LayoutDashboard size={18} />总览
-            </button>
-            {studio ? <>
-              <button className={page === "archive" && !scope ? "active" : ""} onClick={() => navigate("archive", true)}>
-                <FolderOpen size={18} />媒体库
-              </button>
-              <button className={page === "downloads" || page === "telegram" ? "active" : ""}
-                aria-label="下载中心" onClick={() => navigate(lastDownloadPage.current)}>
-                <ArrowDownToLine size={18} />下载中心
-              </button>
-            </> : <>            <div>
-              <div className="nav-library-group">
-                <button className={page === "archive" ? "active" : ""} onClick={() => navigate("archive", true)}>
-                  <FolderOpen size={18} />媒体库
-                </button>
-                <button type="button" className="nav-library-toggle"
-                  aria-label={librariesOpen ? "收起媒体库" : "展开媒体库"}
-                  aria-expanded={librariesOpen}
-                  aria-controls="sidebar-library-list"
-                  onClick={() => setLibrariesOpen((value) => !value)}>
-                  <ChevronRight size={14} style={{ transform: librariesOpen ? "rotate(90deg)" : undefined }} />
-                </button>
-              </div>
-              <div id="sidebar-library-list" className="download-children nav-library-list" hidden={!librariesOpen}>
-                {librariesOpen && data.libraries.map((entry) => (
-                  <button key={entry.id} type="button" className={page === "archive" && scope === entry.id ? "active" : ""}
-                    title={entry.name} aria-label={entry.name} onClick={() => enterLibrary(entry.id, "archive")}>
-                    <span>{entry.emoji || "📁"}</span><span>{entry.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <button className="nav-download-group" aria-label="下载任务" aria-expanded={downloadsOpen}
-                aria-controls="sidebar-download-list" onClick={() => setDownloadsOpen((value) => !value)}>
-                <ArrowDownToLine size={18} />下载任务
-                <ChevronRight size={14} style={{ transform: downloadsOpen ? "rotate(90deg)" : undefined }} />
-              </button>
-              <div id="sidebar-download-list" className="download-children" hidden={!downloadsOpen}>
-                {downloadsOpen && <>
-                  <button className={page === "downloads" ? "active" : ""} onClick={() => navigate("downloads")}>推特下载</button>
-                  <button className={page === "telegram" ? "active" : ""} onClick={() => navigate("telegram")}>电报下载</button>
-                </>}
-              </div>
-            </div>
-            </>}
-            <button className={page === "organize" ? "active" : ""} onClick={() => navigate("organize")}>
-              <Layers size={18} />媒体工具
-            </button>
-            {studio && <div className="studio-library-nav">
-              <button className="studio-library-label" aria-expanded={librariesOpen} aria-label={librariesOpen ? "收起我的媒体库" : "展开我的媒体库"} aria-controls="studio-library-shortcuts"
-                onClick={() => setLibrariesOpen(value => !value)}>我的媒体库<ChevronRight size={14} /></button>
-              <div id="studio-library-shortcuts" hidden={!librariesOpen}>
-                {data.libraries.map(entry => <button key={entry.id} title={entry.name}
-                  aria-current={page === "archive" && scope === entry.id ? "page" : undefined}
-                  className={page === "archive" && scope === entry.id ? "active" : ""}
-                  onClick={() => enterLibrary(entry.id, "archive")}>
-                  <span aria-hidden="true">{entry.emoji || "📁"}</span><span>{entry.name}</span>
-                </button>)}
-              </div>
-            </div>}
-          </nav>
-          <div className="sidebar-bottom">
-            <button
-              className={
-                page === "settings" ? "side-settings active" : "side-settings"
-              }
-              onClick={() => navigate("settings")}
-            >
-              <SettingsIcon size={18} />
-              设置
-              <ChevronRight size={14} />
-            </button>
-            <div className="sidebar-foot">
-              {!studio && <span className="user-avatar">XL</span>}
-              <div>
-                <strong>本地工作空间</strong>
-                <small>{desktop ? "Windows 桌面版" : "交互原型"}</small>
-              </div>
-              <button
-                className="icon-btn"
-                aria-label={
-                  data.settings.theme === "dark" ? "切换浅色" : "切换深色"
-                }
-                onClick={() =>
-                  save({
-                    theme: data.settings.theme === "dark" ? "light" : "dark",
-                  })
-                }
-              >
-                {data.settings.theme === "dark" ? (
-                  <Sun size={17} />
-                ) : (
-                  <Moon size={17} />
-                )}
-              </button>
-            </div>
-          </div>
-        </aside>
+        <WorkspaceSidebar brand={brand} navigation={navigation} studio={studio} data={data} save={save} />
         <div className="main">
           <header className="topbar">
             <div className="breadcrumb">
@@ -2361,7 +1187,7 @@ function Workspace() {
                 {settingsTab === "files" && (
                   <div className="settings-files-sections">
                     <div><LibraryPanel libraries={data.libraries} action={action} /></div>
-                    <LanShareSettings libraries={data.libraries} share={lanShare} request={requestLan} pending={lanPending} focusRequest={lanSettingsFocus}
+                    <LanShareSettings libraries={data.libraries} {...lanSettings}
                       launchOnStart={data.settings.lan_share_on_start === true} settingsPending={transition}
                       onLaunchOnStartChange={(enabled) => void save({ lan_share_on_start: enabled })} />
                     {data.library_storage && <AutoFlattenSettings
@@ -2401,7 +1227,7 @@ function Workspace() {
             setSelected([]);
             setDetail(null);
             if (mixedCollection) setLocalRevision((value) => value + 1);
-            void latestRefresh.current();
+            void refreshCurrent();
             notify("正在移除；结果与重试可在设置的过滤媒体名单查看");
           }}
         />
@@ -2424,182 +1250,8 @@ function Workspace() {
           }}
           downloaded={() => navigate("downloads")}
         />
-        <Modal
-          drawer
-          open={!!detail}
-          onClose={() => setDetail(null)}
-          title="内容详情"
-        >
-          {detail && selectedMedia && (
-            <>
-              <div className="drawer-body">
-                <div className="detail-author">
-                  <ContentIdentity
-                    content={detail}
-                    action={action}
-                    body={false}
-                  />
-                </div>
-                <Tags
-                  tweet={detail}
-                  options={data.tag_options || []}
-                  action={action}
-                  onFilter={(tag) => {
-                    setTagFilters((prev) =>
-                      prev.includes(tag) ? prev : [...prev, tag],
-                    );
-                    setOffset(0);
-                  }}
-                />
-                <PrivateText text={detail.text || ""} />
-                <Thumbnail
-                  detail
-                  media={selectedMedia}
-                  tweet={detail}
-                  index={detailIndex}
-                  progress={progress[selectedMedia.id]}
-                  onClick={() => {
-                    if (desktop && selectedMedia.media_type === "video" && selectedMedia.state === "completed") {
-                      play({ source: "x", id: selectedMedia.id });
-                      return;
-                    }
-                    void action(
-                      "open_media", { job_id: selectedMedia.id },
-                      desktop ? undefined : "原型播放演示：未打开本地文件",
-                    );
-                  }}
-                />
-                <div className="detail-navigation">
-                  <button
-                    className="icon-btn"
-                    aria-label="上一个媒体"
-                    disabled={!detailIndex}
-                    onClick={() => setDetailIndex(detailIndex - 1)}
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <span>
-                    {detailIndex + 1} / {detail.media.length}（含画质及库版本）
-                  </span>
-                  <button
-                    className="icon-btn"
-                    aria-label="下一个媒体"
-                    disabled={detailIndex + 1 >= detail.media.length}
-                    onClick={() => setDetailIndex(detailIndex + 1)}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-                <select
-                  className="detail-version"
-                  aria-label="媒体版本"
-                  value={detailIndex}
-                  onChange={(e) => setDetailIndex(Number(e.target.value))}
-                >
-                  {detail.media.map((m, i) => (
-                    <option key={m.id} value={i}>
-                      {m.media_type === "video" ? "视频" : "图片"} {m.media_id}{" "}
-                      · {m.quality} · {m.output}
-                    </option>
-                  ))}
-                </select>
-                <h3>媒体信息</h3>
-                <dl>
-                  <div>
-                    <dt>状态</dt>
-                    <dd>{labels[selectedMedia.state]}</dd>
-                  </div>
-                  <div>
-                    <dt>大小</dt>
-                    <dd>{bytes(selectedMedia.bytes)}</dd>
-                  </div>
-                  <div>
-                    <dt>完整性检查</dt>
-                    <dd>{selectedMedia.verification || "下载后校验"}</dd>
-                  </div>
-                  <div>
-                    <dt>保存位置</dt>
-                    <dd className="path">{selectedMedia.output}</dd>
-                  </div>
-                </dl>
-                {selectedMedia.error && (
-                  <div className="error-banner">{selectedMedia.error}</div>
-                )}
-                <div className="detail-tools">
-                  {page === "downloads" && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          start("enrich", { job_id: selectedMedia.id })
-                        }
-                        disabled={busy}
-                      >
-                        补全预览
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          start("force", { job_id: selectedMedia.id })
-                        }
-                        disabled={busy || detail.ignored}
-                      >
-                        强制重新下载
-                      </Button>
-                    </>
-                  )}
-                  {contentPresentation(detail).canSource && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        action("open_tweet", { job_id: selectedMedia.id })
-                      }
-                    >
-                      <ExternalLink size={12} />
-                      查看来源
-                    </Button>
-                  )}
-                </div>
-                {page === "downloads" && (
-                  <div className="info-note">
-                    <Info size={15} />
-                    忽略不删除已有文件。取消忽略后，手动继续下载。
-                  </div>
-                )}
-              </div>
-              <footer>
-                {page === "downloads" && (
-                  <Button
-                    variant="outline"
-                    onClick={() => ignore([detail.id], !detail.ignored)}
-                  >
-                    {detail.ignored ? (
-                      <Undo2 size={15} />
-                    ) : (
-                      <EyeOff size={15} />
-                    )}{" "}
-                    {detail.ignored ? "取消忽略" : "忽略内容"}
-                  </Button>
-                )}
-                <Button
-                  onClick={() =>
-                    action(
-                      "open_folder",
-                      { job_id: selectedMedia.id },
-                      desktop ? undefined : "示例文件夹 · 未访问本地文件",
-                    )
-                  }
-                >
-                  <FolderOpen size={15} />
-                  打开文件夹
-                </Button>
-              </footer>
-            </>
-          )}
-        </Modal>
+        <TweetDetail navigation={navigation} tagOptions={data.tag_options} busy={busy}
+          action={action} start={start} ignore={ignore} progress={progress} />
         {localImport && (
           <LocalImportDialog library={localImport} close={() => setLocalImport(null)} changed={localChanged} />
         )}

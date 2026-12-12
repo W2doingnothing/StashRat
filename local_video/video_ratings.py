@@ -121,7 +121,9 @@ class VideoRatings:
                     src TEXT NOT NULL, src_root TEXT NOT NULL, dest TEXT NOT NULL, signature TEXT NOT NULL,
                     digest TEXT NOT NULL, old_score INTEGER, jobs TEXT NOT NULL,
                     trashed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
-                CREATE INDEX IF NOT EXISTS video_trash_library ON video_trash(library,source,entry_id,media_id,phase);""")
+                CREATE INDEX IF NOT EXISTS video_trash_library ON video_trash(library,source,entry_id,media_id,phase);
+                CREATE INDEX IF NOT EXISTS video_trash_telegram_media ON video_trash(library,media_id,phase)
+                    WHERE source='telegram';""")
 
     @staticmethod
     def _key(*parts):

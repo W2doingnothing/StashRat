@@ -3,9 +3,76 @@ import unittest
 from pathlib import Path
 from local_video.store import Store
 from local_video.discovery import Video
+from local_video.local_collection import LocalCollection
 
 
 class ResourceTests(unittest.TestCase):
+    def test_local_page_batches_details_and_preserves_membership_order(self):
+        LocalCollection(self.store)
+        db = self.store.db
+        libraries = {k: str(self.root/k) for k in ('b', 'a')}
+        with db:
+            db.executemany("""INSERT INTO local_entries(id,kind,digest,title,extension,bytes,added)
+                VALUES (?,'video',?,?,'mp4',5,?)""", [(i,i,i,i) for i in range(1,104)])
+            for lib in ('b', 'a', 'other'):
+                db.execute('INSERT INTO local_memberships SELECT ?,id FROM local_entries', (lib,))
+            db.execute("INSERT INTO local_tags SELECT id,'z','Z' FROM local_entries")
+            db.execute("INSERT INTO local_tags SELECT id,'a','A' FROM local_entries")
+            db.executemany("""INSERT INTO local_locations(entry,path,path_key,root,directory,managed,owner,sig)
+                VALUES (103,?,?,'',0,0,?,'')""", [('b.mp4','b','b'), ('a.mp4','a','a')])
+        statements = []
+        db.set_trace_callback(statements.append)
+        try:
+            page = self.store.resources.page(libraries.values(), libraries=libraries, limit=100)
+        finally:
+            db.set_trace_callback(None)
+        self.assertLessEqual(len(statements), 5)
+        self.assertEqual([r['key'] for r in page['resources']], [f'local:{i}' for i in range(103,3,-1)])
+        self.assertTrue(all(r['tags'] == ['A','Z'] for r in page['resources']))
+        self.assertEqual([(r['library_id'],r['filename']) for r in page['resources'][0]['locations']],
+                         [('a','a.mp4'), ('b','b.mp4')])
+        last = self.store.resources.page(libraries.values(), libraries=libraries, limit=100, offset=200)
+        self.assertEqual((last['total'], last['offset'], len(last['resources'])), (103,100,3))
+        self.assertEqual(last['resources'][0]['locations'][0]['state'], 'missing')
+
+    def test_share_page_visibility_scales_with_cards(self):
+        LocalCollection(self.store)
+        db = self.store.db
+        root = str((self.root/'a').resolve())
+        with db:
+            source = db.execute("""INSERT INTO model_sources(platform,scope,kind,label)
+                                   VALUES ('telegram','test','test','')""").lastrowid
+            db.execute("""WITH RECURSIVE nums(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM nums WHERE i<400)
+                INSERT INTO model_contents(id,source_id,native_id) SELECT i,?,i FROM nums""", (source,))
+            db.execute("INSERT INTO model_media SELECT id,id,id,'video' FROM model_contents")
+            db.execute("INSERT INTO model_variants SELECT id,id,'best','mp4',0,0 FROM model_media")
+            db.execute("""INSERT INTO model_locations(id,variant_id,output,state)
+                          SELECT id,id,?,'completed' FROM model_variants""", (root,))
+            db.execute("INSERT INTO model_saved(media_id,added_at) SELECT id,id FROM model_media")
+            db.execute("INSERT INTO telegram_saved SELECT 'a',id,id,id,id,1,'' FROM model_locations")
+            db.execute("INSERT INTO local_tags SELECT id,'tag','Tag' FROM model_media")
+            db.execute("INSERT INTO duplicate_links VALUES ('local',400,'',?,'','other','','')", (root,))
+        # Limit VM work, independent of wall-clock speed. A full library scan
+        # for each card takes millions of instructions on this fixture.
+        ticks = []
+        db.set_progress_handler(lambda: ticks.append(1), 1000)
+        try:
+            page = self.store.resources.page([root], libraries={'a':root}, share_cards=True, share_titles_only=True)
+        finally:
+            db.set_progress_handler(None, 0)
+        self.assertLess(len(ticks), 500)
+        self.assertEqual(page['total'], 399)
+        self.assertEqual(page['resources'][0]['key'], 'content:399')
+        statements = []
+        db.set_trace_callback(statements.append)
+        try:
+            desktop = self.store.resources.page([root], libraries={'a':root}, local_tags=True)
+        finally:
+            db.set_trace_callback(None)
+        self.assertEqual(desktop['total'], 400)
+        self.assertTrue(all(r['tags'] == ['Tag'] for r in desktop['resources']))
+        self.assertEqual(sum('FROM local_tags' in sql for sql in statements), 1)
+
     def test_page_loads_tags_in_one_query(self):
         for i in range(5):
             self.add(tid=str(i))

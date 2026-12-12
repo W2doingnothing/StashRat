@@ -3,7 +3,7 @@
 from pathlib import Path
 import threading
 from contextlib import contextmanager
-from time import monotonic, sleep
+from time import monotonic
 from urllib.parse import urlsplit
 
 from .assets import LibraryAssets
@@ -11,7 +11,6 @@ from .bridge_contracts import ACTIONS, BridgeResponse, validate_request
 from .libraries import LibraryManager
 from .local_groups import LocalGroups
 from .previews import PreviewCache
-from .runner import Runner
 from .security import Vault
 from .store import Store
 from .services.settings import SettingsService, random_video_libraries
@@ -33,15 +32,11 @@ from .services.telegram_automation import TelegramAutomation
 from .services.telegram_transport import TelegramTransportError
 from .services.duplicates import DuplicateScan
 from .services.overview import random_media, x_download_totals
+from .services.task_coordination import STORAGE_WRITES, TaskCoordinator
 
 
-_STORAGE_WRITES = frozenset({
-    'start', 'x_likes_retry', 'organize', 'removal_start', 'removal_retry',
-    'library_add', 'library_update', 'library_remove',
-    'local_import_start', 'local_import_retry', 'local_file_manage',
-    'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update', 'duplicates_recycle',
-    'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending',
-})
+TRASH_CLEANUP_INTERVAL_SECONDS = 300
+BACKFILL_RETRY_INTERVAL_SECONDS = 60
 
 
 class DesktopService:
@@ -101,6 +96,8 @@ class DesktopService:
                 self._libraries, self._store, self._native, self._runtime, self._data,
                 self._settings_service, idle_check=self._storage_idle,
             )
+            self._tasks = TaskCoordinator(self._libraries, self._migration, self._runtime, self._local,
+                                          self._telegram, self._duplicates)
             self._telegram_automation = TelegramAutomation(
                 lambda: self._settings['telegram_scan_rules'], self._telegram.start_automatic_scan,
                 self._telegram.automatic_scan_result, self._telegram._discovery,
@@ -249,7 +246,7 @@ class DesktopService:
                           'overview_random', 'overview_downloads', 'saved_image',
                           'local_media_preview', 'local_comic_page', 'duplicates_preview', 'library_migration_plan',
                           'library_migration_status') or (
-                              isinstance(action, str) and action.startswith('tg_') and action not in _STORAGE_WRITES):
+                              isinstance(action, str) and action.startswith('tg_') and action not in STORAGE_WRITES):
                 data = self._dispatch(action, payload)
             else:
                 with self._lock: data = self._dispatch(action, payload)
@@ -263,12 +260,7 @@ class DesktopService:
             self._video_ratings.check_library_root(request['path'])
         if action in ('library_migration_plan','library_migration_start'):
             self._video_ratings.check_library_root(request['path'])
-        if action in _STORAGE_WRITES or action == 'settings' and 'output' in request:
-            library = None if action == 'start' and request.get('mode') in ('force', 'enrich', 'retry_failed') else request.get('library_id')
-            if action == 'x_likes_retry' and self._downloads.manual_likes:
-                library = self._downloads.manual_likes['library_id']
-            if self._migration.pending(library) or self._libraries.auto_flatten_pending(library):
-                raise ValueError('请先完成该媒体库的整库迁移或脱壳整理')
+        self._tasks.check_action(action, request, self._downloads.manual_likes)
         return self._handlers[action](request)
 
     @staticmethod
@@ -278,10 +270,9 @@ class DesktopService:
     @contextmanager
     def _rating_storage(self):
         with self._lock:
-            if (self._closed or self._migration.pending() or self._libraries.auto_flatten_pending()
-                    or self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
-                    or self._telegram._queue.busy()):
-                raise ValueError('媒体库正在写入，请等当前任务结束后再移动垃圾库文件')
+            if self._closed:
+                raise ValueError('窗口正在关闭')
+            self._tasks.require_maintenance()
             yield
 
     def _desktop_cover(self, request):
@@ -316,8 +307,7 @@ class DesktopService:
         return self._video_ratings.configure(path) if (path := self._native.choose_folder()) else None
 
     def _storage_idle(self):
-        with self._local.lock:
-            return not any(job['stage'] in ('scanning', 'importing') for job in self._local.jobs.values())
+        return self._tasks.local_idle()
 
     def _remove_x_account(self, p):
         if self._downloads.downloading() or self._downloads.scanning_likes():
@@ -376,7 +366,7 @@ class DesktopService:
         with self._lock:
             if self._migration.pending() or self._runtime.removing():
                 return
-            if self._telegram_authorized():
+            if not self._libraries.auto_flatten_pending() and self._telegram_authorized():
                 self._telegram._queue.resume_scheduled()
             if self._runtime.busy() or self._downloads.manual_hold:
                 return
@@ -385,7 +375,7 @@ class DesktopService:
                 if (identifier in attempted or self._libraries.auto_flatten_pending(identifier)
                         or identifier in self._library_service.errors or not Path(path).is_dir()):
                     continue
-                if self._store.runnable_ids(path, automatic=True):
+                if self._store.has_automatic_jobs(path):
                     self._downloads.start({'library_id': identifier}, automatic=True)
                     attempted.add(identifier)
                     break
@@ -399,15 +389,20 @@ class DesktopService:
                                    and not self._libraries.auto_flatten_pending(target), target)
             except (OSError, ValueError):
                 pass  # A failed local X automation update does not block Telegram.
-            can_scan = storage_ready and self._telegram_authorized()
+            can_scan = storage_ready and not self._libraries.auto_flatten_pending() and self._telegram_authorized()
             if can_scan and not self._settings['schedule_enabled']:
                 self._telegram._queue.resume_scheduled(background_only=True)
             now = monotonic()
-            if storage_ready and now >= self._next_trash_cleanup and not self._runtime.removing():
-                self._next_trash_cleanup = now + 300
-                self._video_ratings.cleanup()
+            if storage_ready and now >= self._next_trash_cleanup:
+                try:
+                    self._tasks.require_maintenance()
+                except ValueError:
+                    pass  # Busy: retry next tick without consuming the cleanup interval.
+                else:
+                    self._next_trash_cleanup = now + TRASH_CLEANUP_INTERVAL_SECONDS
+                    self._video_ratings.cleanup()
             if can_scan and now >= self._next_backfill_attempt:
-                self._next_backfill_attempt = now + 60
+                self._next_backfill_attempt = now + BACKFILL_RETRY_INTERVAL_SECONDS
                 try:
                     self._telegram.resume_backfill()
                 except (ValueError, TelegramTransportError):
@@ -421,11 +416,10 @@ class DesktopService:
     def _likes_scanned(self, library_id):
         self._scheduler.attempted.discard(library_id)
         if (self._settings['schedule_enabled'] or self._runtime.busy() or self._downloads.manual_hold
-                or self._runtime.removing() or self._migration.pending(library_id)
-                or self._libraries.auto_flatten_pending(library_id)):
+                or self._runtime.removing() or self._tasks.layout_pending(library_id)):
             return
         library = self._libraries.get(library_id)
-        if self._store.runnable_ids(library['path'], automatic=True):
+        if self._store.has_automatic_jobs(library['path']):
             self._downloads.start({'library_id': library_id}, automatic=True)
 
     def _telegram_automation_status(self, request):
@@ -441,8 +435,8 @@ class DesktopService:
 
     def continue_downloads(self):
         with self._lock:
-            if self._migration.pending():
-                raise ValueError('请先完成媒体库迁移')
+            if self._tasks.layout_pending():
+                raise ValueError('请先完成媒体库迁移或脱壳整理')
             self._downloads.set_manual_hold(False)
             if self._telegram_authorized():
                 self._telegram._queue.set_manual_hold(False)
@@ -450,26 +444,7 @@ class DesktopService:
                 self._scheduled_downloads(set())
 
     def _change_storage(self, library_id, operation, request):
-        if not self._storage_idle() or self._runtime.removing():
-            raise ValueError('请等待本地入库、文件移除或云盘任务结束')
-        path = self._libraries.get(library_id)['path']
-        runner = self._runtime.runner
-        if self._runtime.busy():
-            if not isinstance(runner, Runner) or runner.settings['output'] != path:
-                raise ValueError('请先完成或暂停当前文件操作')
-            runner.cancel.set()
-        queue = self._telegram._queue
-        with queue.condition:
-            jobs = [job for job in queue.list() if job['library_id'] == library_id]
-            targets = {job['id'] for job in jobs}
-            if active := [job['id'] for job in jobs if job['state'] in ('queued', 'waiting', 'downloading', 'deferred')]:
-                queue.control('pause', active)
-        deadline = monotonic() + 3
-        while self._runtime.busy() or queue.has_active(targets):
-            if monotonic() >= deadline:
-                raise ValueError('正在保存下载断点，请稍后继续')
-            sleep(.05)
-        return operation(request)
+        return self._tasks.change_storage(library_id, operation, request)
 
     def _set_auto_flatten(self, request):
         library_id = request['library_id']
@@ -506,8 +481,7 @@ class DesktopService:
         return self._playback.issue_path(path, signature[2], signature[:4], self._window.real_url or '')
 
     def _ignore_skipped_duplicate(self, p):
-        if self._runtime.busy() or self._runtime.removing() or not self._storage_idle():
-            raise ValueError('媒体库正在写入，请稍后重试')
+        self._tasks.require_maintenance(allow_waiting=True)
         queue = self._telegram._queue
         with queue.condition:
             if queue.active:
@@ -517,9 +491,7 @@ class DesktopService:
         return result
 
     def _recycle_duplicates(self, p, *, batch=False):
-        if (self._runtime.busy() or self._runtime.removing() or not self._storage_idle()
-                or self._telegram._queue.busy()):
-            raise ValueError('媒体库正在写入，请等当前任务结束后再去重')
+        self._tasks.require_maintenance()
         result = (self._duplicates.batch_apply if batch else self._duplicates.recycle)(p)
         if result['recycled']:
             self._runtime.emit({'type':'changed'})

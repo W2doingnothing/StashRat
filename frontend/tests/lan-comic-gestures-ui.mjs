@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { coreAssets, serveAsset } from "./lan-assets.mjs";
 import { chromium } from "playwright";
 
-const root=new URL("../public/lan/",import.meta.url);
 const origin="http://127.0.0.1:31278";
 const browser=await chromium.launch({channel:"msedge",headless:true});
 try {
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
   page.setDefaultTimeout(4000);
-  const files={"/":["index.html","text/html"],"/share.js":["share.js","text/javascript"],"/share.css":["share.css","text/css"]};
   const api={
     "/api/rating-session":{permission:"view"},
     "/api/libraries":[{id:"fixture",name:"Comic library"}],
@@ -17,10 +15,7 @@ try {
   };
   await page.route(origin+"/**",route=>{
     const path=new URL(route.request().url()).pathname;
-    if(files[path]){
-      const [name,type]=files[path];
-      return route.fulfill({body:readFileSync(new URL(name,root)),contentType:type+"; charset=utf-8"});
-    }
+    if(coreAssets[path])return serveAsset(route,coreAssets[path]);
     if(path in api)return route.fulfill({json:api[path]});
     if(path.startsWith("/fixture/page-"))return route.fulfill({contentType:"image/svg+xml",
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="240"><rect width="120" height="240"/></svg>'});

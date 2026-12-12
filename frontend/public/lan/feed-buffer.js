@@ -1,0 +1,137 @@
+export function releaseVideo(media) {
+  if (media instanceof HTMLVideoElement) {
+    media.pause();
+    media.controls = false;
+    media.removeAttribute('src');
+    media.load();
+  }
+}
+
+// Keep speculative video elements private until the feed has rechecked access.
+export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
+  const warmVideos = new Map();
+  const triedWarmVideos = new WeakSet();
+  let warmProbe;
+
+  function clearWarmVideos(remove = () => true) {
+    for (const [item, media] of warmVideos) {
+      if (!remove(item)) continue;
+      warmVideos.delete(item);
+      if (warmProbe?.media === media) warmProbe.controller.abort();
+      releaseVideo(media);
+      media.remove();
+    }
+  }
+  function clipReady(media) {
+    return media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+  }
+  function warmClip(item, priority) {
+    let media = warmVideos.get(item);
+    if (!media) {
+      media = document.createElement('video');
+      media.muted = true;
+      media.playsInline = true;
+      media.preload = priority ? 'auto' : 'metadata';
+      warmVideos.set(item, media);
+      const advance = () => {
+        if (warmVideos.get(item) === media) onProgress();
+      };
+      media.addEventListener('canplay', advance, { once: true });
+      media.addEventListener('error', advance, { once: true });
+      media.src = item.url;
+    } else if (priority && !clipReady(media) && media.preload !== 'auto') {
+      media.preload = 'auto';
+    }
+    return media;
+  }
+  function preload(targets, video) {
+    clearWarmVideos((item) => !targets.includes(item));
+    let priority = true;
+    for (const item of targets) {
+      const media = warmClip(item, priority);
+      // Advance preload priority when the nearer clip has started buffering, not merely when it has metadata.
+      if (priority && !media.error && !clipReady(media)) primeNextVideo(media, video);
+      priority = priority && (Boolean(media.error) || clipReady(media));
+    }
+  }
+  function primeNextVideo(media, video) {
+    // Keep capacity for the current clip and start only one real preload at a time.
+    if (warmProbe || triedWarmVideos.has(media) || video.paused || !clipReady(video)) return;
+    const controller = new AbortController();
+    const probe = { controller, media };
+    warmProbe = probe;
+    triedWarmVideos.add(media);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    void waitForClip(media, controller.signal)
+      .then((result) => {
+        // Retain the startup buffer without asking for the full remaining file.
+        if (result === 'ready') media.preload = 'metadata';
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        if (warmProbe !== probe) return;
+        warmProbe = undefined;
+        onProgress();
+      });
+  }
+
+  function waitForClip(media, signal) {
+    const failed = () => (media.error?.code === MediaError.MEDIA_ERR_NETWORK ? 'retry' : 'unsupported');
+    if (signal.aborted) return Promise.resolve('retry');
+    if (media.error) return Promise.resolve(failed());
+    if (clipReady(media)) return Promise.resolve('ready');
+    return new Promise((resolve) => {
+      let finished = false;
+      function done(result) {
+        if (finished) return;
+        finished = true;
+        media.removeEventListener('loadeddata', ready);
+        media.removeEventListener('canplay', ready);
+        media.removeEventListener('error', broken);
+        signal.removeEventListener('abort', aborted);
+        media.pause();
+        resolve(result);
+      }
+      function ready() {
+        if (clipReady(media)) done('ready');
+      }
+      function broken() {
+        done(failed());
+      }
+      function aborted() {
+        done('retry');
+      }
+      media.addEventListener('loadeddata', ready);
+      media.addEventListener('canplay', ready);
+      media.addEventListener('error', broken);
+      signal.addEventListener('abort', aborted, { once: true });
+      // Some mobile browsers ignore preload=auto for detached videos. After authorization,
+      // prime this one target muted and invisible; never expose it until a frame is available.
+      media.classList.add('feed-staged-video');
+      feedStage.append(media);
+      void media.play().catch((error) => {
+        if (error.name === 'NotSupportedError') broken();
+        // NotAllowedError can still be followed by a successful passive preload.
+      });
+      ready();
+    });
+  }
+
+  function prepare(media, signal) {
+    warmProbe?.controller.abort();
+    return waitForClip(media, signal);
+  }
+  function take(item) {
+    const media = warmVideos.get(item);
+    warmVideos.delete(item);
+    return media;
+  }
+  return {
+    preload,
+    prepare,
+    take,
+    has: (item) => warmVideos.has(item),
+    stage: (item) => warmClip(item, true),
+    clear: clearWarmVideos,
+  };
+}

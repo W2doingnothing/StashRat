@@ -42,6 +42,7 @@ class TelegramService:
         self._lock = Lock()
         self._account_lock = Lock()
         self._worker = None
+        self._scan_target = None
         self._scan = None
         self._bulk_scan = None
         self._automatic_scan = None
@@ -279,6 +280,7 @@ class TelegramService:
             if backfill:
                 self._discovery.save_backfill(p)
                 self._bulk_scan = scan
+            self._scan_target = library
             self._worker = Thread(target=self._read, args=(scan, p, dates),
                                   name='x2lt-telegram-scan', daemon=True)
             self._worker.start()
@@ -347,6 +349,13 @@ class TelegramService:
                 if scan['backfill'] and state == 'ready':
                     self._discovery.save_backfill(None)
             self._worker = None
+            self._scan_target = None
+
+    def scanning_into(self, library=None):
+        # Cancellation may still have a final batch to flush.
+        with self._lock:
+            return (self._worker is not None and self._worker.is_alive() and self._scan_target is not None
+                    and (library is None or self._scan_target == library))
 
     def start_automatic_scan(self, rule):
         library = self._libraries.get(rule['library_id'])
