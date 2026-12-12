@@ -100,6 +100,7 @@ export function TweetCard({
   return (
     <LibraryCard
       source="x"
+      data-card-key={"x:" + t.id}
       className={"tweet-card " + (selected.includes(t.id) ? "selected" : "")}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest("input,textarea,a")) return;

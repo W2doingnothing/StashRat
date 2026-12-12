@@ -105,7 +105,7 @@ function Workspace() {
     page, scope, collectionRoute, isCollection, authorView, sourceView, localView,
     filter, setFilter, query, setQuery, offset, setOffset, paginate, tagFilters,
     setTagFilters, untagged, setUntagged, selected, setSelected, detail, setDetail,
-    library, setLibrary, adding, setAdding, pendingScroll, resourceKind,
+    library, setLibrary, adding, setAdding, pendingScroll, pendingAnchor, resourceKind,
     chooseResourceKind, toolOpen, setToolOpen, navigate, enterLibrary, changeCollection,
   } = navigation;
   const settingsDrafts = useSettingsDrafts(data?.settings);
@@ -804,6 +804,7 @@ function Workspace() {
                 >
                   {showLocalContent && currentLibrary && (
                     <LocalLibrary
+                      pendingAnchor={pendingAnchor}
                       key={currentLibrary.id}
                       libraryId={currentLibrary.id}
                       libraries={data.libraries}

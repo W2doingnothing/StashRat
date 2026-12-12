@@ -10,7 +10,8 @@ import {
   Pencil,
   Radio,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from "react";
+import type { LibraryAnchor } from "./useWorkspaceNavigation";
+import { useCallback, useLayoutEffect, useEffect, type RefObject, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { call } from "./api";
 import { enqueuePreview } from "./thumbnailCache";
 import { ComicReader } from "./ComicReader";
@@ -721,6 +722,7 @@ function LocalCard({
   return (
     <LibraryCard
       source={source}
+      data-card-key={rowKey(item)}
       className={[
         "local-card",
         group && "local-group-card",
@@ -1311,6 +1313,7 @@ function GroupDetails({
 }
 
 export function LocalLibrary({
+  pendingAnchor,
   libraryId,
   libraries,
   query,
@@ -1336,6 +1339,7 @@ export function LocalLibrary({
   notify: (message: string) => void;
   standalone: boolean;
   toolbar?: ReactNode;
+  pendingAnchor: RefObject<LibraryAnchor | undefined>;
   infiniteScroll?: boolean;
   mixed?: MixedLibrary;
 }) {
@@ -1378,7 +1382,7 @@ export function LocalLibrary({
   const continuous = useContinuousPages({
     enabled: infiniteScroll, scope: filter, revision: `${revision}:${reload}`,
     grid,
-    pageSize, key: libraryRowKey,
+    pageSize, key: libraryRowKey, initialThrough: pendingAnchor.current?.through,
     load: async (requested) => {
       const page = await loadPage(requested);
       return { ...page, rows: page.items };
@@ -1389,6 +1393,15 @@ export function LocalLibrary({
     : pagedData?.scope === filter ? pagedData : null;
   useMasonry(grid, !!data?.items.length, data?.items.map(libraryRowKey).join(",") ?? "",
     ".library-media-card");
+  useLayoutEffect(() => {
+    const saved = pendingAnchor.current;
+    if (!saved || !data || !grid.current) return;
+    const card = [...grid.current.querySelectorAll<HTMLElement>("[data-card-key]")]
+      .find(node => node.dataset.cardKey === saved.key);
+    pendingAnchor.current = undefined;
+    const top = card ? window.scrollY + card.getBoundingClientRect().top - saved.top : saved.scroll;
+    window.scrollTo({top, behavior: "instant"});
+  }, [data, pendingAnchor]);
   useEffect(() => {
     if (infiniteScroll) return;
     let alive = true;

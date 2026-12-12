@@ -46,6 +46,7 @@ export function TweetThumbnail({
   const [visible, setVisible] = useState(false);
   const { image, failed, onError } = useThumbnail("x", media.id, {
     available: desktop,
+    unloadOffscreen: true,
     visible,
     version: media.state === "completed" ? "saved" : "remote",
   });

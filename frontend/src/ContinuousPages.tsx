@@ -10,6 +10,7 @@ type Options<T> = {
   scope: string;
   revision?: string | number;
   pageSize: number;
+  initialThrough?: number;
   load: (offset: number) => Promise<Page<T>>;
   key: (row: T) => string;
   grid: RefObject<HTMLDivElement | null>;
@@ -93,7 +94,7 @@ export function useContinuousPages<T>(options: Options<T>) {
         done = page.offset !== next || !page.rows.length || next + pageSize >= total;
         next += pageSize;
       } while (!done && next < through);
-      if (offset) captureScroll();
+      if (original.ready) captureScroll();
       update({ ...original, revision, rows: Array.from(rows.values()), total, next,
         loading: false, ready: true, done, error: "", retry: undefined });
     } catch (reason) {
@@ -112,7 +113,7 @@ export function useContinuousPages<T>(options: Options<T>) {
     const previous = current.current;
     const original = previous?.scope === scope ? previous : emptyView<T>(scope, revision);
     if (original.revision !== revision || !original.ready || original.loading) {
-      void request(original, { offset: 0, through: Math.max(pageSize, original.next) });
+      void request(original, { offset: 0, through: Math.max(pageSize, original.next, config.current.initialThrough ?? 0) });
     }
     return () => { generation.current++; };
   }, [active, enabled, scope, revision, pageSize, request, update]);
