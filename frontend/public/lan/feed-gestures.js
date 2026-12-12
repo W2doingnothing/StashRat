@@ -1,0 +1,303 @@
+const FEED_TAP_WINDOW_MS = 280;
+const FEED_TAP_SEEK_SECONDS = 5;
+const FEED_TAP_BACK_ZONE_RATIO = 1 / 3;
+const AXIS_LOCK_MIN_PX = 12,
+  DIAGONAL_LOCK_PX = 25,
+  SEEK_AXIS_RATIO = 1.14,
+  VERTICAL_AXIS_RATIO = 1.3;
+const MAX_SCRUB_SECONDS = 240,
+  SEEK_MIN_PX = 15,
+  TAP_SLOP_PX = 10,
+  CLICK_SUPPRESSION_MS = 340;
+const SWIPE_MIN_PX = 48,
+  SWIPE_HEIGHT_RATIO = 0.075,
+  EDGE_RESISTANCE = 0.24;
+const SLIDE_MS = 210,
+  REBOUND_MS = 160,
+  WHEEL_MIN_DELTA = 18,
+  WHEEL_INTERVAL_MS = 420;
+
+// Read the active video through the player, as a buffered element can replace it.
+export function createFeedGestures({ $, feed, feedStage, seek, player }) {
+  let generation = 0;
+  let feedTapTimer,
+    feedTapQuietUntil = 0;
+  function toggleFeedPlayback() {
+    if (player.video.paused) {
+      player.feedStatus('');
+      void player.video.play().catch(() => {});
+    } else player.video.pause();
+  }
+  function clearFeedTaps() {
+    clearTimeout(feedTapTimer);
+    feedTapTimer = undefined;
+    feedTapQuietUntil = 0;
+  }
+  feedStage.onclick = (event) => {
+    const now = performance.now();
+    if (now < ignoreClickUntil || moving || player.busy || player.current < 0) return;
+    if (event.detail === 0) {
+      clearFeedTaps();
+      toggleFeedPlayback();
+      return;
+    } // Keyboard and assistive activation.
+    if (now < feedTapQuietUntil) return;
+    if (feedTapTimer !== undefined) {
+      clearFeedTaps();
+      feedTapQuietUntil = now + FEED_TAP_WINDOW_MS;
+      const duration = maxSeek();
+      if (!duration) return;
+      const bounds = feedStage.getBoundingClientRect();
+      const rewind = event.clientX - bounds.left < bounds.width * FEED_TAP_BACK_ZONE_RATIO;
+      const offset = rewind ? -FEED_TAP_SEEK_SECONDS : FEED_TAP_SEEK_SECONDS;
+      player.video.currentTime = Math.min(duration, Math.max(0, player.video.currentTime + offset));
+      return;
+    }
+    feedTapTimer = setTimeout(() => {
+      clearFeedTaps();
+      if (feed.open && !moving && !player.busy && player.current >= 0) toggleFeedPlayback();
+    }, FEED_TAP_WINDOW_MS);
+  };
+
+  const neighborStage = $('feed-neighbor'),
+    neighborImage = $('feed-neighbor-image');
+  const fingerFeedback = $('feed-gesture-feedback');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let finger = null,
+    ignoreClickUntil = 0,
+    lastWheel = -Infinity,
+    dragOffset = 0,
+    dragDirection = 0,
+    moving = false;
+  const activeAnimations = new Set();
+
+  function maxSeek() {
+    return Number.isFinite(player.video.duration) && player.video.duration > 0 && player.video.seekable.length
+      ? player.video.duration
+      : 0;
+  }
+  function clockTime(seconds) {
+    const whole = Math.floor(Math.abs(seconds));
+    const s = String(whole % 60).padStart(2, '0');
+    const m = Math.floor(whole / 60);
+    return m < 60 ? m + ':' + s : Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + s;
+  }
+  function clearDrag() {
+    dragOffset = 0;
+    dragDirection = 0;
+    player.video.style.removeProperty('transform');
+    neighborStage.style.removeProperty('transform');
+    neighborStage.hidden = true;
+  }
+  function showNeighbor(direction) {
+    const item = player.neighbor(direction);
+    const cover = item?.cover || '';
+    neighborStage.hidden = false;
+    $('feed-neighbor-title').textContent = item?.title || '';
+    if (cover) {
+      if (neighborImage.getAttribute('src') !== cover) neighborImage.src = cover;
+      neighborImage.hidden = false;
+    } else {
+      neighborImage.removeAttribute('src');
+      neighborImage.hidden = true;
+    }
+  }
+  neighborImage.addEventListener('error', () => {
+    neighborImage.hidden = true;
+  });
+  function transformY(distance) {
+    return 'translate3d(0,' + distance + 'px,0)';
+  }
+  function dragVideo(delta) {
+    if (reducedMotion.matches) return;
+    const height = feedStage.clientHeight || innerHeight;
+    dragDirection = delta < 0 ? 1 : -1;
+    dragOffset = Math.max(-height, Math.min(height, delta));
+    if (player.current === 0 && dragDirection === -1) dragOffset *= EDGE_RESISTANCE;
+    showNeighbor(dragDirection);
+    player.video.style.transform = transformY(dragOffset);
+    neighborStage.style.transform = transformY(dragOffset + dragDirection * height);
+  }
+  async function slideFeed(direction, show) {
+    if (reducedMotion.matches) {
+      clearDrag();
+      if (show) show();
+      return;
+    }
+    const height = feedStage.clientHeight || innerHeight;
+    const sign = direction || dragDirection;
+    if (!sign || (!show && !dragOffset)) {
+      clearDrag();
+      if (show) show();
+      return;
+    }
+    const start = sign === dragDirection ? dragOffset : 0;
+    const end = direction ? -direction * height : 0;
+    showNeighbor(sign);
+    const settings = {
+      duration: direction ? SLIDE_MS : REBOUND_MS,
+      easing: 'cubic-bezier(.22,.75,.25,1)',
+      fill: 'both',
+    };
+    const tracks = [
+      player.video.animate([{ transform: transformY(start) }, { transform: transformY(end) }], settings),
+      neighborStage.animate(
+        [{ transform: transformY(start + sign * height) }, { transform: transformY(end + sign * height) }],
+        settings,
+      ),
+    ];
+    tracks.forEach((track) => activeAnimations.add(track));
+    const started = generation;
+    moving = true;
+    player.updateControls();
+    try {
+      await Promise.all(tracks.map((track) => track.finished));
+      if (feed.open && started === generation && show) show();
+    } catch {
+    } finally {
+      tracks.forEach((track) => {
+        activeAnimations.delete(track);
+        track.cancel();
+      });
+      if (started === generation) {
+        clearDrag();
+        moving = false;
+        player.updateControls();
+      }
+    }
+  }
+  function lockGesture(dx, dy) {
+    const ax = Math.abs(dx),
+      ay = Math.abs(dy);
+    if (Math.max(ax, ay) < AXIS_LOCK_MIN_PX) return '';
+    if (ax >= ay * SEEK_AXIS_RATIO) return 'seek';
+    if (ay >= ax * VERTICAL_AXIS_RATIO) return 'vertical';
+    if (Math.hypot(dx, dy) >= DIAGONAL_LOCK_PX) return 'seek';
+    return '';
+  }
+  function updateFinger(event) {
+    const dx = event.clientX - finger.x,
+      dy = event.clientY - finger.y;
+    finger.axis = finger.axis || lockGesture(dx, dy);
+    if (!finger.axis) return { dx, dy };
+    clearFeedTaps();
+    feedStage.dataset.gesture = finger.axis;
+    if (finger.axis === 'seek') {
+      const duration = maxSeek();
+      if (!duration) {
+        fingerFeedback.textContent = '此视频暂不可拖动进度';
+        fingerFeedback.hidden = false;
+        return { dx, dy };
+      }
+      const width = feedStage.clientWidth || innerWidth;
+      const span = Math.min(MAX_SCRUB_SECONDS, duration);
+      const next = Math.min(duration, Math.max(0, finger.time + (dx / width) * span));
+      const delta = next - finger.time;
+      finger.target = next;
+      seek.value = String(Math.round((next / duration) * seek.max));
+      const time = clockTime(next) + ' / ' + clockTime(duration);
+      fingerFeedback.textContent = feed.classList.contains('clean')
+        ? time
+        : (delta >= 0 ? '+' : '−') + clockTime(delta) + ' · ' + time;
+      fingerFeedback.hidden = false;
+    } else {
+      dragVideo(dy);
+    }
+    return { dx, dy };
+  }
+  function endFinger(event, cancelled = false) {
+    if (finger?.id !== event.pointerId) return;
+    const delta = cancelled ? null : updateFinger(event);
+    const state = finger;
+    finger = null;
+    delete feedStage.dataset.gesture;
+    fingerFeedback.hidden = true;
+    if (cancelled || state.axis || Math.hypot(delta?.dx || 0, delta?.dy || 0) > TAP_SLOP_PX) {
+      clearFeedTaps();
+      ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
+    }
+    if (!cancelled && state.axis === 'seek' && state.target != null && Math.abs(delta.dx) >= SEEK_MIN_PX) {
+      try {
+        player.video.currentTime = state.target;
+      } catch {}
+    }
+    if (
+      !cancelled &&
+      state.axis === 'vertical' &&
+      Math.abs(delta.dy) >= Math.max(SWIPE_MIN_PX, (feedStage.clientHeight || innerHeight) * SWIPE_HEIGHT_RATIO)
+    ) {
+      const direction = delta.dy < 0 ? 1 : -1;
+      if (player.current + direction >= 0) {
+        void player.stepFeed(direction);
+        return;
+      }
+    }
+    if (dragOffset) void slideFeed(0);
+    player.syncVideo();
+  }
+  feedStage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || !e.isPrimary || moving || player.busy || finger) return;
+    finger = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      time: player.video.currentTime || 0,
+      axis: '',
+      target: null,
+    };
+    feedStage.setPointerCapture(e.pointerId);
+  });
+  feedStage.addEventListener('pointermove', (e) => {
+    if (finger?.id === e.pointerId) updateFinger(e);
+  });
+  feedStage.addEventListener('pointercancel', (e) => endFinger(e, true));
+  feedStage.addEventListener('lostpointercapture', (e) => endFinger(e, true));
+  feedStage.addEventListener('pointerup', (e) => endFinger(e));
+  feedStage.addEventListener(
+    'wheel',
+    (e) => {
+      if (Math.abs(e.deltaY) < WHEEL_MIN_DELTA || performance.now() - lastWheel < WHEEL_INTERVAL_MS) return;
+      e.preventDefault();
+      lastWheel = performance.now();
+      void player.stepFeed(e.deltaY > 0 ? 1 : -1);
+    },
+    { passive: false },
+  );
+  feed.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (step && e.target !== seek) {
+      e.preventDefault();
+      void player.stepFeed(step);
+    }
+  });
+
+  function reset() {
+    generation++;
+    clearFeedTaps();
+    ignoreClickUntil = 0;
+    lastWheel = -Infinity;
+    moving = false;
+    finger = null;
+    delete feedStage.dataset.gesture;
+    fingerFeedback.hidden = true;
+    activeAnimations.forEach((track) => track.cancel());
+    activeAnimations.clear();
+    clearDrag();
+    neighborImage.removeAttribute('src');
+    $('feed-neighbor-title').textContent = '';
+  }
+  return {
+    get moving() {
+      return moving;
+    },
+    get dragging() {
+      return Boolean(dragOffset);
+    },
+    get seeking() {
+      return finger?.axis === 'seek';
+    },
+    slide: slideFeed,
+    clearTaps: clearFeedTaps,
+    reset,
+  };
+}

@@ -30,26 +30,30 @@ class Resources:
     def _scope(self, outputs):
         paths=list(dict.fromkeys(str(Path(p).resolve()) for p in outputs))
         if not paths:return '0',[]
-        return "l.state='completed' AND ratings_hidden.model_location IS NULL AND l.output IN ("+','.join('?' for _ in paths)+')',paths
+        marks = ','.join('?' for _ in paths)
+        return f"""l.state='completed' AND l.output IN ({marks}) AND NOT EXISTS (
+            SELECT 1 FROM telegram_saved st JOIN model_variants tv ON tv.id=st.variant
+            JOIN video_trash hidden ON hidden.library=st.library AND hidden.media_id=tv.media_id
+            WHERE st.model_location=l.id AND hidden.source='telegram'
+              AND hidden.phase IN ('active','expired','restoring','expiring'))""", paths
 
-    def _base(self):
-        return """ FROM model_locations l JOIN model_variants v ON v.id=l.variant_id
-            JOIN model_media m ON m.id=v.media_id JOIN model_contents c ON c.id=m.content_id
-            JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id
-            LEFT JOIN (SELECT st.model_location FROM telegram_saved st JOIN model_variants tv ON tv.id=st.variant
-                JOIN video_trash hidden ON hidden.library=st.library AND hidden.media_id=tv.media_id
-                WHERE hidden.source='telegram' AND hidden.phase IN ('active','expired','restoring','expiring')) ratings_hidden
-            ON ratings_hidden.model_location=l.id """
+    def _base(self, selected=False):
+        # For page details, keep SQLite on the selected IDs before probing locations.
+        join = 'CROSS JOIN' if selected else 'JOIN'
+        return f""" FROM model_contents c JOIN model_media m ON m.content_id=c.id
+            {join} model_variants v ON v.media_id=m.id {join} model_locations l ON l.variant_id=v.id
+            JOIN model_sources s ON s.id=c.source_id JOIN model_saved saved ON saved.media_id=m.id """
 
     @staticmethod
     def _cross_social(content, output):
-        # SQL fragments passed here are internal column names or placeholders.
+        # CROSS JOIN keeps each correlated check on this card's variants. Starting
+        # at output/state instead would re-scan the library for every card.
         return f'''EXISTS (
             SELECT 1 FROM model_media blocked_media
-            JOIN model_variants blocked_variant ON blocked_variant.media_id=blocked_media.id
-            JOIN model_locations blocked_loc ON blocked_loc.variant_id=blocked_variant.id
+            CROSS JOIN model_variants blocked_variant ON blocked_variant.media_id=blocked_media.id
+            CROSS JOIN model_locations blocked_loc ON blocked_loc.variant_id=blocked_variant.id
             LEFT JOIN telegram_saved blocked_tg ON blocked_tg.model_location=blocked_loc.id
-            JOIN duplicate_links link ON
+            CROSS JOIN duplicate_links link ON
               (link.origin_type='x' AND link.origin_id=blocked_loc.legacy_job_id)
               OR (link.origin_type='local' AND link.origin_id=blocked_tg.local_location)
             WHERE blocked_media.content_id={content} AND blocked_loc.output={output}
@@ -60,7 +64,7 @@ class Resources:
     def _cross_local(entry, output):
         return f'''EXISTS (
             SELECT 1 FROM local_locations blocked_loc
-            JOIN duplicate_links link ON link.origin_type='local' AND link.origin_id=blocked_loc.id
+            CROSS JOIN duplicate_links link ON link.origin_type='local' AND link.origin_id=blocked_loc.id
             WHERE blocked_loc.entry={entry} AND link.source_root={output}
               AND link.target_root<>link.source_root)'''
 
@@ -106,10 +110,43 @@ class Resources:
             args.append(normalize_tag(tag)[0])
         return sql, args
 
-    def _local_resource(self, identifier, libraries):
-        e = self.db.execute('SELECT * FROM local_entries WHERE id=?', (identifier,)).fetchone()
-        memberships = [r[0] for r in self.db.execute('SELECT library FROM local_memberships WHERE entry=? ORDER BY library',(identifier,)) if r[0] in libraries]
-        paths = self.db.execute('SELECT id,path,owner FROM local_locations WHERE entry=? ORDER BY id',(identifier,)).fetchall()
+    def _local_labels(self, identifiers):
+        labels = {}
+        if identifiers:
+            marks = ','.join('?' for _ in identifiers)
+            for entry, name in self.db.execute(
+                    f'SELECT entry,name FROM local_tags WHERE entry IN ({marks}) ORDER BY entry,normalized',
+                    identifiers):
+                labels.setdefault(entry, []).append(name)
+        return labels
+
+    def _local_resources(self, identifiers, libraries):
+        if not identifiers:
+            return {}
+        marks = ','.join('?' for _ in identifiers)
+        library_marks = ','.join('?' for _ in libraries)
+        entries = {row['id']: row for row in self.db.execute(f"""
+            SELECT id,digest,title,display_title,kind,extension,bytes,added
+            FROM local_entries WHERE id IN ({marks})""", identifiers)}
+        memberships = {}
+        for entry, library in self.db.execute(f"""
+                SELECT entry,library FROM local_memberships
+                WHERE library IN ({library_marks}) AND entry IN ({marks}) ORDER BY library""",
+                [*libraries, *identifiers]):
+            memberships.setdefault(entry, []).append(library)
+        paths = {}
+        for row in self.db.execute(f"""
+                SELECT entry,id,path,owner FROM local_locations WHERE entry IN ({marks}) ORDER BY entry,id""",
+                identifiers):
+            paths.setdefault(row['entry'], []).append(row)
+        labels = self._local_labels(identifiers)
+        # Preserve roster order even on a page containing only local entries.
+        return {i: self._local_resource(entries[i], libraries, memberships[i], paths.get(i, []), labels.get(i, []))
+                for i in identifiers}
+
+    @staticmethod
+    def _local_resource(e, libraries, memberships, paths, labels):
+        identifier = e['id']
         locations = []
         for lib in memberships:
             choices = [r for r in paths if r['owner'] == lib] or paths[:1]
@@ -118,7 +155,6 @@ class Resources:
                     library_id=lib,output=libraries[lib],filename=Path(row['path']).name if row else e['title'],
                     media_id=str(identifier),media_type=e['kind'],extension=e['extension'],bytes=e['bytes'],
                     state='completed' if row else 'missing',quality='原件',width=0,height=0,error='',verification=''))
-        labels = [r[0] for r in self.db.execute('SELECT name FROM local_tags WHERE entry=? ORDER BY normalized',(identifier,))]
         return dict(key=f'local:{identifier}',platform='local',source_label='本地导入',message_id=str(identifier),
                     media_id=str(identifier),media_type=e['kind'],added_at=e['added'],title=e['display_title'] or e['title'],
                     author='',tags=labels,locations=locations)
@@ -143,7 +179,8 @@ class Resources:
     def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
-        scope,args=self._scope(outputs)
+        locations_scope,location_args=self._scope(outputs)
+        scope,args=locations_scope,location_args.copy()
         if share_titles_only:
             scope += ' AND NOT ' + self._cross_social('c.id', 'l.output')
         if kind!='all':scope+=' AND m.media_type=?';args.append(kind)
@@ -176,12 +213,18 @@ class Resources:
                               + self._base() + ' WHERE ' + scope + (' GROUP BY c.id' if share_cards else '')
                               + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
                 roster_args = [*args,*params]
-                total = self.db.execute('SELECT COUNT(*) FROM ('+candidates+')',roster_args).fetchone()[0]
-                if offset >= total: offset = max(0,(total-1)//limit)*limit
                 order = 'random()' if share_random else 'added DESC,local,tie DESC'
-                roster = self.db.execute(f'SELECT * FROM ({candidates}) ORDER BY {order} LIMIT ? OFFSET ?',
-                                         [*roster_args,limit,offset]).fetchall()
-                local_rows = {r['id']:self._local_resource(r['id'],libraries) for r in roster if r['local']}
+                # Count and page the same narrow IDs without repeating the visibility filters.
+                roster = self.db.execute(f"""
+                    WITH candidates AS MATERIALIZED ({candidates}),
+                         stats AS (SELECT COUNT(*) total FROM candidates)
+                    SELECT local,id,(SELECT total FROM stats) total FROM candidates
+                    ORDER BY {order} LIMIT ? OFFSET (
+                        SELECT CASE WHEN ? >= total THEN max(0,(total-1)/?)*? ELSE ? END FROM stats
+                    )""", [*roster_args,limit,offset,limit,limit,offset]).fetchall()
+                total = roster[0]['total'] if roster else 0
+                if offset >= total: offset = max(0,(total-1)//limit)*limit
+                local_rows = self._local_resources([r['id'] for r in roster if r['local']], libraries)
                 model_ids = [r['id'] for r in roster if not r['local']]
                 if not model_ids:
                     rows = list(local_rows.values())
@@ -197,19 +240,20 @@ class Resources:
             tail_args = [] if share_cards else [limit, 0 if roster is not None else offset]
             entries=self.db.execute('SELECT DISTINCT m.id,m.native_id media_id,m.media_type,c.id content_id,'
                 'c.native_id message_id,c.text,c.author,s.platform,s.scope,s.label,saved.seq,saved.added_at,'
-                'tm.forward_title'+self._base()+' LEFT JOIN telegram_messages tm ON tm.content=c.id WHERE '+
+                'tm.forward_title'+self._base(selected=roster is not None)+' LEFT JOIN telegram_messages tm ON tm.content=c.id WHERE '+
                 scope+tail,[*args,*tail_args]).fetchall()
             if not entries:return {'resources':[],'total':total,'offset':offset}
             ids=[r['id'] for r in entries]
-            locations_scope,location_args=self._scope(outputs)
             preview_version = 'le.digest' if libraries else 'NULL'
             local_join = ' LEFT JOIN local_entries le ON le.id=ts.entry' if libraries else ''
             rows=self.db.execute('SELECT l.*,v.media_id,v.quality,v.extension,v.width,v.height,'
-                f'{preview_version} preview_version,ts.entry local_entry,ts.local_location,ts.library,ts.url,ts.message_order'+self._base()+
+                f'{preview_version} preview_version,ts.entry local_entry,ts.local_location,ts.library,ts.url,ts.message_order'+self._base(selected=True)+
                 ' LEFT JOIN telegram_saved ts ON ts.model_location=l.id'+local_join+' WHERE '+locations_scope+
                 ' AND m.id IN ('+','.join('?' for _ in ids)+') ORDER BY v.width*v.height DESC,l.bytes DESC,l.id DESC',[*location_args,*ids]).fetchall()
             by_media={}
             for row in rows:by_media.setdefault(row['media_id'],[]).append(row)
+            local_labels = self._local_labels(list(dict.fromkeys(
+                r['local_entry'] for r in rows if r['local_entry']))) if local_tags else {}
             tag_keys=list(dict.fromkeys((r['platform'],r['message_id']) for r in entries if not r['scope']))
             labels_by_content={}
             if tag_keys and not share_cards:
@@ -228,9 +272,8 @@ class Resources:
                                     library_id=r['library'], has_source=bool(r['url']), content_id=entry['content_id'])
                     locations.append(item)
                     if local_tags and r['local_entry']:
-                        labels = self.db.execute('SELECT name FROM local_tags WHERE entry=? ORDER BY normalized',
-                                                 (r['local_entry'],)).fetchall()
-                        labels_by_content.setdefault(entry['id'], {}).update((label['name'], None) for label in labels)
+                        labels = local_labels.get(r['local_entry'], [])
+                        labels_by_content.setdefault(entry['id'], {}).update(dict.fromkeys(labels))
                 labels=labels_by_content.get((entry['platform'],entry['message_id']),[]) if not entry['scope'] else []
                 if entry['platform'] == 'telegram':
                     labels = list(labels_by_content.get(entry['id'], {}))

@@ -140,7 +140,7 @@ def _inventory(store, libraries, *, include_hidden=True, check_paths=None):
             migration = store.db.execute("""SELECT 1 FROM library_moves
                 WHERE phase NOT IN ('done','abandoned') AND (? IN (id,source_id,destination_id) OR ? IN (source,destination))""",
                 (key, root)).fetchone()
-            if migration:
+            if migration or library.get('auto_flatten_pending'):
                 plans.append((library, None, None, None, None))
                 continue
             states = "state!='canceled'" if include_hidden else "state NOT IN ('canceled','removed','removing','media_ignored')"
@@ -282,6 +282,11 @@ class DuplicateScan:
     def _empty(state, library_ids=()):
         return dict(state=state, library_ids=list(library_ids), phase=None, checked=0, total=0,
                     hashed=0, hash_total=0, skipped={}, groups=[], reclaimable_bytes=0)
+
+    def scanning(self, library=None):
+        with self._gate:
+            return self._snapshot['state'] in _ACTIVE and (
+                library is None or library in self._snapshot['library_ids'])
 
     def status(self, _request=None):
         with self._gate:

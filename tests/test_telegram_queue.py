@@ -53,6 +53,28 @@ class TelegramQueueTests(unittest.TestCase):
     def add(self):
         return self.queue.add([self.item], self.library['id'])
 
+    def test_large_pause_resume_updates_runnable_rows_in_one_batch(self):
+        self.queue.set_manual_hold(True)
+        items = [{**self.item,'message_id':str(i)} for i in range(2100)]
+        self.queue.add(items, self.library['id'])
+        self.queue._write("UPDATE telegram_downloads SET ignored=1 WHERE message_id='2'")
+        self.queue._write("UPDATE telegram_downloads SET state='completed' WHERE message_id='1'")
+        self.queue._write("UPDATE telegram_downloads SET received=3,partial_digest='checkpoint' WHERE message_id='3'")
+        self.queue._wake = Mock()
+        sql = []
+        self.store.db.set_trace_callback(sql.append)
+        try:
+            resumed = self.queue.set_manual_hold(False, report=True)
+            paused = self.queue.set_manual_hold(True, report=True)
+        finally:
+            self.store.db.set_trace_callback(None)
+        self.assertEqual(len(resumed), len(items)-2)
+        self.assertEqual(paused,resumed)
+        self.assertIn({'library_id': self.library['id'],'media_key':'-1001:3:photo-34'}, paused)
+        self.assertEqual(len([q for q in sql if q.strip().upper().startswith('UPDATE TELEGRAM_DOWNLOADS')]), 2)
+        row, = self.queue._rows("SELECT received,partial_digest FROM telegram_downloads WHERE message_id='3'")
+        self.assertEqual(row,dict(received=3,partial_digest='checkpoint'))
+
     def test_duplicate_scan_ignore_blocks_one_attachment_without_touching_sibling(self):
         self.queue.set_manual_hold(True)
         library = self.library['id']

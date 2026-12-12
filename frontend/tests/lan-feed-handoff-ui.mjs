@@ -1,11 +1,8 @@
-
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { coreAssets, serveAsset } from "./lan-assets.mjs";
 import { chromium } from "playwright";
 
 const origin="http://127.0.0.1:31279";
-const lan=new URL("../public/lan/",import.meta.url);
-const assets={"/":["index.html","text/html"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
 const channel=process.env.STASHRAT_PLAYWRIGHT_CHANNEL??"msedge";
 const browser=await chromium.launch({channel:channel==="bundled"?undefined:channel,headless:true});
 function gate(){
@@ -55,10 +52,7 @@ try{
   }
   await page.route(origin+"/**",async route=>{
     const path=new URL(route.request().url()).pathname;
-    if(assets[path]){
-      const [file,contentType]=assets[path];
-      return route.fulfill({body:await readFile(new URL(file,lan)),contentType});
-    }
+    if(coreAssets[path])return serveAsset(route,coreAssets[path]);
     if(path==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});
     if(path==="/api/overview")return route.fulfill({json:{recent:[],stats:{video_count:4}}});
     if(path==="/api/random-videos"){
@@ -153,7 +147,17 @@ try{
   });
   await swipe();
   await playing("second");
-  console.log("PASS LAN feed handoff: ready-before-swipe mobile buffer, slow checks/batches, corrupt clip, and retry");
+  // Expiration during a swipe must also release detached or primed elements.
+  await page.route(origin+"/api/rating",route=>route.fulfill({status:401}));
+  await swipe(-1);
+  await page.locator("#gate").waitFor();
+  assert.equal(await page.locator("#feed").isVisible(),false);
+  assert.equal(await page.locator("#feed-stage video[src]").count(),0);
+  assert.equal(await page.locator("#feed-stage .feed-staged-video").count(),0);
+  assert.equal(await page.locator("#feed-neighbor-image").getAttribute("src"),null);
+  assert.equal(await page.locator("#feed-neighbor-title").textContent(),"");
+  assert.equal(await page.locator("#feed-title").textContent(),"");
+  console.log("PASS LAN feed handoff: mobile buffer, slow checks/batches, corrupt clip, retry, session expiry");
 
   async function expectCheck(){
     const end=Date.now()+1500;

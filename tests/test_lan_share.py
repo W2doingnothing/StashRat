@@ -539,13 +539,15 @@ class LanShareTest(unittest.TestCase):
         handler.reply.assert_called_once_with(404)
 
     def test_running_desktop_keeps_matching_web_bundle_until_restart(self):
+        from local_video.services.lan_share import CORE_ASSETS
+
         class Catalog:
             def libraries(self):
                 return [{'id':'fixture','name':'Fixture'}]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def write_bundle(marker):
-                for path in ('index.html','share.js','share.css'):
+                for path, _ in CORE_ASSETS.values():
                     (root/path).write_text(f'{marker}:{path}',encoding='utf-8')
             def fetch(share, route):
                 parsed = share.status()['url'].split(':')[-1].rstrip('/')
@@ -564,13 +566,14 @@ class LanShareTest(unittest.TestCase):
                     # Python process new HTML, whether sharing was already on or not.
                     write_bundle('new')
                     old.start(config)
-                    for route,path in (('/','index.html'),('/share.js','share.js'),('/share.css','share.css')):
+                    for route, (path, _) in CORE_ASSETS.items():
                         self.assertEqual(fetch(old,route),f'old:{path}')
                     old.stop()
                     fresh = LanShare(Catalog(),addresses=lambda:['127.0.0.1'])
                     try:
                         fresh.start(config)
-                        self.assertEqual(fetch(fresh,'/share.js'),'new:share.js')
+                        for route, (path, _) in CORE_ASSETS.items():
+                            self.assertEqual(fetch(fresh,route),f'new:{path}')
                     finally:
                         fresh.stop()
                 finally:

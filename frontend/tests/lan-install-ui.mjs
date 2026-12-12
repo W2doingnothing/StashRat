@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { coreAssets, lan, serveAsset } from "./lan-assets.mjs";
 import { chromium } from "playwright";
 
 const origin = "http://127.0.0.1:31781";
-const lan = new URL("../public/lan/", import.meta.url);
 const fixtures = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/share.css": ["share.css", "text/css"],
-  "/share.js": ["share.js", "text/javascript"],
+  ...coreAssets,
   "/install.js": ["install.js", "text/javascript"],
   "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json"],
   "/icon-180.png": ["icon-180.png", "image/png"],
@@ -40,10 +38,7 @@ try {
     },{ios,standalone});
     await page.route(origin+"/**", async route=>{
       const path = new URL(route.request().url()).pathname;
-      if(fixtures[path]){
-        const [file,contentType]=fixtures[path];
-        return route.fulfill({body:await readFile(new URL(file,lan)),contentType});
-      }
+      if(fixtures[path])return serveAsset(route,fixtures[path]);
       if(path==="/api/login"){signedIn=true;return route.fulfill({status:204});}
       if(!signedIn)return route.fulfill({status:401});
       if(path==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});

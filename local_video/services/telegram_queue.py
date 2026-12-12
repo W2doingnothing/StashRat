@@ -277,6 +277,25 @@ class TelegramQueue:
                 SELECT 1 FROM telegram_downloads WHERE state IN ('queued', 'waiting', 'deferred') LIMIT 1
             """))
 
+    def pause_for_storage(self, library):
+        """Pause just this library in one transaction, preserving partial files."""
+        with self.condition:
+            targets = set()
+            if self.active:
+                marks = ','.join('?' for _ in self.active)
+                targets = {row['id'] for row in self._rows(
+                    f"SELECT id FROM telegram_downloads WHERE library_id=? AND id IN ({marks})",
+                    (library, *self.active))}
+            changed = self._write("""UPDATE telegram_downloads SET state='paused', auto_paused=0,
+                resume_on_start=0, retry_at=0 WHERE library_id=?
+                AND state IN ('queued','waiting','downloading','deferred')""", (library,))
+            for identifier in targets:
+                self.active[identifier].cancel.set()
+            self.condition.notify_all()
+        if changed:
+            self.notify()
+        return targets
+
     def has_active(self, ids):
         with self.condition:
             return not self.active.keys().isdisjoint(ids)
@@ -307,7 +326,54 @@ class TelegramQueue:
         self.notify()
         return True
 
+    def _control_all(self, action, *, report, persist_hold=False):
+        """Commit the queue hold and its eligible rows together, without decoding payloads."""
+        pausing = action == 'pause'
+        target, previous = _CONTROLS[action]
+        if not pausing and self.task_limit():
+            target = 'deferred'
+        marks = ','.join('?' for _ in previous)
+        states = f'state IN ({marks})'
+        if pausing:
+            states += " OR (state='paused' AND auto_paused=1)"
+        where = f"hidden=0 AND ignored=0 AND ({states})"
+        with self.condition:
+            if self.stopping:
+                return [] if report else False
+            with self.store.lock, self.store.db as db:
+                if persist_hold:
+                    db.execute('INSERT OR IGNORE INTO telegram_queue_hold VALUES (1)' if pausing
+                               else 'DELETE FROM telegram_queue_hold')
+                if report:
+                    changed = self._rows(f"""SELECT library_id,peer_id,message_id,media_id
+                        FROM telegram_downloads WHERE {where} ORDER BY rowid""", previous)
+                active = []
+                if pausing and self.active:
+                    slots = ','.join('?' for _ in self.active)
+                    active = self._rows(f"SELECT id FROM telegram_downloads WHERE {where} AND id IN ({slots})",
+                                        (*previous, *self.active))
+                count = db.execute(f"""UPDATE telegram_downloads SET state=?, auto_paused=0,
+                    resume_on_start=0, network_attempts=0, error='', retry_at=0 WHERE {where}""",
+                    (target, *previous)).rowcount
+            if persist_hold:
+                self.manual_hold = pausing
+            for row in active:
+                self.active[row['id']].cancel.set()
+            if count:
+                if pausing:
+                    self.condition.notify_all()
+                else:
+                    self._wake()
+        if count:
+            self.notify()
+        if report:
+            return [dict(library_id=row['library_id'], media_key=task_card_keys(row)['media_key'])
+                    for row in changed]
+        return bool(count)
+
     def control(self, action, ids=None, *, delete_partial=True, report=False):
+        if ids is None and action in ('pause','resume'):
+            return self._control_all(action, report=report)
         if action in ('ignore','unignore'):
             return self._ignore_cards(ids, action == 'ignore')
         if action == 'ignore_failed_media' and (not ids or len(ids) != 1):
@@ -407,13 +473,7 @@ class TelegramQueue:
             self.notify()
 
     def set_manual_hold(self, held, *, report=False):
-        with self.condition:
-            self.manual_hold = held
-            if held:
-                self._write('INSERT OR IGNORE INTO telegram_queue_hold VALUES (1)')
-                return self.control('pause', report=report)
-            self._write('DELETE FROM telegram_queue_hold')
-            return self.control('resume', report=report)
+        return self._control_all('pause' if held else 'resume', report=report, persist_hold=True)
 
     def close(self):
         with self.condition:

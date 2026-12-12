@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
+import { coreAssets, serveAsset } from "./lan-assets.mjs";
 import { chromium } from "playwright";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
-const assets = fileURLToPath(new URL("../public/lan/",import.meta.url));
 const origin = "http://127.0.0.1:31277";
 const browser = await chromium.launch({ channel:"msedge",headless:true });
 try {
@@ -40,11 +38,7 @@ try {
   };
   await page.route(origin+"/**", route=>{
     const path=new URL(route.request().url()).pathname;
-    const files={"/":["index.html","text/html"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
-    if(files[path]){
-      const [file,type]=files[path];
-      return route.fulfill({body:readFileSync(assets+file),contentType:type+"; charset=utf-8"});
-    }
+    if(coreAssets[path])return serveAsset(route,coreAssets[path]);
     if(path in fixtures)return route.fulfill({json:fixtures[path]});
     if(path.startsWith("/fixture/"))return new Promise(resolve=>setTimeout(()=>resolve(route.abort().catch(()=>{})),6000));
     return route.fulfill({status:404});

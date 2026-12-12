@@ -12,10 +12,13 @@
 
 | 找什么 | 在哪里 |
 | --- | --- |
-| 桌面界面、导航、设置与桥接 | `frontend/src/`；先看 `App.tsx` 和 `api.ts` |
+| 桌面工作台 | `frontend/src/App.tsx` 组装页面，`api.ts` 连接桌面桥接。导航与视图恢复见 `useWorkspaceNavigation.ts`，侧栏见 `WorkspaceSidebar.tsx`，局域网开关见 `useLanShare.tsx` |
+| 桌面列表与预览 | `frontend/src/useWorkspaceData.ts` 处理快照、轮询和过期响应，`taskFeed.ts` 合并分页。卡片、缩略图和详情分别见 `TweetCard.tsx`、`TweetThumbnail.tsx`、`TweetDetail.tsx` |
 | 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
 | 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求、本地播放地址校验 `loopbackUrl`）；不要另外造同义的 `utils/` |
-| 局域网手机网页 | `frontend/public/lan/`：沿用该页面的静态布局和样式，不引入桌面桥接 |
+| 局域网手机网页 | `frontend/public/lan/`：`share.js` 管理会话与列表，`video-feed.js` 管理队列与评分，`feed-buffer.js` 管理预加载，`feed-gestures.js` 处理手势与转场，`comic-reader.js` 处理阅读。新增模块同步 `lan_share.py` 的 `CORE_ASSETS` 和 `frontend/tests/lan-assets.mjs`，不引入桌面桥接 |
+| 资源与分页 | `local_video/resources.py` 管理资源分页、按页加载详情和共享可见性。调度只需判断有无待下载项时用 `Store.has_automatic_jobs` |
+| 后台任务协调 | `local_video/services/task_coordination.py` 统一检查任务冲突与迁移前暂停。查重和电报写入扫描分别通过 `DuplicateScan.scanning`、`TelegramService.scanning_into` 查看，按库保存下载断点用 `TelegramQueue.pause_for_storage`。定时触发见 `scheduler.py` |
 | Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
 | 去重后的桌面媒体引用 | `local_video/duplicate_links.py`；仅在明确读取媒体时解析，不得用于原文件删除或跨库局域网授权 |
 | 评分与垃圾库 | `local_video/video_ratings.py`：两端共享持久评分，只有已登记且独占的文件才可移动；使用签名和目录身份验证回收、恢复 |

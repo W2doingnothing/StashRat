@@ -1,0 +1,560 @@
+import { createClipBuffer, releaseVideo } from './feed-buffer.js';
+import { createFeedGestures } from './feed-gestures.js';
+
+const FEED_LOOKAHEAD = 4,
+  FEED_BATCH_SIZE = FEED_LOOKAHEAD + 1,
+  FEED_RECENT_LIMIT = 48;
+const FEED_LOAD_TIMEOUT_MS = 8000,
+  FEED_WAIT_NOTICE_MS = 250;
+
+export function createVideoFeed({ $, request, formatError, message }) {
+  const feed = $('feed'),
+    feedStage = $('feed-stage'),
+    seek = $('feed-seek');
+  let video = $('feed-video'),
+    guestMode = false;
+  let playlist = [],
+    current = -1,
+    busyFeed = false,
+    feedGeneration = 0,
+    muted = true;
+  let batchPending, batchAbort, stepAbort;
+  let ratingPermission = 'view',
+    ratingChecks = false,
+    ratingRevision = 0,
+    deferredTrash;
+  const pendingRatings = new Map();
+  const ratingButtons = [...$('feed-ratings').querySelectorAll('button')];
+  const ratingTicket = (item) => item.url.split('/').at(-1);
+  const seen = new Set();
+  const feedStatus = (text) => {
+    $('feed-notice').textContent = text;
+  };
+  const buffer = createClipBuffer({ feedStage, timeoutMs: FEED_LOAD_TIMEOUT_MS, onProgress: warmNext });
+  const gestures = createFeedGestures({
+    $,
+    feed,
+    feedStage,
+    seek,
+    player: {
+      get video() {
+        return video;
+      },
+      get current() {
+        return current;
+      },
+      get busy() {
+        return busyFeed;
+      },
+      neighbor: (direction) => playlist[current + direction],
+      stepFeed,
+      syncVideo,
+      updateControls,
+      feedStatus,
+    },
+  });
+
+  function postRating(url, payload, signal) {
+    return request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+  function setRatingPermission(permission) {
+    ratingPermission = permission === 'trash' || permission === 'rate' ? permission : 'view';
+    updateRatingButtons();
+  }
+  function updateRatingButtons() {
+    const item = playlist[current];
+    $('feed-ratings').hidden = ratingPermission === 'view' || !item || !Object.hasOwn(item, 'rating');
+    for (const button of ratingButtons) {
+      button.hidden = Number(button.dataset.score) === 0 && ratingPermission !== 'trash';
+      button.disabled = busyFeed || gestures.moving || pendingRatings.has(item?.id);
+      button.setAttribute('aria-pressed', String(item?.rating === Number(button.dataset.score)));
+    }
+  }
+  function discardRatedVideo(item) {
+    const nextIndex = playlist.slice(0, current).filter((entry) => entry.id !== item.id).length;
+    playlist = playlist.filter((entry) => entry.id !== item.id);
+    buffer.clear((entry) => entry.id === item.id);
+    video.removeAttribute('poster');
+    releaseVideo(video);
+    if (playlist[nextIndex]) {
+      current = nextIndex;
+      void playCurrent();
+      return;
+    }
+    playlist = [];
+    current = -1;
+    $('feed-title').textContent = '';
+    syncVideo();
+    if (!busyFeed && !gestures.moving) void stepFeed(1);
+  }
+  async function refreshRating(item) {
+    if (!ratingChecks || guestMode || deferredTrash?.item.id === item.id || pendingRatings.has(item.id))
+      return false;
+    const generation = feedGeneration,
+      revision = ratingRevision;
+    const stillCurrent = () =>
+      feed.open && generation === feedGeneration && item === playlist[current] && revision === ratingRevision;
+    try {
+      const r = await postRating('/api/rating', { ticket: ratingTicket(item) });
+      if (!stillCurrent()) return false;
+      if (r.status === 404) {
+        discardRatedVideo(item);
+        return true;
+      }
+      if (!r.ok) return false;
+      const data = await r.json();
+      if (!stillCurrent()) return false;
+      if (Object.hasOwn(data, 'rating')) item.rating = data.rating;
+      setRatingPermission(data.permission);
+      if (data.excluded) {
+        discardRatedVideo(item);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  $('feed-ratings').onclick = (event) => {
+    const button = event.target.closest('button[data-score]');
+    const item = playlist[current];
+    if (
+      !button ||
+      !item ||
+      ratingPermission === 'view' ||
+      pendingRatings.has(item.id) ||
+      gestures.moving ||
+      busyFeed
+    )
+      return;
+    gestures.clearTaps();
+    const score = Number(button.dataset.score);
+    if (score === 0 && ratingPermission !== 'trash') return;
+    const previous = deferredTrash?.item.id === item.id ? deferredTrash.previous : item.rating;
+    deferredTrash = undefined;
+    ratingRevision++;
+    updateQueuedRating(item, score);
+    if (score === 0) {
+      deferredTrash = { item, previous };
+      syncVideo();
+      return;
+    }
+    void saveVideoRating(item, score, previous, feedGeneration);
+  };
+  function updateQueuedRating(item, score) {
+    item.rating = score;
+    for (const entry of playlist) if (entry.id === item.id) entry.rating = score;
+  }
+  function commitDeferredTrash(item, generation) {
+    if (!item || deferredTrash?.item.id !== item.id) return;
+    const { previous } = deferredTrash;
+    deferredTrash = undefined;
+    buffer.clear((entry) => entry.id === item.id);
+    void saveVideoRating(item, 0, previous, generation);
+  }
+  async function saveVideoRating(item, score, previous, generation) {
+    const operation = { score };
+    pendingRatings.set(item.id, operation);
+    if (generation === feedGeneration) syncVideo();
+    try {
+      const r = await postRating('/api/rating', { ticket: ratingTicket(item), score });
+      if (r.status === 403) {
+        if (generation === feedGeneration) setRatingPermission('view');
+        throw Error('账号权限已变更，请重新登录。');
+      }
+      if (!r.ok)
+        throw Error(score === 0 ? '没能移入垃圾库，请检查电脑端的垃圾库设置。' : '这条视频暂时无法评分。');
+      const data = await r.json();
+      if (generation === feedGeneration) updateQueuedRating(item, data.rating);
+    } catch (e) {
+      if (generation === feedGeneration) {
+        updateQueuedRating(item, previous);
+        if (feed.open) feedStatus(formatError(e));
+        else message(formatError(e));
+      }
+    } finally {
+      if (pendingRatings.get(item.id) === operation) pendingRatings.delete(item.id);
+      if (generation === feedGeneration && feed.open) syncVideo();
+    }
+  }
+
+  function syncVideo() {
+    $('feed-mute').textContent = muted ? '取消静音' : '静音';
+    $('feed-mute').setAttribute('aria-pressed', String(muted));
+    updateControls();
+    feedStage.disabled = current === -1;
+    feedStage.setAttribute('aria-label', video.paused ? '播放视频' : '暂停视频');
+    seek.disabled = !Number.isFinite(video.duration) || video.duration <= 0 || !video.seekable.length;
+    if (!gestures.seeking)
+      seek.value = seek.disabled ? '0' : String(Math.round((video.currentTime / video.duration) * seek.max));
+  }
+
+  function warmNext() {
+    if (!feed.open || document.hidden || current < 0 || stepAbort) return;
+    buffer.preload(playlist.slice(current + 1, current + 1 + FEED_LOOKAHEAD), video);
+  }
+  async function reviewQueuedClip(item, signal) {
+    if (!ratingChecks) return 'ready';
+    try {
+      const response = guestMode
+        ? await request(item.url, { method: 'HEAD', signal })
+        : await postRating('/api/rating', { ticket: ratingTicket(item) }, signal);
+      if (response.status === 404) return 'removed';
+      if (!response.ok) return 'retry';
+      if (!guestMode) {
+        const data = await response.json();
+        if (signal.aborted) return 'retry';
+        if (data.excluded) return 'removed';
+        if (Object.hasOwn(data, 'rating') && !pendingRatings.has(item.id) && deferredTrash?.item.id !== item.id)
+          item.rating = data.rating;
+        setRatingPermission(data.permission);
+      }
+      return 'ready';
+    } catch {
+      return 'retry';
+    }
+  }
+  function activateVideo(item) {
+    const cached = buffer.take(item);
+    if (cached && !cached.error) {
+      const previous = video;
+      video = cached;
+      video.id = 'feed-video';
+      video.classList.remove('feed-staged-video');
+      video.loop = true;
+      video.preload = 'auto';
+      bindFeedVideo(video);
+      previous.replaceWith(video);
+      releaseVideo(previous);
+    } else {
+      if (cached) {
+        releaseVideo(cached);
+        cached.remove();
+      }
+      video.src = item.url;
+    }
+  }
+  async function playCurrent(fresh = false, prepared = false) {
+    const item = playlist[current];
+    if (!item) return;
+    const generation = feedGeneration;
+    $('feed-title').textContent = item.title;
+    feedStatus('');
+    const valid = () => feed.open && generation === feedGeneration && playlist[current] === item;
+    if (ratingChecks && !fresh && !prepared) {
+      video.pause();
+      if (!guestMode) {
+        if (await refreshRating(item)) return;
+      } else if (buffer.has(item)) {
+        // Still use a fresh server check before exposing a locally buffered frame.
+        try {
+          const response = await request(item.url, { method: 'HEAD' });
+          if (!valid()) return;
+          if (response.status === 404) {
+            discardRatedVideo(item);
+            return;
+          }
+          if (!response.ok) buffer.clear((entry) => entry === item);
+        } catch {
+          buffer.clear((entry) => entry === item);
+        }
+      }
+      if (!valid()) return;
+    }
+    activateVideo(item);
+    video.muted = muted;
+    video.poster = item.cover || '';
+    seen.delete(item.id);
+    seen.add(item.id);
+    if (seen.size > FEED_RECENT_LIMIT) seen.delete(seen.values().next().value);
+    const active = video;
+    video
+      .play()
+      .then(() => {
+        if (valid() && video === active) warmNext();
+      })
+      .catch((e) => {
+        if (!valid() || video !== active) return;
+        if (e.name === 'NotAllowedError') {
+          feedStatus('点一下播放');
+          warmNext();
+        }
+      });
+    syncVideo();
+    if (playlist.length - current - 1 < FEED_LOOKAHEAD) void fillFeed();
+  }
+  async function fetchBatch(exclude, signal) {
+    const params = new URLSearchParams({ limit: String(FEED_BATCH_SIZE) });
+    for (const id of exclude) params.append('exclude', id);
+    const r = await request('/api/random-videos?' + params, { signal });
+    if (!r.ok) throw Error('无法获取随机视频。');
+    return r.json();
+  }
+  function fillFeed() {
+    if (batchPending) return batchPending;
+    const generation = feedGeneration;
+    const abort = new AbortController();
+    batchAbort = abort;
+    const timeout = setTimeout(() => abort.abort(), FEED_LOAD_TIMEOUT_MS);
+    const valid = () => feed.open && generation === feedGeneration;
+    batchPending = (async () => {
+      try {
+        const queued = playlist.slice(current + 1).map((item) => item.id);
+        const exclude = [...seen, ...queued].slice(-FEED_RECENT_LIMIT);
+        let data = await fetchBatch(exclude, abort.signal);
+        if (!valid()) return false;
+        if (!data.items.length && exclude.length && !queued.length) {
+          data = await fetchBatch([], abort.signal);
+          if (!valid()) return false;
+          const last = playlist[current]?.id;
+          data.items = data.items.filter((item) => item.id !== last);
+          seen.clear();
+          if (last) seen.add(last);
+        }
+        ratingChecks = data.rating_checks === true;
+        if (typeof data.permission === 'string') setRatingPermission(data.permission);
+        const urls = new Set(playlist.map((item) => item.url));
+        const incoming = data.items.filter(
+          (item) => item.kind === 'video' && item.url && !urls.has(item.url) && urls.add(item.url),
+        );
+        playlist.push(...incoming);
+        if (!video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) warmNext();
+        return incoming.length > 0;
+      } catch (e) {
+        if (valid() && busyFeed) feedStatus(formatError(e));
+        return false;
+      } finally {
+        clearTimeout(timeout);
+        if (generation === feedGeneration) {
+          batchPending = undefined;
+          batchAbort = undefined;
+        }
+      }
+    })();
+    return batchPending;
+  }
+  async function stepFeed(direction) {
+    if (!feed.open || busyFeed || gestures.moving || current + direction < 0) return;
+    gestures.clearTaps();
+    delete feed.dataset.buffering;
+    feedStatus('');
+    const generation = feedGeneration;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const valid = () => feed.open && generation === feedGeneration;
+    const advance = (target) => {
+      const fresh = current < 0,
+        previous = playlist[current];
+      current = target;
+      if (current > FEED_RECENT_LIMIT) {
+        playlist.splice(0, current - FEED_RECENT_LIMIT);
+        current = FEED_RECENT_LIMIT;
+      }
+      void playCurrent(fresh, !fresh);
+      if (previous?.id !== playlist[current]?.id) commitDeferredTrash(previous, generation);
+    };
+    busyFeed = true;
+    syncVideo();
+    if (current < 0) {
+      feedStatus('正在打开视频…');
+      try {
+        if (!playlist.length) await fillFeed();
+        if (!valid()) return;
+        if (playlist.length) advance(0);
+        else if (!$('feed-notice').textContent || $('feed-notice').textContent === '正在打开视频…')
+          feedStatus('选中的媒体库没有可播放的视频。');
+      } finally {
+        if (valid()) {
+          busyFeed = false;
+          syncVideo();
+        }
+      }
+      return;
+    }
+
+    stepAbort = controller;
+    const clipLabel = direction > 0 ? '下一条' : '上一条';
+    const timeout = setTimeout(() => controller.abort(), FEED_LOAD_TIMEOUT_MS);
+    const notice = setTimeout(() => {
+      if (valid()) {
+        feed.dataset.buffering = '';
+        feedStatus('正在加载' + clipLabel + '…');
+      }
+    }, FEED_WAIT_NOTICE_MS);
+    let unavailable = false,
+      filled = false;
+    try {
+      for (let skipped = 0; skipped < FEED_BATCH_SIZE && !signal.aborted;) {
+        const target = current + direction;
+        if (!playlist[target] && direction > 0 && !filled) {
+          filled = true;
+          await fillFeed();
+        }
+        if (!valid() || signal.aborted) break;
+        const item = playlist[target];
+        if (!item) break;
+        // Do not replay a file while the host is moving it. Leave the history
+        // entry intact so it is still reachable if the move fails.
+        if (pendingRatings.get(item.id)?.score === 0) {
+          if (gestures.dragging) await gestures.slide(0);
+          return;
+        }
+        const media = buffer.stage(item);
+        let result = await reviewQueuedClip(item, signal);
+        if (!valid()) return;
+        if (result === 'ready') {
+          result = await buffer.prepare(media, signal);
+        }
+        if (!valid()) return;
+        if (signal.aborted) {
+          buffer.clear((entry) => entry === item);
+          break;
+        }
+        if (result === 'ready') {
+          clearTimeout(notice);
+          delete feed.dataset.buffering;
+          feedStatus('');
+          await gestures.slide(direction, () => advance(target));
+          return;
+        }
+        buffer.clear((entry) => entry === item);
+        if (result === 'retry') {
+          controller.abort();
+          break;
+        }
+        unavailable = unavailable || result === 'unsupported';
+        playlist.splice(target, 1);
+        if (target < current) current--;
+        skipped++;
+      }
+      if (!valid()) return;
+      if (signal.aborted || unavailable) {
+        feed.dataset.buffering = '';
+        feedStatus(
+          signal.aborted ? clipLabel + '暂时加载不了，再滑一次重试。' : '没有找到可播放的' + clipLabel + '。',
+        );
+      } else if (!$('feed-notice').textContent || feed.hasAttribute('data-buffering')) {
+        delete feed.dataset.buffering;
+        feedStatus('这一轮已看完，没有其他视频。');
+      }
+      if (gestures.dragging) await gestures.slide(0);
+    } finally {
+      clearTimeout(timeout);
+      clearTimeout(notice);
+      if (stepAbort === controller) stepAbort = undefined;
+      if (valid()) {
+        busyFeed = false;
+        syncVideo();
+        warmNext();
+      }
+    }
+  }
+  function openFeed(guest = false) {
+    resetFeed();
+    guestMode = guest;
+    feed.classList.toggle('guest-feed', guestMode);
+    $('feed-clean-toggle').hidden = guestMode;
+    setCleanFeed(guestMode);
+    syncVideo();
+    feed.showModal();
+    void stepFeed(1);
+  }
+  $('open-feed').onclick = () => openFeed();
+  $('guest-open-feed').onclick = () => openFeed(true);
+  $('feed-close').onclick = () => feed.close();
+  function setCleanFeed(clean) {
+    clean = guestMode || clean;
+    feed.classList.toggle('clean', clean);
+    $('feed-clean-toggle').textContent = clean ? '恢复界面' : '清屏';
+    $('feed-clean-toggle').setAttribute('aria-pressed', String(clean));
+  }
+  $('feed-clean-toggle').onclick = () => setCleanFeed(!feed.classList.contains('clean'));
+  function resetFeed() {
+    playlist = [];
+    current = -1;
+    seen.clear();
+    ratingChecks = false;
+    feedStatus('');
+    deferredTrash = undefined;
+    feedGeneration++;
+    batchAbort?.abort();
+    batchPending = undefined;
+    stepAbort?.abort();
+    stepAbort = undefined;
+    buffer.clear();
+    delete feed.dataset.buffering;
+    busyFeed = false;
+    gestures.reset();
+    $('feed-title').textContent = '';
+    video.removeAttribute('poster');
+    releaseVideo(video);
+  }
+  feed.addEventListener('close', () => {
+    if (!feed.open) resetFeed();
+  });
+  $('feed-prev').onclick = () => stepFeed(-1);
+  $('feed-next').onclick = () => stepFeed(1);
+  $('feed-mute').onclick = () => {
+    muted = !muted;
+    video.muted = muted;
+    syncVideo();
+  };
+  function bindFeedVideo(media) {
+    const active = () => media === video && feed.open;
+    for (const event of ['timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'play', 'pause'])
+      media.addEventListener(event, () => {
+        if (active()) syncVideo();
+      });
+    for (const event of ['loadedmetadata', 'canplay'])
+      media.addEventListener(event, () => {
+        if (active()) warmNext();
+      });
+    media.addEventListener('playing', () => {
+      if (active()) {
+        feedStatus('');
+        warmNext();
+      }
+    });
+    media.addEventListener('error', () => {
+      if (active() && media.getAttribute('src')) feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+    });
+  }
+  bindFeedVideo(video);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) buffer.clear();
+    else warmNext();
+  });
+  seek.oninput = () => {
+    if (Number.isFinite(video.duration) && video.seekable.length)
+      video.currentTime = (Number(seek.value) * video.duration) / seek.max;
+  };
+
+  function updateControls() {
+    for (const action of ['feed-prev', 'feed-next']) {
+      const offset = action === 'feed-prev' ? -1 : 1;
+      const target = playlist[current + offset];
+      $(action).disabled =
+        gestures.moving ||
+        busyFeed ||
+        (offset < 0 && current <= 0) ||
+        pendingRatings.get(target?.id)?.score === 0;
+    }
+    updateRatingButtons();
+  }
+
+  function lock() {
+    if (feed.open) feed.close();
+    resetFeed();
+    guestMode = false;
+    muted = true;
+    video.muted = true;
+    pendingRatings.clear();
+    setRatingPermission('view');
+  }
+  return { open: openFeed, lock };
+}

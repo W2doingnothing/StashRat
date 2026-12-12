@@ -128,10 +128,19 @@ class Store:
             return {row[0] for row in self.db.execute(
                 'SELECT DISTINCT output FROM jobs WHERE ' + self._resumable + ' AND ' + self._not_ignored)}
 
+    _automatic = "state IN ('pending','paused')"
+
+    def has_automatic_jobs(self, output):
+        path = str(Path(output).resolve())
+        with self.lock:
+            return self.db.execute(
+                'SELECT 1 FROM jobs WHERE output=? AND ' + self._automatic +
+                ' AND ' + self._not_ignored + ' LIMIT 1', (path,)).fetchone() is not None
+
     def runnable_ids(self, output=None, recheck=False, force_id=None, *, automatic=False):
         where, args = ("state='completed'" if recheck else self._resumable), []
         if automatic:
-            where = "state IN ('pending','paused')"
+            where = self._automatic
         if force_id is not None:
             where, args = 'id=?', [force_id]
         elif output:

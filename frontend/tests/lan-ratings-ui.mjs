@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { coreAssets, serveAsset } from "./lan-assets.mjs";
 import { chromium } from "playwright";
 
 const origin = "http://127.0.0.1:31785";
-const lan = new URL("../public/lan/", import.meta.url);
-const assets = {"/":["index.html","text/html; charset=utf-8"],"/share.css":["share.css","text/css"],"/share.js":["share.js","text/javascript"]};
 const channel = process.env.STASHRAT_PLAYWRIGHT_CHANNEL ?? "msedge";
 const browser = await chromium.launch({channel:channel==="bundled"?undefined:channel,headless:true});
 try {
@@ -29,10 +27,7 @@ try {
   });
   await page.route(origin+"/**",async route=>{
     const {pathname}=new URL(route.request().url());
-    if(assets[pathname]){
-      const [file,contentType]=assets[pathname];
-      return route.fulfill({body:await readFile(new URL(file,lan)),contentType});
-    }
+    if(coreAssets[pathname])return serveAsset(route,coreAssets[pathname]);
     if(pathname==="/api/login"){
       signedIn=true;
       permission={desktop:"trash",friend:"rate",restricted:"guest"}[route.request().postDataJSON().username]||"view";
