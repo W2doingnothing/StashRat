@@ -36,7 +36,9 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   feedStage.onclick = (event) => {
     const now = performance.now();
     if (now < ignoreClickUntil || moving || player.busy || player.current < 0) return;
-    if (event.detail === 0) {
+    // A browser-blocked start must consume the tap synchronously. A timer
+    // used for double-tap seeking can lose the browser's activation grant.
+    if (event.detail === 0 || (player.needsTap && player.video.paused)) {
       clearFeedTaps();
       toggleFeedPlayback();
       return;
