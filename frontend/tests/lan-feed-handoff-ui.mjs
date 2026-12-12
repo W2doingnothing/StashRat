@@ -152,7 +152,7 @@ try{
     document.querySelector('#feed-mute').click();
     const play=HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play=function(){
-      if(!this.muted && this.id==='feed-video'){
+      if(!window.allowSound && !this.muted && this.id==='feed-video' && this.getAttribute('src')==='/media/second'){
         window.denied=true;
         return Promise.reject(new DOMException('blocked','NotAllowedError'));
       }
@@ -162,11 +162,35 @@ try{
   await swipe();
   await playing("second");
   assert.ok(await page.evaluate(()=>window.denied && document.querySelector('#feed-video').muted));
+  const soundState=()=>page.evaluate(()=>{
+    const media=document.querySelector("#feed-video");
+    return [media.muted,media.paused,document.querySelector("#feed-mute").getAttribute("aria-pressed"),
+      document.querySelector("#feed-stage").getAttribute("aria-label")];
+  });
+  assert.deepEqual(await soundState(),[true,false,"true","恢复声音"]);
   await swipe(-1);
   await playing("first");
   assert.ok(await page.evaluate(()=>window.initialVideo===document.querySelector('#feed-video')));
+  assert.deepEqual(await soundState(),[false,false,"false","暂停视频"],"denial only affects the current clip");
   await swipe();
   await playing("second");
+  const tapStage=()=>page.touchscreen.tap(190,330);
+  await page.evaluate(()=>{window.allowSound=true;});
+  await tapStage();
+  assert.deepEqual(await soundState(),[false,false,"false","暂停视频"],"the tap must synchronously restore sound");
+  await page.waitForTimeout(350);
+  assert.equal((await rendered()).paused,false,"no delayed pause after unmuting");
+  await tapStage();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").paused);
+  await tapStage();
+  await playing("second");
+  await page.locator("#feed-mute").tap();
+  await tapStage();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").paused);
+  assert.equal((await soundState())[0],true,"explicit mute is never overridden by tapping the video");
+  await tapStage();
+  await playing("second");
+  await page.locator("#feed-mute").tap();
   await page.emulateMedia({reducedMotion:"reduce"});
   const hide = hidden => page.evaluate(value=>{
     Object.defineProperty(document,"hidden",{configurable:true,value});
@@ -174,8 +198,10 @@ try{
   },hidden);
   await hide(true);
   assert.ok((await rendered()).paused);
+  await page.evaluate(()=>{window.allowSound=false;});
   await hide(false);
   await playing("second");
+  assert.deepEqual(await soundState(),[true,false,"true","恢复声音"],"foreground resume uses the same mute fallback");
   // Stress the real decoded media and both directions, not just the counters.
   for(let turn=0;turn<100;turn++){
     await page.evaluate(back=>document.querySelector(back?"#feed-prev":"#feed-next").click(),turn%2===0);
@@ -202,6 +228,7 @@ try{
   await page.waitForFunction(()=>document.querySelector("#feed-notice").textContent==="点一下播放");
   await page.evaluate(()=>{window.tapActive=true;document.querySelector("#feed-stage").dispatchEvent(new MouseEvent("click",{detail:1,bubbles:true}));window.tapActive=false;});
   await playing("first");
+  assert.equal((await soundState())[0],false,"one activation restores playback and sound when both starts were denied");
   await page.evaluate(()=>{HTMLMediaElement.prototype.play=window.savedPlay;});
   await page.evaluate(()=>document.querySelector("#feed-next").click());
   await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/second");

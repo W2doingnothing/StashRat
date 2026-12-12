@@ -141,6 +141,14 @@ try {
   assert.equal(motionless,0,"reduced motion should suppress displacement");
   await finger("touchEnd");
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  await page.locator("#feed-mute").click();
+  await feedVideo.evaluate(video=>{window.audible=video;});
+  for (const title of ["Second","Third","Fourth"]) {
+    await page.locator("#feed-next").click();
+    await page.waitForFunction(expected=>document.querySelector("#feed-title").textContent===expected,title);
+  }
+  assert.ok(await feedVideo.evaluate(video=>video===window.audible && !video.muted),
+    "reuse the audible element once it is no longer needed as the previous clip");
   await page.locator("#feed-clean-toggle").click();
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#feed").isVisible(),false);

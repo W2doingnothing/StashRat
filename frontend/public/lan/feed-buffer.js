@@ -11,6 +11,7 @@ export function releaseVideo(media) {
 export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
   const warmVideos = new Map();
   const triedWarmVideos = new WeakSet();
+  const audibleVideos = new WeakSet();
   let warmProbe;
 
   function clearWarmVideos(remove = () => true) {
@@ -25,15 +26,20 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
   function clipReady(media) {
     return media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
   }
-  function warmClip(item, priority) {
+  function warmClip(item, priority, recycled) {
     let media = warmVideos.get(item);
     if (!media) {
-      media = document.createElement('video');
+      media = recycled ?? document.createElement('video');
+      triedWarmVideos.delete(media);
+      media.loop = false;
+      media.removeAttribute('poster');
       media.muted = true;
       media.playsInline = true;
       media.preload = priority ? 'auto' : 'metadata';
       warmVideos.set(item, media);
       const advance = () => {
+        media.removeEventListener('canplay', advance);
+        media.removeEventListener('error', advance);
         if (warmVideos.get(item) === media) onProgress();
       };
       media.addEventListener('canplay', advance, { once: true });
@@ -45,6 +51,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
     return media;
   }
   function retain(item, media) {
+    if (!media.muted && !media.paused) audibleVideos.add(media);
     media.pause();
     media.muted = true;
     media.preload = 'metadata';
@@ -54,10 +61,19 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
     warmVideos.set(item, media);
   }
   function preload(targets, video, previous) {
-    clearWarmVideos((item) => item !== previous && !targets.includes(item));
+    // Prefer an element that already played audibly, but never sacrifice
+    // either adjacent clip or carry a previous source into the new preview.
+    let recycled;
+    clearWarmVideos((item) => {
+      if (item === previous || targets.includes(item)) return false;
+      const candidate = warmVideos.get(item);
+      if (audibleVideos.has(candidate)) recycled = candidate;
+      return true;
+    });
     let priority = true;
     for (const item of targets) {
-      const media = warmClip(item, priority);
+      const media = warmClip(item, priority, recycled);
+      recycled = undefined;
       // Advance preload priority when the nearer clip has started buffering, not merely when it has metadata.
       if (priority && !media.error && !clipReady(media)) primeNextVideo(media, video);
       priority = priority && (Boolean(media.error) || clipReady(media));
