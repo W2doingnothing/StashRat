@@ -13,7 +13,7 @@
 | 找什么 | 在哪里 |
 | --- | --- |
 | 桌面工作台 | `frontend/src/App.tsx` 组装页面，`api.ts` 连接桌面桥接。导航与视图恢复见 `useWorkspaceNavigation.ts`，侧栏见 `WorkspaceSidebar.tsx`，局域网开关见 `useLanShare.tsx` |
-| 桌面列表与预览 | `frontend/src/useWorkspaceData.ts` 处理快照、轮询和过期响应，`taskFeed.ts` 合并分页。卡片、缩略图和详情分别见 `TweetCard.tsx`、`TweetThumbnail.tsx`、`TweetDetail.tsx` |
+| 桌面列表与预览 | `frontend/src/useWorkspaceData.ts` 处理快照、轮询和过期响应，`taskFeed.ts` 合并分页。漫画阅读页码和相邻双页预读范围见 `comicNavigation.ts`。卡片、缩略图和详情分别见 `TweetCard.tsx`、`TweetThumbnail.tsx`、`TweetDetail.tsx` |
 | 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
 | 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求、本地播放地址校验 `loopbackUrl`）；不要另外造同义的 `utils/` |
 | 局域网手机网页 | `frontend/public/lan/`：`share.js` 管理会话与列表，`video-feed.js` 管理队列与评分，`feed-buffer.js` 管理预加载，`feed-gestures.js` 处理手势与转场，`comic-reader.js` 处理阅读。新增模块同步 `lan_share.py` 的 `CORE_ASSETS` 和 `frontend/tests/lan-assets.mjs`，不引入桌面桥接 |

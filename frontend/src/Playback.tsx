@@ -65,6 +65,7 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
   const host = useRef<HTMLDivElement>(null);
   const player = useRef<Artplayer | null>(null);
   const alive = useRef(false);
+  const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>("loading");
   const [error, setError] = useState("");
   const studio = document.documentElement.dataset.interface === "studio";
@@ -82,6 +83,8 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
 
   useEffect(() => {
     alive.current = true;
+    setView("loading");
+    setError("");
     let current = true;
     let session: Session | undefined;
     let stopAudio: (() => void) | undefined;
@@ -106,7 +109,7 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
         setting: true,
         playbackRate: true,
         fullscreen: true,
-        moreVideoAttr: { crossOrigin: "anonymous", preload: "metadata" },
+        moreVideoAttr: { crossOrigin: "anonymous", preload: "auto" },
       });
       player.current = instance;
       stopAudio = configurePlaybackAudio(instance.video, result);
@@ -139,11 +142,17 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
       current = false;
       alive.current = false;
       stopAudio?.();
-      player.current?.destroy();
+      const instance = player.current;
+      if (instance) {
+        instance.video.pause();
+        instance.video.removeAttribute("src");
+        instance.video.load();
+        instance.destroy();
+      }
       player.current = null;
       if (session) release(session.token);
     };
-  }, [target]);
+  }, [target, attempt]);
 
   async function openExternal() {
     setOpeningExternal(true);
@@ -172,6 +181,9 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
         {view === "loading" && <p role="status">正在打开视频…</p>}
         {error && <p role="alert">{error}</p>}
         <div className="playback-actions">
+          {view === "error" && <Button type="button" onClick={() => setAttempt(value => value + 1)}>
+            重新播放
+          </Button>}
           {view === "manual" && (
             <Button type="button" onClick={() => {
               if (player.current) playVideo(player.current, () => alive.current);
