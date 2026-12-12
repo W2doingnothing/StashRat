@@ -181,8 +181,8 @@ try {
   await dialog.getByText("F:\\Fixture\\sample.mp4",{exact:true}).waitFor();
   await dialog.getByText("G:\\Archive\\comic.cbz",{exact:true}).waitFor();
   await dialog.getByText("来源：Fixture X author").waitFor();
-  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0);
-  assert.equal(await dialog.getByRole("checkbox",{name:"选择回收第 3 份文件"}).isDisabled(),true);
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),3);
+  assert.equal(await dialog.getByRole("checkbox",{name:"保留第 3 份文件"}).isDisabled(),true);
   await dialog.getByRole("button",{name:"预览第 2 份文件"}).click();
   await dialog.getByRole("img",{name:"放大预览"}).waitFor();
   await dialog.getByRole("button",{name:"预览第 3 份文件"}).click();
@@ -196,7 +196,7 @@ try {
   await page.waitForFunction(()=>window.requests.some(entry=>entry.action==="video_close"&&entry.p.token==="fixture-token-1"));
   await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
   await dialog.getByRole("button", {name: "打开目录"}).first().click();
-  await dialog.getByRole("checkbox",{name:"选择回收第 1 份文件"}).check();
+  await dialog.getByRole("checkbox",{name:"保留第 1 份文件"}).uncheck();
   await dialog.getByRole("button",{name:"检查回收选择"}).click();
   await dialog.getByRole("button",{name:"确认移入回收站"}).waitFor();
   assert.equal(await page.evaluate(()=>window.requests.some(entry=>entry.action==="duplicates_recycle")),false);
@@ -205,8 +205,8 @@ try {
   await dialog.waitFor({state:"detached"});
   await panel.getByRole("button",{name:/第 2 组/}).click();
   await dialog.getByRole("button",{name:"显示文件路径和预览"}).click();
-  await dialog.getByRole("checkbox",{name:"选择回收第 1 份文件"}).check();
-  assert.equal(await dialog.getByRole("checkbox",{name:"选择回收第 2 份文件"}).isDisabled(),true);
+  await dialog.getByRole("checkbox",{name:"保留第 1 份文件"}).uncheck();
+  assert.equal(await dialog.getByRole("checkbox",{name:"保留第 2 份文件"}).isDisabled(),true);
   await dialog.getByRole("button",{name:"播放第 1 份文件"}).click();
   await dialog.locator("video").waitFor();
   await dialog.getByRole("button",{name:"关闭弹窗"}).click();

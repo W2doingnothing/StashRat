@@ -480,6 +480,8 @@ class TelegramService:
                                     not in saved[str(item['peer_id'])]], library)
 
     def jobs(self, p):
+        if p and 'cursor' in p:
+            return self._queue.changes(p['cursor'])
         return self._queue.list(visible_only=True)
 
     def disk_space(self, p):

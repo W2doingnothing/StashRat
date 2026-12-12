@@ -15,7 +15,7 @@ StashRat is a Windows desktop app for downloading and organizing a local media c
 
 ## Duplicate files and LAN sharing
 
-In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In a single group, select copies to recycle. In the development build’s batch review, select copies to **keep**. Keep at least one copy per group and review the list before confirming.
+In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.
 
 Share selected libraries with mobile browsers on the same LAN. Sharing is off by default and requires a named account. With HTTPS selected, StashRat generates a separate certificate authority on your Windows PC; phones need to trust only that PC's exported public certificate. Do not expose the share through public port forwarding. See the [LAN setup guide (Chinese)](docs/lan-sharing.md) and [HTTPS guide (Chinese)](docs/lan-https.md).
 
