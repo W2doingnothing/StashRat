@@ -269,10 +269,11 @@ try {
             const visible = jobs.filter((job) => !job.hidden && job.state !== "canceled")
               .map((job,index) => ({...job,queue_order:-index}));
             const reset = !prior || !p.cursor;
-            window.taskSnapshot = structuredClone(visible);
+            const snapshot = new Map(visible.map(job => [job.id, JSON.stringify(job)]));
+            window.taskSnapshot = snapshot;
             return ok({cursor:"fixture",reset,
-              jobs:visible.filter(job=>reset || !prior.some(old=>JSON.stringify(old)===JSON.stringify(job))),
-              removed:reset?[]:prior.filter(old=>!visible.some(job=>job.id===old.id)).map(old=>old.id)});
+              jobs:visible.filter(job=>reset || prior.get(job.id)!==snapshot.get(job.id)),
+              removed:reset?[]:[...prior.keys()].filter(id=>!snapshot.has(id))});
           }
           if (action === "tg_disk_space") {
             return ok({

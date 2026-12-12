@@ -7,6 +7,20 @@ from local_video.local_collection import LocalCollection
 
 
 class ResourceTests(unittest.TestCase):
+    def test_large_library_twenty_consecutive_pages(self):
+        LocalCollection(self.store)
+        libraries = {'fixture': str(self.root / 'fixture')}
+        with self.store.db as db:
+            db.executemany('''INSERT INTO local_entries(id,kind,digest,title,extension,bytes,added)
+                VALUES (?,'video',?,?,'mp4',5,?)''', ((i, i, i, i) for i in range(1, 10001)))
+            db.execute("INSERT INTO local_memberships SELECT 'fixture',id FROM local_entries")
+        keys = []
+        for offset in range(0, 2000, 100):
+            page = self.store.resources.page(libraries.values(), libraries=libraries, limit=100, offset=offset)
+            self.assertEqual(page['total'], 10000)
+            keys.extend(row['key'] for row in page['resources'])
+        self.assertEqual(keys, [f'local:{i}' for i in range(10000, 8000, -1)])
+
     def test_local_page_batches_details_and_preserves_membership_order(self):
         LocalCollection(self.store)
         db = self.store.db

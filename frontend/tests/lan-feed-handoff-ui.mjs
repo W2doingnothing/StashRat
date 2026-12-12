@@ -53,6 +53,7 @@ try{
   await page.route(origin+"/**",async route=>{
     const path=new URL(route.request().url()).pathname;
     if(coreAssets[path])return serveAsset(route,coreAssets[path]);
+    if(path==="/api/rating-session")return route.fulfill({json:{permission:"view"}});
     if(path==="/api/libraries")return route.fulfill({json:[{id:"fixture",name:"Fixture"}]});
     if(path==="/api/overview")return route.fulfill({json:{recent:[],stats:{video_count:4}}});
     if(path==="/api/random-videos"){
@@ -166,6 +167,44 @@ try{
   assert.ok(await page.evaluate(()=>window.initialVideo===document.querySelector('#feed-video')));
   await swipe();
   await playing("second");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const hide = hidden => page.evaluate(value=>{
+    Object.defineProperty(document,"hidden",{configurable:true,value});
+    document.dispatchEvent(new Event("visibilitychange"));
+  },hidden);
+  await hide(true);
+  assert.ok((await rendered()).paused);
+  await hide(false);
+  await playing("second");
+  // Stress the real decoded media and both directions, not just the counters.
+  for(let turn=0;turn<100;turn++){
+    await page.evaluate(back=>document.querySelector(back?"#feed-prev":"#feed-next").click(),turn%2===0);
+    await playing(turn%2===0?"first":"second");
+    assert.ok(await page.evaluate(()=>{
+      const videos=[...document.querySelectorAll("#feed-stage video")];
+      return videos.length<=3 && videos.filter(v=>!v.muted).length<=1 &&
+        videos.filter(v=>v.id==="feed-video").length===1;
+    }));
+  }
+  // If even muted autoplay is blocked, a real tap must call play before
+  // the activation handler unwinds, without waiting for the double-tap delay.
+  await page.evaluate(()=>{
+    const play=HTMLMediaElement.prototype.play;
+    window.savedPlay=play;
+    window.tapActive=false;
+    HTMLMediaElement.prototype.play=function(){
+      if(this.id==="feed-video"&&!window.tapActive)
+        return Promise.reject(new DOMException("tap needed","NotAllowedError"));
+      return play.call(this);
+    };
+  });
+  await page.evaluate(()=>document.querySelector("#feed-prev").click());
+  await page.waitForFunction(()=>document.querySelector("#feed-notice").textContent==="点一下播放");
+  await page.evaluate(()=>{window.tapActive=true;document.querySelector("#feed-stage").dispatchEvent(new MouseEvent("click",{detail:1,bubbles:true}));window.tapActive=false;});
+  await playing("first");
+  await page.evaluate(()=>{HTMLMediaElement.prototype.play=window.savedPlay;});
+  await page.evaluate(()=>document.querySelector("#feed-next").click());
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/second");
   // Expiration during a swipe must also release detached or primed elements.
   await page.route(origin+"/api/rating",route=>route.fulfill({status:401}));
   await swipe(-1);

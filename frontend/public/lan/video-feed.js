@@ -24,7 +24,15 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingRevision = 0,
     deferredTrash;
   const boundVideos = new WeakSet();
-  let playingItem, resumeItem, recovering;
+  let playingItem, resumeItem, recovering, networkRetry;
+  const NETWORK_RETRY_MS = 1500;
+  let retryUsed = false, needsTap = false;
+  function cancelRecovery() {
+    clearTimeout(networkRetry);
+    recovering?.abort();
+    recovering = undefined;
+    resumeItem = undefined;
+  }
   const pendingRatings = new Map();
   const ratingButtons = [...$('feed-ratings').querySelectorAll('button')];
   const ratingTicket = (item) => item.url.split('/').at(-1);
@@ -39,6 +47,9 @@ export function createVideoFeed({ $, request, formatError, message }) {
     feedStage,
     seek,
     player: {
+      get needsTap() {
+        return needsTap;
+      },
       get video() {
         return video;
       },
@@ -276,9 +287,10 @@ export function createVideoFeed({ $, request, formatError, message }) {
       }
       if (!valid()) return;
     }
+    cancelRecovery();
+    needsTap = retryUsed = false;
     activateVideo(item);
     playingItem = item;
-    resumeItem = undefined;
     video.muted = muted;
     video.poster = item.cover || '';
     seen.delete(item.id);
@@ -302,6 +314,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       .catch((e) => {
         if (!stillActive() || !active.paused) return;
         if (e.name === 'NotAllowedError' || e.name === 'AbortError') {
+          needsTap = true;
           feedStatus('点一下播放');
           warmNext();
         }
@@ -502,8 +515,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingChecks = false;
     feedStatus('');
     deferredTrash = undefined;
-    recovering?.abort();
-    playingItem = resumeItem = recovering = undefined;
+    cancelRecovery();
+    playingItem = undefined;
     feedGeneration++;
     batchAbort?.abort();
     batchPending = undefined;
@@ -541,6 +554,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       });
     media.addEventListener('playing', () => {
       if (active()) {
+        needsTap = false;
         feedStatus('');
         warmNext();
       }
@@ -550,12 +564,19 @@ export function createVideoFeed({ $, request, formatError, message }) {
       if (media.error?.code === MediaError.MEDIA_ERR_NETWORK) {
         resumeItem = playingItem;
         feedStatus('网络中断，恢复连接后继续播放。');
+        if (!retryUsed && !document.hidden && navigator.onLine) {
+          retryUsed = true;
+          networkRetry = setTimeout(resume, NETWORK_RETRY_MS);
+        }
       } else feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
     });
   }
   bindFeedVideo(video);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
+    clearTimeout(networkRetry);
+    recovering?.abort();
+    recovering = undefined;
     if (feed.open && !video.paused) {
       resumeItem = playingItem;
       video.pause();
@@ -592,17 +613,18 @@ export function createVideoFeed({ $, request, formatError, message }) {
   }
   async function resume() {
     const item = playlist[current];
-    if (!feed.open || !item || document.hidden || recovering || busyFeed) return;
+    if (!feed.open || !item || document.hidden || recovering || busyFeed || item !== playingItem) return;
     const generation = feedGeneration;
     const controller = new AbortController();
     recovering = controller;
     const timeout = setTimeout(() => controller.abort(), FEED_LOAD_TIMEOUT_MS);
     try {
       const result = await reviewQueuedClip(item, controller.signal);
-      if (generation !== feedGeneration || item !== playlist[current] || !feed.open || document.hidden || busyFeed) return;
+      if (controller.signal.aborted || generation !== feedGeneration ||
+          item !== playlist[current] || !feed.open || document.hidden || busyFeed) return;
       if (result === 'removed') return discardRatedVideo(item);
       if (result !== 'ready') return feedStatus('连接暂时中断，请稍后重试。');
-      if (resumeItem === item && video.paused) {
+      if (resumeItem === item && (video.paused || video.error)) {
         resumeItem = undefined;
         if (video.error?.code === MediaError.MEDIA_ERR_NETWORK) {
           const position = video.currentTime;
@@ -611,7 +633,10 @@ export function createVideoFeed({ $, request, formatError, message }) {
         }
         const active = video;
         void active.play().catch(() => {
-          if (active === video && generation === feedGeneration && active.paused) feedStatus('点一下播放');
+          if (active === video && generation === feedGeneration && active.paused) {
+            needsTap = true;
+            feedStatus('点一下播放');
+          }
         });
       }
       warmNext();
