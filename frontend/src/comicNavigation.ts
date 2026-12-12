@@ -13,3 +13,12 @@ export function turnComicPage(page: number, count: number, spread: boolean, dire
   const next = first + Math.sign(direction) * step;
   return next >= 0 && next < count ? next : page;
 }
+
+export function adjacentComicPages(page: number, count: number, spread: boolean): number[] {
+  const adjacent: number[] = [];
+  for (const direction of [1, -1]) {
+    const next = turnComicPage(page, count, spread, direction);
+    if (next !== page) adjacent.push(...comicPages(next, count, spread));
+  }
+  return adjacent;
+}

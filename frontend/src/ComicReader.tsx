@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { call } from "./api";
-import { comicPages, turnComicPage } from "./comicNavigation";
+import { adjacentComicPages, comicPages, turnComicPage } from "./comicNavigation";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { usePrivateReveal } from "./Privacy";
@@ -30,6 +30,9 @@ type Change = {
 };
 
 // A reader can be closed and reopened before its last progress write finishes.
+const PREFETCH_DELAY_MS = 120;
+const MAX_READER_PAGES = 6; // Current spread and its two neighbors.
+const MAX_ORDER_THUMBNAILS = 32;
 const writing = new Map<number, Promise<Comic>>();
 let writingSpread = Promise.resolve<unknown>(undefined);
 const externalCover = { id: "__custom__", name: "封面" };
@@ -70,7 +73,7 @@ function useComicImages(id: number, enabled: boolean) {
       if (cache.get(pageId) === result) cache.delete(pageId);
     });
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined && cache.size > (thumbnail ? 32 : 6)) cache.delete(oldest);
+    if (oldest !== undefined && cache.size > (thumbnail ? MAX_ORDER_THUMBNAILS : MAX_READER_PAGES)) cache.delete(oldest);
     return result;
   }
   useEffect(() => {
@@ -289,14 +292,18 @@ function Reader({ id, close, onChanged }: ReaderProps) {
 
   useEffect(() => {
     if (!comic || hidden || editing || !positions.length) return;
-    const following = comic.pages[positions[positions.length - 1] + 1];
-    const previous = comic.pages[positions[0] - 1];
-    const timer = window.setTimeout(() => {
-      for (const page of [following, previous]) {
-        if (page) void loadImage(page.id).catch(() => {});
+    let cancelled = false;
+    const upcoming = showExternalCover ? [0] : adjacentComicPages(comic.page, comic.pages.length, spread);
+    const timer = window.setTimeout(async () => {
+      for (const position of upcoming) {
+        if (cancelled || document.hidden) return;
+        await loadImage(comic.pages[position].id).catch(() => {});
       }
-    }, 120);
-    return () => window.clearTimeout(timer);
+    }, PREFETCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [comic, hidden, editing, spread, openingCover]);
 
   async function change(change: Change, optimistic = false) {

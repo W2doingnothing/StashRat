@@ -218,6 +218,11 @@ try {
   await page.getByRole("button", { name: "播放测试库", exact: true }).click();
   await localTile.click();
   await playing();
+  const beforeRetry = (await actionCalls("video_open")).length;
+  await page.locator(".playback-stage video").evaluate(video=>video.dispatchEvent(new Event("error")));
+  await dialog.getByRole("button",{name:"重新播放"}).click();
+  await page.waitForFunction(n=>window.__calls.filter(row=>row.action==="video_open").length>n,beforeRetry);
+  await playing();
   const systemPlayer = dialog.getByRole("button", { name: "用系统播放器打开" });
   assert.equal(await systemPlayer.count(), 0);
   await dialog.getByRole("button", { name: "播放选项" }).focus();

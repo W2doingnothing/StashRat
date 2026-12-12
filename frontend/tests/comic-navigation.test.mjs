@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comicPages, turnComicPage } from "../src/comicNavigation.ts";
+import { adjacentComicPages, comicPages, turnComicPage } from "../src/comicNavigation.ts";
+
+test("preload both neighboring spreads without wrapping or re-reading the current pair", () => {
+  assert.deepEqual(adjacentComicPages(0, 6, true), [1, 2]);
+  assert.deepEqual(adjacentComicPages(4, 8, true), [5, 6, 1, 2]);
+  assert.deepEqual(adjacentComicPages(5, 6, true), [3, 4]);
+  assert.deepEqual(adjacentComicPages(1, 3, false), [2, 0]);
+  assert.deepEqual(adjacentComicPages(0, 1, false), []);
+});
 
 test("two-page reading keeps the cover and an unmatched last page alone", () => {
   assert.deepEqual(comicPages(0, 6, true), [0]);

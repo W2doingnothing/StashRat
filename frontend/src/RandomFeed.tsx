@@ -112,7 +112,7 @@ export default function RandomFeed() {
     }
 
     function refreshWarm(item: Entry, id: number) {
-      if (item.privacy || !isCurrent(id)) return;
+      if (document.hidden || item.privacy || !isCurrent(id)) return;
       const generation = ++warmRevision;
       void call<WarmTicket[] | null>("random_feed_preload", { revision: item.revision }).then((batch) => {
         if (!isCurrent(id) || generation !== warmRevision || !Array.isArray(batch)) return;
@@ -425,6 +425,11 @@ export default function RandomFeed() {
         open(entry, revision, "next", Math.min(MAX_SKIPS, entry.count));
       },
     };
+    function visibilityChanged() {
+      if (document.hidden) clearWarm();
+      else if (entry && player && !player.video.paused) refreshWarm(entry, lastApplied);
+    }
+    document.addEventListener("visibilitychange", visibilityChanged);
     surface.addEventListener("wheel", onWheel, { capture: true, passive: false });
     window.addEventListener("keydown", onKey, true);
     // A discarded StrictMode mount should never advance the native queue.
@@ -432,6 +437,7 @@ export default function RandomFeed() {
     return () => {
       alive = false;
       controls.current = null;
+      document.removeEventListener("visibilitychange", visibilityChanged);
       surface.removeEventListener("wheel", onWheel, true);
       window.removeEventListener("keydown", onKey, true);
       clearWarm();
