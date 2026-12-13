@@ -40,7 +40,7 @@ try {
     const path=new URL(route.request().url()).pathname;
     if(coreAssets[path])return serveAsset(route,coreAssets[path]);
     if(path in fixtures)return route.fulfill({json:fixtures[path]});
-    if(path.startsWith("/fixture/"))return new Promise(resolve=>setTimeout(()=>resolve(route.abort().catch(()=>{})),6000));
+    if(path.startsWith("/fixture/"))return new Promise(resolve=>setTimeout(()=>resolve(route.abort().catch(()=>{})),15000).unref());
     return route.fulfill({status:404});
   });
   await page.goto(origin);
@@ -76,6 +76,27 @@ try {
   await taps(0.4,1);
   await page.waitForFunction(()=>!document.querySelector("#feed-video").paused);
   await feedVideo.evaluate(video=>{video.currentTime=0;});
+  await page.clock.install();
+  await page.evaluate(()=>{
+    window.reloadCount=0;
+    const video=document.querySelector("#feed-video");
+    Object.defineProperty(video,"readyState",{configurable:true,get:()=>2});
+    const load=video.load;
+    video.load=function(){window.reloadCount++;};
+    window.restoreMedia=()=>{delete video.readyState;video.load=load;};
+    video.dispatchEvent(new Event("waiting"));
+  });
+  await page.clock.fastForward(5000);
+  assert.equal(await page.evaluate(()=>window.reloadCount),1);
+  assert.equal(await paused(),false);
+  await feedVideo.evaluate(v=>v.dispatchEvent(new Event("stalled")));
+  await page.clock.fastForward(5000);
+  assert.equal(await page.evaluate(()=>window.reloadCount),1,"only one automatic retry per clip");
+  assert.equal(await paused(),true);
+  await taps(0.4,1);
+  await page.waitForFunction(()=>window.reloadCount===2);
+  assert.equal(await paused(),false);
+  await page.evaluate(()=>window.restoreMedia());
   const cdp=await page.context().newCDPSession(page);
   const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
   const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);
@@ -166,6 +187,35 @@ try {
   }
   assert.ok(await feedVideo.evaluate(video=>video===window.audible && !video.muted),
     "reuse the audible element once it is no longer needed as the previous clip");
+  // Slow authorization must be interruptible without forcing the current clip to change.
+  await page.locator("#feed-close").click();
+  fixtures["/api/random-videos"].rating_checks=true;
+  let releaseCheck;
+  const delayed=new Promise(resolve=>{releaseCheck=resolve;});
+  await page.route(origin+"/api/rating",async route=>{
+    if(route.request().postDataJSON().ticket==="1")await delayed;
+    await route.fulfill({json:{permission:"view",excluded:false}}).catch(()=>{});
+  });
+  await page.locator("#open-feed").click();
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
+  const flick=async(d=1)=>{
+    await finger("touchStart",180,500);
+    await finger("touchMove",180,500-150*d);
+    await waitAxis("vertical");
+    await finger("touchEnd");
+  };
+  await flick();
+  await page.waitForFunction(()=>document.querySelector("#feed").hasAttribute("data-buffering"));
+  await flick(-1);
+  assert.equal(await page.locator("#feed-title").textContent(),"First");
+  await flick();
+  await flick();
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Third");
+  releaseCheck();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#feed-title").textContent(),"Third");
+  await flick(-1);
+  await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
   await page.locator("#feed-clean-toggle").click();
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#feed").isVisible(),false);

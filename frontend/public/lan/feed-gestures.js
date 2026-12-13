@@ -26,7 +26,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (player.video.paused) {
       player.feedStatus('');
       player.startVideo();
-    } else player.video.pause();
+    } else player.pauseVideo();
   }
   function clearFeedTaps() {
     clearTimeout(feedTapTimer);
@@ -189,6 +189,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (!finger.axis) return { dx, dy };
     clearFeedTaps();
     feedStage.dataset.gesture = finger.axis;
+    if (finger.pending) return { dx, dy };
     if (finger.axis === 'seek') {
       const duration = maxSeek();
       if (!duration) {
@@ -241,19 +242,20 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       Math.abs(delta.dy) >= Math.max(SWIPE_MIN_PX, (feedStage.clientHeight || innerHeight) * SWIPE_HEIGHT_RATIO)
     ) {
       const direction = delta.dy < 0 ? 1 : -1;
-      if (player.current + direction >= 0) {
+      if (player.switching || player.current + direction >= 0) {
         void player.stepFeed(direction);
         return;
       }
     }
-    if (dragOffset) void slideFeed(0);
+    if (dragOffset && !player.switching) void slideFeed(0);
     player.syncVideo();
   }
   feedStage.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || !e.isPrimary || moving || player.busy || finger) return;
+    if (e.pointerType === 'mouse' || !e.isPrimary || moving || (player.busy && !player.switching) || finger) return;
     ignoreClickUntil = 0;
     finger = {
       id: e.pointerId,
+      pending: player.switching,
       x: e.clientX,
       y: e.clientY,
       time: player.video.currentTime || 0,
@@ -312,6 +314,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       return finger?.axis === 'seek';
     },
     slide: slideFeed,
+    clearDrag,
     clearTaps: clearFeedTaps,
     reset,
   };
