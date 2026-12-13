@@ -18,7 +18,7 @@ try {
   await page.addInitScript(() => {
     const library = { id: "main", name: "混合测试库", cover: { kind: "image", value: "test-cover" }, disk_total: 100000, disk_free: 8000, path: "F:\\Fixture", default: true, online: true, quota_bytes: 0 };
     const local = { id: 1, title: "本地合成图片", kind: "image", bytes: 100, tags: ["混合"],
-      libraries: ["main"], locations: [{ id: 1, state: "available", managed: false, label: "fixture.png" }] };
+      libraries: ["main"], locations: [{ id: 1, state: "available", managed: false, label: "fixture.png", path: "F:/Fixture/Album/fixture.png" }] };
     const telegram = { ...local, id: 2, title: "电报合成图片", body: "电报合成正文",
       telegram: { content_id: 2, sent_at: 1767240000, channel: "样本频道", has_url: true, forward: null },
       telegram_items: [{ ...local, id: 2 }, { ...local, id: 30 }],
@@ -44,6 +44,9 @@ try {
     window.pywebview = { api: { async call(action, p = {}) {
       window.cardRequests.push({ action, p });
       if (action === "snapshot" || action === "bootstrap") return ok(snapshot);
+      if (action === "library_directories") return ok([
+        {path:"F:/Fixture", count:2, direct:0}, {path:"F:/Fixture/Album", count:2, direct:2},
+      ]);
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "local_media_preview" || action === "preview" || action === "cover") {
         const id = p.id ?? p.job_id;
@@ -146,6 +149,17 @@ try {
   const requests = calls.filter(({ action }) => action === "library_cards").map(({ p }) => p);
   assert.deepEqual([...new Set(requests.filter(({ query }) => !query).map(({ offset }) => offset))], [0, 24]);
   assert.ok(requests.some(({ query, offset }) => query === "合成" && offset === 0));
+  await page.getByRole("button",{name:"目录",exact:true}).click();
+  await page.getByRole("button",{name:"展开目录 F:/Fixture"}).click();
+  await page.getByRole("button",{name:/Album 2/}).click();
+  await page.getByLabel("检索范围").selectOption("path");
+  await page.waitForFunction(() => window.cardRequests.some(({action,p}) =>
+    action === "library_cards" && p.search_field === "path" && p.folder === "F:/Fixture/Album" && p.recursive && !p.offset));
+  await grid.locator(".local-card").last().click({button:"right"});
+  await page.getByRole("button",{name:"查看同目录媒体"}).click();
+  await page.waitForFunction(() => window.cardRequests.some(({action,p}) =>
+    action === "library_cards" && p.folder === "F:/Fixture/Album" && !p.recursive && !p.query));
+  await page.getByRole("button",{name:"清除目录"}).click();
   // Exercise the actual sidebar navigation with privacy enabled.
   await page.evaluate(() => { sessionStorage.testSwitch = "1"; });
   await page.reload();

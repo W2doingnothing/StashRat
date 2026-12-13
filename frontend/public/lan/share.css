@@ -104,6 +104,13 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 .viewer-head button,.immersive-top button { flex:none; }
 #libraries button { max-width:100%; overflow-wrap:anywhere; }
 #filters label { min-width:0; }
+#folder-panel { margin-block:var(--lan-shell-gutter); }
+#folder-label { cursor:pointer; overflow-wrap:anywhere; padding-block:var(--lan-shell-gap); }
+.folder-controls { display:flex; align-items:center; flex-wrap:wrap; gap:var(--lan-shell-gap); }
+.folder-controls label { display:flex; align-items:center; gap:var(--lan-shell-gap); min-width:0; }
+.folder-controls label:first-child { flex:1 1 var(--lan-shell-help-width); }
+#folder { min-width:0; flex:1; font-size:var(--lan-field-font); }
+#recursive { width:auto; min-height:0; accent-color:var(--ink); }
 #filters input, #filters select { font-size:var(--lan-field-font); color:var(--ink); }
 #filters input::placeholder { color:var(--muted); opacity:1; }
 #media > button { display:block; margin:var(--lan-shell-help-padding) 0 0 auto; }

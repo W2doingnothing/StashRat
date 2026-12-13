@@ -7,6 +7,7 @@ import { TelegramAccountSettings } from "./TelegramAccountSettings";
 import { AutomationSettings, DesktopSettings } from "./AutomationSettings";
 import { XAccounts } from "./XAccounts";
 import { XLikesStatus } from "./XLikesStatus";
+import { DirectoryFilter, type LibraryFilter } from "./LibrarySearch";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
 import { DuplicateFiles } from "./DuplicateFiles";
@@ -266,6 +267,13 @@ function Workspace() {
     : infiniteTasks ? taskRows.slice(0, taskPageSize) : taskRows;
   const showLocalContent = desktop && isCollection
     && !authorView && !sourceView && !collectionRoute.author && !collectionRoute.source;
+  const { libraryFilter, setLibraryFilter } = navigation;
+  const searchable = showLocalContent && (mixedCollection || localView);
+  function filterLibrary(next: LibraryFilter) {
+    setLibraryFilter(next);
+    setSelected([]);
+    setOffset(0);
+  }
   const visibleLocalCount = showLocalContent && localCount?.key === localQueryKey ? localCount.total : 0;
   const collectionTotal = mixedCollection ? visibleLocalCount : (localView ? 0 : data.total) + visibleLocalCount;
   const speed = Object.values(progress).reduce(
@@ -759,6 +767,14 @@ function Workspace() {
                           : "打开归档"}
                       </Button>
                     )}
+                    {searchable && <select className="library-search-field" aria-label="检索范围"
+                      value={libraryFilter.search_field}
+                      onChange={e => filterLibrary({ ...libraryFilter, search_field: e.target.value as LibraryFilter["search_field"] })}>
+                      <option value="all">全部</option>
+                      <option value="name">{currentLibrary?.scan_mode === "comic" ? "漫画名称" : "名称"}</option>
+                      <option value="path">文件路径</option>
+                      <option value="body">正文</option>
+                    </select>}
                     <div className="search">
                       <Search size={15} />
                       <input
@@ -774,7 +790,9 @@ function Workspace() {
                             ? "搜索作者名称、账号…"
                             : sourceView
                               ? "搜索来源…"
-                              : "搜索内容、作者、文件名…"
+                              : searchable && libraryFilter.search_field !== "all"
+                                ? { name: "搜索名称…", path: "输入目录或粘贴完整路径…", body: "搜索正文…" }[libraryFilter.search_field]
+                                : "搜索内容、作者、文件名…"
                         }
                         value={query}
                         onChange={(e) => {
@@ -785,7 +803,7 @@ function Workspace() {
                       {query && (
                         <button
                           aria-label="清除搜索"
-                          onClick={() => setQuery("")}
+                          onClick={() => { setQuery(""); setOffset(0); }}
                         >
                           <X size={13} />
                         </button>
@@ -793,6 +811,9 @@ function Workspace() {
                     </div>
                   </div>
                 </div>}
+                {searchable && currentLibrary && <DirectoryFilter key={currentLibrary.id}
+                  library={currentLibrary.id} mixed={mixedCollection} filter={libraryFilter}
+                  change={filterLibrary} revision={localRevision}/>}
                 {(!studio || isCollection) && tagControls}
                 {(!studio || isCollection) && !(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
                 <div
@@ -804,6 +825,12 @@ function Workspace() {
                 >
                   {showLocalContent && currentLibrary && (
                     <LocalLibrary
+                      libraryFilter={libraryFilter}
+                      sameFolder={folder => {
+                        filterLibrary({ ...libraryFilter, folder, recursive: false });
+                        setQuery("");
+                        window.scrollTo(0, 0);
+                      }}
                       pendingAnchor={pendingAnchor}
                       key={currentLibrary.id}
                       libraryId={currentLibrary.id}

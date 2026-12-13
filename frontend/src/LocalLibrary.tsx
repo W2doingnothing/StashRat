@@ -1,3 +1,4 @@
+import { directoryName, matchesLocation, type LibraryFilter } from "./LibrarySearch";
 import { useThumbnail } from "./useThumbnail";
 import { PhotoViewer } from "./PhotoViewer";
 import {
@@ -30,6 +31,7 @@ import "./local-library.css";
 
 type Kind = "image" | "video" | "comic";
 type Location = {
+  path?: string;
   id: number;
   state: "available" | "offline" | "missing";
   managed: boolean;
@@ -689,6 +691,7 @@ function ForwardedChannel({ forward }: { forward: TelegramForward }) {
 }
 
 function LocalCard({
+  directoryActions,
   item,
   open,
   details,
@@ -696,6 +699,7 @@ function LocalCard({
   management,
   continuous,
 }: {
+  directoryActions: (item: Entry, x: number, y: number) => void;
   item: LocalRow;
   open: (member: Entry) => void;
   details: (member: Entry) => void;
@@ -723,6 +727,11 @@ function LocalCard({
     <LibraryCard
       source={source}
       data-card-key={rowKey(item)}
+      onContextMenu={event => {
+        if (!active.locations.some(l => l.path) || management) return;
+        event.preventDefault();
+        directoryActions(active, event.clientX, event.clientY);
+      }}
       className={[
         "local-card",
         group && "local-group-card",
@@ -1313,6 +1322,7 @@ function GroupDetails({
 }
 
 export function LocalLibrary({
+  libraryFilter, sameFolder,
   pendingAnchor,
   libraryId,
   libraries,
@@ -1328,6 +1338,8 @@ export function LocalLibrary({
   infiniteScroll = false,
   mixed,
 }: {
+  libraryFilter: LibraryFilter;
+  sameFolder: (folder: string) => void;
   libraryId: string;
   libraries: Library[];
   query: string;
@@ -1365,12 +1377,23 @@ export function LocalLibrary({
   const currentMixed = useRef(mixed);
   currentMixed.current = mixed;
   const isMixed = !!mixed;
+  const libraryRoot = libraries.find(l => l.id === libraryId)?.path ?? "";
+  const directoryMenu = useRef<HTMLDivElement>(null);
+  const [target, setTarget] = useState<{ entry: Entry; location: Location; x: number; y: number }>();
+  useLayoutEffect(() => {
+    const menu = directoryMenu.current;
+    if (!target || !menu) return;
+    menu.showPopover();
+    menu.style.left = Math.max(0, Math.min(target.x, window.innerWidth - menu.offsetWidth)) + "px";
+    menu.style.top = Math.max(0, Math.min(target.y, window.innerHeight - menu.offsetHeight)) + "px";
+  }, [target]);
   const tagKey = JSON.stringify(tags);
-  const filter = JSON.stringify([libraryId, query, tagKey, untagged, isMixed]);
+  const filter = JSON.stringify([libraryId, query, libraryFilter, tagKey, untagged, isMixed]);
+  useEffect(() => { setTarget(undefined); }, [filter]);
   const offset = mixed?.offset ?? (pagination.filter === filter ? pagination.offset : 0);
   const loadPage = useCallback(async (requested: number): Promise<Results<LibraryRow>> => {
     const params = {
-      library_id: libraryId, offset: requested, limit: pageSize, query,
+      library_id: libraryId, offset: requested, limit: pageSize, query, ...libraryFilter,
       tags: JSON.parse(tagKey) as string[], untagged,
     };
     if (isMixed) return call<Results<LibraryRow>>("library_cards", params);
@@ -1378,7 +1401,7 @@ export function LocalLibrary({
     return page
       ? { ...page, items: page.items.map((entry) => ({ type: "local", entry })) }
       : { items: [], total: 0, offset: requested };
-  }, [libraryId, query, tagKey, untagged, isMixed]);
+  }, [libraryId, query, libraryFilter, tagKey, untagged, isMixed]);
   const continuous = useContinuousPages({
     enabled: infiniteScroll, scope: filter, revision: `${revision}:${reload}`,
     grid,
@@ -1546,6 +1569,30 @@ export function LocalLibrary({
   if (!data?.items.length && !listError && !standalone && !isMixed && !managing) return null;
   return (
     <section className="local-library" ref={list}>
+      {target && <div className="poster-menu directory-actions" popover="auto" ref={directoryMenu}
+        onToggle={event => { if (event.newState === "closed") setTarget(undefined); }}>
+        {target.entry.locations.filter(l => l.path).length > 1 &&
+          <select aria-label="选择文件位置" value={target.location.id}
+            onChange={e => setTarget({ ...target, location: target.entry.locations.find(l => l.id === Number(e.target.value))! })}>
+            {target.entry.locations.filter(l => l.path).map(l => <option key={l.id} value={l.id}>{l.path}</option>)}
+          </select>}
+        <button type="button" onClick={() => {
+          setTarget(undefined);
+          sameFolder(directoryName(target.location.path!, libraryRoot));
+        }}>查看同目录{target.entry.kind === "comic" ? "漫画" : "媒体"}</button>
+        <button type="button" disabled={target.location.state !== "available"} onClick={() => {
+          setTarget(undefined);
+          void call("local_media_open", { id: target.entry.id, location_id: target.location.id, folder: true })
+            .catch(() => notify("无法打开所在文件夹"));
+        }}>打开所在文件夹</button>
+        <button type="button" onClick={async () => {
+          setTarget(undefined);
+          try {
+            await navigator.clipboard.writeText(target.location.path!);
+            notify("已复制完整路径");
+          } catch { notify("复制路径失败"); }
+        }}>复制完整路径</button>
+      </div>}
       <div className="local-management-bar">
         {toolbar}
         {!standalone && !isMixed && <h2>本地导入</h2>}
@@ -1583,7 +1630,7 @@ export function LocalLibrary({
           <h3>
             {!data
               ? isMixed ? "正在读取内容…" : "正在读取本地内容…"
-              : query || tags.length || untagged
+              : query || libraryFilter.folder || tags.length || untagged
                 ? isMixed ? "没有匹配的内容" : "没有匹配的本地内容"
                 : isMixed ? "这里暂时没有内容" : "暂无本地导入"}
           </h3>
@@ -1606,6 +1653,13 @@ export function LocalLibrary({
         {data?.items.map((row) => row.type === "x" ? mixed?.renderTask(row.task) : (
           <LocalCard
             key={rowKey(row.entry)}
+            directoryActions={(entry, x, y) => {
+              const paths = entry.locations.filter(l => l.path);
+              const matching = paths.filter(l => matchesLocation(l.path!, libraryRoot, libraryFilter, query));
+              const location = matching.find(l => l.state === "available") ?? matching[0]
+                ?? paths.find(l => l.state === "available") ?? paths[0];
+              if (location) setTarget({ entry, location, x, y });
+            }}
             item={row.entry}
 
             open={(member) => {

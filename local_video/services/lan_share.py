@@ -59,6 +59,7 @@ ACCESS_LOG_MAX_BYTES = 256 * 1024
 ACCESS_LOG_MAX_ROWS = 100
 _LOGGER = logging.getLogger(__name__)
 PAGE_SIZE = 24
+MAX_FOLDER_LENGTH = 2048
 MAX_BROWSE_BATCHES = 12
 STREAM_CHUNK_BYTES = 256 * 1024
 FEED_CANDIDATES_PER_LIBRARY = 96
@@ -204,14 +205,48 @@ class ShareCatalog:
     def random_page(self, library, root):
         return self.page(library, 'video', '', 0, root, shuffle=True)[0]
 
-    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False, cards=False):
+    def directories(self, library, root):
+        if self.manager.get(library)['path'] != root:
+            raise ValueError('Library was moved')
+        self.store.catalog.ensure_ready()
+        names = set()
+        verified = set()
+        for raw, job, entry, location, kind, content in self.store.resources.share_paths(library, root):
+            if not raw or self.cancel.is_set():
+                continue
+            path = Path(raw)
+            directory = path if path == Path(root) else path.parent
+            if not path.is_relative_to(root) or '..' in path.parts or directory in verified:
+                continue
+            access = MediaAccess((job, entry, location), kind, '', content_id=content)
+            source = self.comic_source(library, access, root) if kind == 'comic' else self.file(library, access, root)
+            if not source or source[0] != path:
+                continue
+            verified.add(directory)
+            relative = directory.relative_to(root)
+            names.update(part.as_posix() for part in (relative, *relative.parents))
+        return sorted(names, key=str.casefold)
+
+    @staticmethod
+    def folder_filter(root, value):
+        if not value:
+            return ''
+        if value == '.':
+            return root
+        if (len(value) > MAX_FOLDER_LENGTH or any(ch in value for ch in (':', chr(92), chr(0)))
+                or any(part in ('', '.', '..') for part in value.split('/'))):
+            raise ValueError('Invalid folder')
+        return str(Path(root) / value)
+
+    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False, cards=False, folder='', recursive=True):
         if self.manager.get(library)['path'] != root:
             raise ValueError('Library was moved')
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
         return self.store.resources.page([root], kind=kind, query=query, offset=offset,
                                          limit=FEED_CANDIDATES_PER_LIBRARY if shuffle else PAGE_SIZE, libraries={library:root},
-                                         share_titles_only=True, share_random=shuffle, share_cards=cards)
+                                         share_titles_only=True, share_random=shuffle, share_cards=cards,
+                                         share_folder=folder, recursive=recursive)
 
     def _playable_entry(self, library, entry, root):
         for loc in entry['locations']:
@@ -236,8 +271,9 @@ class ShareCatalog:
     def browse_page(self, library, kind, query, offset, root):
         return self._browse(library, kind, query, offset, root)
 
-    def browse_cards(self, library, kind, query, offset, root):
-        return self._browse(library, kind, query, offset, root, cards=True)
+    def browse_cards(self, library, kind, query, offset, root, *, folder='', recursive=True):
+        return self._browse(library, kind, query, offset, root, cards=True,
+                            folder=self.folder_filter(root, folder), recursive=recursive)
 
     def _playable_card(self, library, entry, root):
         media = tuple(item for resource in entry['media']
@@ -247,13 +283,13 @@ class ShareCatalog:
                              entry['body'][:CARD_BODY_LIMIT], media)
         return None
 
-    def _browse(self, library, kind, query, offset, root, *, cards=False):
+    def _browse(self, library, kind, query, offset, root, *, cards=False, folder='', recursive=True):
         project = self._playable_card if cards else self._playable_entry
         # Fill from readable entries, not from raw database rows. Bound the work
         # for one request; an empty continuation is not the end of the library.
         available = []
         for _ in range(MAX_BROWSE_BATCHES):
-            page = self._candidate_page(library, kind, query, offset, root, cards=cards)
+            page = self._candidate_page(library, kind, query, offset, root, cards=cards, folder=folder, recursive=recursive)
             entries = page['resources']
             if offset >= page['total'] or not entries:
                 return available, None
@@ -1242,8 +1278,14 @@ class ShareHandler(BaseHTTPRequestHandler):
             try:
                 catalog = self.server.catalog
                 root = self.server.selected[library]
+                if params.get('view') == ['folders']:
+                    folders = catalog.directories(library, root)
+                    return self._session_json(grants, {'folders':folders})
                 if params.get('view') == ['cards'] and hasattr(catalog, 'browse_cards'):
-                    cards, next_offset = catalog.browse_cards(library, kind, q, offset, root)
+                    options = {}
+                    if params.get('folder'):
+                        options = dict(folder=params['folder'][0], recursive=params.get('recursive') != ['0'])
+                    cards, next_offset = catalog.browse_cards(library, kind, q, offset, root, **options)
                     if not self.session_active(grants):
                         return self.reply(401)
                     result = []

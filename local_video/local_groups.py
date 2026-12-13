@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from uuid import uuid4
 import unicodedata
+from .library_search import SEARCH_LIMIT, local_path
 
 
 MAX_MEMBERS = 200
@@ -41,13 +42,13 @@ class LocalGroups:
             if 'body' not in {row['name'] for row in self.db.execute('PRAGMA table_info(local_groups)')}:
                 self.db.execute("ALTER TABLE local_groups ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
-    def page(self, library, query, tags, untagged, offset, limit):
+    def page(self, library, query, tags, untagged, offset, limit, **options):
         with self.lock:
             if not self.collection.one("""SELECT 1 FROM local_groups WHERE library=?
                                          UNION ALL SELECT 1 FROM telegram_saved WHERE library=? LIMIT 1""",
                                        (library, library)):
-                return self.collection.page(library,query,tags,untagged,offset,limit)
-            matches, args = self.cards_query(library,query,tags,untagged)
+                return self.collection.page(library,query,tags,untagged,offset,limit,**options)
+            matches, args = self.cards_query(library,query,tags,untagged,**options)
             total = self.db.execute('SELECT COUNT(*) FROM (' + matches + ')',args).fetchone()[0]
             limit = min(60,max(1,limit))
             offset = min(max(0,offset),max(0,(total-1)//limit)*limit)
@@ -56,25 +57,28 @@ class LocalGroups:
             items = [self.describe_card(library, card) for card in cards]
             return dict(items=items,total=total,offset=offset)
 
-    def cards_query(self, library, query, tags, untagged, archive_order=False):
-        if archive_order:
+    def cards_query(self, library, query, tags, untagged, archive_order=False, *, paths=False, **options):
+        if archive_order and options.get('field') != 'path' and '#' in query:
             # The mixed feed recognizes the same #tag syntax for both sources.
             words, tags = [], list(tags)
-            for word in query[:200].split():
+            for word in query[:SEARCH_LIMIT].split():
                 if unicodedata.normalize('NFKC', word).startswith('#'):
                     tags.append(word)
                 else:
                     words.append(word)
             query = ' '.join(words)
-        suffix, params = self.collection.filters(query,tags,untagged,grouped=True,telegram=True)
+        suffix, params = self.collection.filters(query,tags,untagged,grouped=True,telegram=True,**options)
         added = 'COALESCE(saved.added_at,e.added)' if archive_order else 'e.added'
         saved_join = 'LEFT JOIN model_saved saved ON saved.media_id=mm.id' if archive_order else ''
         libraries = [library] if isinstance(library, str) else library
         marks = ','.join('?' for _ in libraries)
+        projection = local_path('loc') + ' path' if paths else f'MAX({added}) added'
+        path_join = """JOIN local_locations loc ON loc.entry=e.id AND (loc.owner IS NULL OR loc.owner=m.library)
+                      AND (c.id IS NULL OR loc.id=t.local_location)""" if paths else ''
         matches = f"""
             SELECT COALESCE(g.id,c.id,e.id) identifier, MIN(m.library) library,
                 CASE WHEN g.id IS NOT NULL THEN 'group' WHEN c.id IS NOT NULL THEN 'telegram'
-                     ELSE 'entry' END card_type, MAX({added}) added
+                     ELSE 'entry' END card_type, {projection}
             FROM local_memberships m JOIN local_entries e ON e.id=m.entry
             LEFT JOIN local_group_items gi ON gi.library=m.library AND gi.entry=e.id
             LEFT JOIN local_groups g ON g.id=gi.group_id
@@ -84,6 +88,7 @@ class LocalGroups:
             LEFT JOIN model_contents c ON c.id=mm.content_id
             LEFT JOIN telegram_messages tm ON tm.content=c.id
             {saved_join}
+            {path_join}
             WHERE m.library IN ({marks}) AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
                 AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring') AND (
                     (hidden.source='local' AND mm.id IS NULL)
@@ -94,6 +99,8 @@ class LocalGroups:
                           SELECT 1 FROM video_trash h WHERE h.library=m.library AND h.media_id=ov.media_id
                             AND h.source='telegram' AND h.phase IN ('active','expired','restoring','expiring'))))))
         """
+        if paths:
+            return matches + ' GROUP BY identifier,card_type,loc.path', [*libraries]
         grouping = ' GROUP BY identifier,card_type'
         # Match any member while retaining the complete card's archive date.
         matches += grouping + f' HAVING MAX(1{suffix})' if archive_order else suffix + grouping

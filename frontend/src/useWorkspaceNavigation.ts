@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
+import { defaultLibraryFilter, type LibraryFilter } from "./LibrarySearch";
 import { useBackNavigation } from "./BackNavigation";
 import type { ResourceKind } from "./ResourceBrowser";
 import type { DownloadMode } from "./DownloadDialog";
@@ -30,6 +31,7 @@ type View = {
   anchor?: LibraryAnchor;
   filter: Filter;
   query: string;
+  libraryFilter: LibraryFilter;
   offset: number;
   tags: string[];
   untagged: boolean;
@@ -58,6 +60,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
   const [page, setPage] = useState<Page>("overview");
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [libraryFilter, setLibraryFilter] = useState(defaultLibraryFilter);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
@@ -101,6 +104,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     views.current[routeKey(page, scope, collectionRoute)] = {
       filter,
       query,
+      libraryFilter,
       offset,
       tags: tagFilters,
       untagged,
@@ -129,6 +133,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     sectionScope.current[p] = nextScope;
     setFilter(view?.filter || (nextScope ? "completed" : "all"));
     setQuery(view?.query || "");
+    setLibraryFilter(view?.libraryFilter ?? defaultLibraryFilter);
     setOffset(view?.offset || 0);
     setTagFilters(view?.tags || []);
     setUntagged(view?.untagged || false);
@@ -233,6 +238,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     setFilter,
     query,
     setQuery,
+    libraryFilter, setLibraryFilter,
     offset,
     setOffset,
     paginate,

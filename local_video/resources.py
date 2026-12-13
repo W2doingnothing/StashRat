@@ -4,12 +4,14 @@ import json
 import time
 from pathlib import Path
 from .catalog import MEDIA_FIELDS, normalize_tag
+from .library_search import MODEL_PATH, path_predicate, normalized, parent, local_path
 
 
 class Resources:
     def __init__(self, db, lock):
         self.db,self.lock=db,lock
         with lock,db:
+            db.create_function('library_parent', 1, lambda path: normalized(parent(path)), deterministic=True)
             db.execute('''CREATE TABLE IF NOT EXISTS resource_entries (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL,
                 message_id TEXT NOT NULL, media_type TEXT NOT NULL, media_id TEXT NOT NULL,
@@ -120,7 +122,7 @@ class Resources:
                 labels.setdefault(entry, []).append(name)
         return labels
 
-    def _local_resources(self, identifiers, libraries):
+    def _local_resources(self, identifiers, libraries, folder='', recursive=True):
         if not identifiers:
             return {}
         marks = ','.join('?' for _ in identifiers)
@@ -135,9 +137,12 @@ class Resources:
                 [*libraries, *identifiers]):
             memberships.setdefault(entry, []).append(library)
         paths = {}
+        predicate, values = path_predicate(local_path('loc'), folder, recursive)
+        location_filter = ' AND ' + predicate if predicate else ''
         for row in self.db.execute(f"""
-                SELECT entry,id,path,owner FROM local_locations WHERE entry IN ({marks}) ORDER BY entry,id""",
-                identifiers):
+                SELECT entry,id,path,owner FROM local_locations loc
+                WHERE entry IN ({marks}) {location_filter} ORDER BY entry,id""",
+                [*identifiers, *values]):
             paths.setdefault(row['entry'], []).append(row)
         labels = self._local_labels(identifiers)
         # Preserve roster order even on a page containing only local entries.
@@ -159,6 +164,23 @@ class Resources:
                     media_id=str(identifier),media_type=e['kind'],added_at=e['added'],title=e['display_title'] or e['title'],
                     author='',tags=labels,locations=locations)
 
+    def share_paths(self, library, root):
+        """Indexed candidates only. The share service must still check physical access."""
+        local, params = self._local_candidates({library: root}, share_titles_only=True)
+        scope, args = self._scope([root])
+        with self.lock:
+            return self.db.execute(f"""
+                SELECT loc.path, -a.id, a.id, loc.id, a.kind, NULL FROM ({local}) a
+                JOIN local_locations loc ON loc.entry=a.id WHERE loc.owner=? OR
+                  (loc.owner IS NULL AND loc.id=(SELECT min(b.id) FROM local_locations b WHERE b.entry=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM local_locations b WHERE b.entry=a.id AND b.owner=?))
+                UNION ALL
+                SELECT {MODEL_PATH}, COALESCE(l.legacy_job_id,-l.id), ts.entry, ts.local_location,
+                    m.media_type, c.id {self._base()}
+                LEFT JOIN telegram_saved ts ON ts.model_location=l.id
+                WHERE {scope} AND NOT {self._cross_social('c.id','l.output')}
+                AND m.media_type IN ('image','video')""", [*params, library, library, *args]).fetchall()
+
     def summary(self, outputs, include_telegram=True, libraries=None, *, share_titles_only=False):
         scope,args=self._scope(outputs)
         if not include_telegram:
@@ -176,10 +198,14 @@ class Resources:
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
             return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False):
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False, share_folder='', recursive=True):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         locations_scope,location_args=self._scope(outputs)
+        if share_folder:
+            predicate, values = path_predicate(MODEL_PATH, share_folder, recursive)
+            locations_scope += ' AND ' + predicate
+            location_args.extend(values)
         scope,args=locations_scope,location_args.copy()
         if share_titles_only:
             scope += ' AND NOT ' + self._cross_social('c.id', 'l.output')
@@ -208,6 +234,14 @@ class Resources:
             local_rows = {}
             if libraries:
                 local_sql,params = self._local_candidates(libraries,kind,query,tags,share_titles_only)
+                if share_folder:
+                    predicate, values = path_predicate(local_path('loc'), share_folder, recursive)
+                    local_sql += f""" AND EXISTS(SELECT 1 FROM local_locations loc WHERE loc.entry=e.id
+                        AND (loc.owner=lm.library OR (loc.owner IS NULL
+                        AND loc.id=(SELECT min(b.id) FROM local_locations b WHERE b.entry=e.id)
+                        AND NOT EXISTS(SELECT 1 FROM local_locations b WHERE b.entry=e.id AND b.owner=lm.library)))
+                        AND {predicate})"""
+                    params.extend(values)
                 candidates = (('SELECT 0 local,c.id,MAX(saved.added_at) added,MAX(saved.seq) tie'
                                if share_cards else 'SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie')
                               + self._base() + ' WHERE ' + scope + (' GROUP BY c.id' if share_cards else '')
@@ -224,7 +258,7 @@ class Resources:
                     )""", [*roster_args,limit,offset,limit,limit,offset]).fetchall()
                 total = roster[0]['total'] if roster else 0
                 if offset >= total: offset = max(0,(total-1)//limit)*limit
-                local_rows = self._local_resources([r['id'] for r in roster if r['local']], libraries)
+                local_rows = self._local_resources([r['id'] for r in roster if r['local']], libraries, share_folder, recursive)
                 model_ids = [r['id'] for r in roster if not r['local']]
                 if not model_ids:
                     rows = list(local_rows.values())
