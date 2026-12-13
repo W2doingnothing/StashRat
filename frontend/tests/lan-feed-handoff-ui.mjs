@@ -48,7 +48,7 @@ try{
     };
   });
   function items(ids){
-    return {permission:"view",rating_checks:true,items:ids.map(id=>({id,title:id,kind:"video",url:"/media/"+id}))};
+    return {permission:"view",rating_checks:true,items:ids.map(id=>({id,title:id,kind:"video",source:"x",author:id,url:"/media/"+id}))};
   }
   await page.route(origin+"/**",async route=>{
     const path=new URL(route.request().url()).pathname;
@@ -98,7 +98,7 @@ try{
   const rendered=()=>page.evaluate(()=>{
     const video=document.querySelector("#feed-video");
     return {src:video.getAttribute("src"),paused:video.paused,
-      offset:new DOMMatrix(getComputedStyle(video).transform).m42};
+      offset:video.getBoundingClientRect().y};
   });
   const playing=id=>page.waitForFunction(id=>{
     const v=document.querySelector("#feed-video");
@@ -108,8 +108,11 @@ try{
   for(let tick=0;!nextDownload&&tick<80;tick++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(primeCalls,1,"prepare the next mobile video in the background without waiting for a swipe");
   assert.ok(nextDownload,"the next video should request actual media, not only metadata, before the swipe");
+  const titleTop=async()=> (await page.locator("#feed-title").boundingBox()).y;
+  const firstY=await titleTop();
   await swipe();
   await expectCheck();
+  assert.equal(await titleTop(),firstY-230,"old caption follows the previous video while the check is pending");
   assert.deepEqual(await rendered(),{src:"/media/first",paused:false,offset:-230},
     "while authorization or media bytes are pending, preserve the previous playing frame at the drag offset");
   rating.release();
@@ -117,8 +120,12 @@ try{
   await page.waitForTimeout(275);
   assert.deepEqual(await rendered(),{src:"/media/first",paused:false,offset:-230},
     "do not expose a black frame after authorization while the next clip still has no media bytes");
+  assert.equal(await titleTop(),firstY-230,"old caption remains with the playing frame while bytes are delayed");
+  assert.equal(await page.locator("#feed-neighbor-title").textContent(),"second");
   bytes.release();
   await playing("second");
+  assert.equal(await titleTop(),firstY);
+  assert.equal(await page.locator("#feed-neighbor-title").isVisible(),false);
 
   await swipe();
   await page.waitForTimeout(275);
@@ -126,11 +133,11 @@ try{
     "a pending next-batch response must not snap back to the previous clip");
   batch.release();
   await playing("third"); // Broken media in between should not hold the feed forever.
-  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getBoundingClientRect().top===0);
   refuseSecond=true;
   await swipe(-1);
   await page.waitForFunction(()=>document.querySelector("#feed-notice").textContent.includes("再滑一次重试"));
-  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getBoundingClientRect().top===0);
   assert.equal((await rendered()).src,"/media/third","a temporary access check failure must not switch the current video");
   refuseSecond=false;
   await swipe(-1);
@@ -271,6 +278,8 @@ try{
   assert.equal(await page.locator("#feed-stage .feed-staged-video").count(),0);
   assert.equal(await page.locator("#feed-neighbor-image").getAttribute("src"),null);
   assert.equal(await page.locator("#feed-neighbor-title").textContent(),"");
+  assert.equal(await page.locator("#feed-neighbor-source").textContent(),"");
+  assert.equal(await page.locator("#feed-source").textContent(),"");
   assert.equal(await page.locator("#feed-title").textContent(),"");
   console.log("PASS LAN feed handoff: mobile buffer, slow checks/batches, corrupt clip, retry, session expiry");
 

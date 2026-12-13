@@ -271,7 +271,7 @@ class LanShareTest(unittest.TestCase):
             root = Path(tmp).resolve()
             clip = root/'video.mp4'
             clip.write_bytes(b'fixture')
-            access = MediaAccess((1,None,None),'video','Sample')
+            access = MediaAccess((1,None,None),'video','Sample',source='x',author='Fixture author')
             from threading import Event
             warmed = Event()
             class Catalog:
@@ -321,6 +321,7 @@ class LanShareTest(unittest.TestCase):
                 owner,guest,rater,viewer,limited = (login('owner','owner-password'),login('reader','reader-password'),login('rater','rater-password'),
                                                    login('viewer','viewer-password'),login('limited','limited-password'))
                 video, = items(owner)
+                self.assertEqual((video['source'], video['author']), ('x', 'Fixture author'))
                 regular, = items(owner,'/api/items?library=demo')
                 ticket = video['url'].split('/')[-1]
                 def rate(session, score, video_ticket=ticket, **kwargs):
@@ -354,6 +355,9 @@ class LanShareTest(unittest.TestCase):
                 self.assertNotIn('rating',items(guest)[0])
                 limited_item, = items(limited)
                 self.assertNotIn('rating',limited_item)
+                self.assertNotIn('source',limited_item)
+                self.assertNotIn('author',limited_item)
+                self.assertEqual(limited_item['title'], '视频')
                 self.assertEqual(request(limited_item['url'],limited)[0],200)
                 for route in ('/api/items?library=demo','/api/libraries','/api/overview','/api/library-cover?library=demo'):
                     self.assertEqual(request(route,limited)[0],403)
@@ -511,6 +515,7 @@ class LanShareTest(unittest.TestCase):
                     card, = old_cards
                     self.assertEqual(len(card['media']),2)
                     selected,sibling = items
+                    self.assertEqual((selected['source'], selected['author']), (card['source'], card['author']))
                     original = request(selected['url'])[2]
                     other = request(sibling['url'])[2]
                     ticket = selected['url'].split('/')[-1]

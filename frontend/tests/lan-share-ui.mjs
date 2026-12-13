@@ -255,6 +255,8 @@ finally:
   await page.waitForFunction((title)=>document.querySelector("#feed-title").textContent!==title,first);
   await page.locator("#feed-prev").click();
   await page.waitForFunction((title)=>document.querySelector("#feed-title").textContent===title,first);
+  await page.waitForFunction(()=>document.querySelector("#feed-neighbor #feed-neighbor-image:not([src])"));
+  assert.equal(await page.locator(".feed-caption:visible").count(),1);
   await page.locator("#feed-close").click();
   await cards.first().click();
   await page.getByRole("heading",{name:"Zeta fixture",exact:true}).waitFor();

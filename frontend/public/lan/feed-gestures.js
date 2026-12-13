@@ -66,10 +66,12 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     }, FEED_TAP_WINDOW_MS);
   };
 
-  const neighborStage = $('feed-neighbor'),
+  const currentFrame = $('feed-current'),
+    neighborStage = $('feed-neighbor'),
     neighborImage = $('feed-neighbor-image');
   const fingerFeedback = $('feed-gesture-feedback');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let previewItem, coverFade;
   let finger = null,
     ignoreClickUntil = 0,
     lastWheel = -Infinity,
@@ -89,20 +91,48 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     const m = Math.floor(whole / 60);
     return m < 60 ? m + ':' + s : Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + s;
   }
+  function clearCoverFade() {
+    if (!coverFade) return;
+    coverFade.cancel();
+    coverFade = undefined;
+    neighborImage.removeAttribute('src');
+    neighborStage.prepend(neighborImage);
+  }
+  function fadeCover() {
+    if (neighborImage.hidden || !neighborImage.complete || !neighborImage.naturalWidth) return;
+    // Reuse the decoded cover only. The incoming clip already owns its caption.
+    currentFrame.append(neighborImage);
+    const fade = neighborImage.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: REBOUND_MS, easing: 'ease-out', fill: 'forwards',
+    });
+    coverFade = fade;
+    fade.onfinish = () => {
+      if (coverFade === fade) clearCoverFade();
+    };
+  }
   function clearDrag() {
     dragOffset = 0;
     dragDirection = 0;
-    player.video.style.removeProperty('transform');
+    currentFrame.style.removeProperty('transform');
     neighborStage.style.removeProperty('transform');
     neighborStage.hidden = true;
+    previewItem = undefined;
+    player.setNeighborCaption();
+    if (!coverFade) neighborImage.removeAttribute('src');
   }
   function showNeighbor(direction) {
+    clearCoverFade();
     const item = player.neighbor(direction);
+    if (!neighborStage.hidden && previewItem === item) return;
+    previewItem = item;
     const cover = item?.cover || '';
     neighborStage.hidden = false;
-    $('feed-neighbor-title').textContent = item?.title || '';
+    player.setNeighborCaption(item);
     if (cover) {
-      if (neighborImage.getAttribute('src') !== cover) neighborImage.src = cover;
+      if (neighborImage.getAttribute('src') !== cover) {
+        neighborImage.removeAttribute('src');
+        neighborImage.src = cover;
+      }
       neighborImage.hidden = false;
     } else {
       neighborImage.removeAttribute('src');
@@ -122,7 +152,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     dragOffset = Math.max(-height, Math.min(height, delta));
     if (player.current === 0 && dragDirection === -1) dragOffset *= EDGE_RESISTANCE;
     showNeighbor(dragDirection);
-    player.video.style.transform = transformY(dragOffset);
+    currentFrame.style.transform = transformY(dragOffset);
     neighborStage.style.transform = transformY(dragOffset + dragDirection * height);
   }
   async function slideFeed(direction, show) {
@@ -147,7 +177,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       fill: 'both',
     };
     const tracks = [
-      player.video.animate([{ transform: transformY(start) }, { transform: transformY(end) }], settings),
+      currentFrame.animate([{ transform: transformY(start) }, { transform: transformY(end) }], settings),
       neighborStage.animate(
         [{ transform: transformY(start + sign * height) }, { transform: transformY(end + sign * height) }],
         settings,
@@ -159,7 +189,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     player.updateControls();
     try {
       await Promise.all(tracks.map((track) => track.finished));
-      if (feed.open && started === generation && show) show();
+      if (feed.open && started === generation && show) {
+        show();
+        if (player.video.getAttribute('src') === previewItem?.url) fadeCover();
+      }
     } catch {
     } finally {
       tracks.forEach((track) => {
@@ -299,9 +332,8 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     fingerFeedback.hidden = true;
     activeAnimations.forEach((track) => track.cancel());
     activeAnimations.clear();
+    clearCoverFade();
     clearDrag();
-    neighborImage.removeAttribute('src');
-    $('feed-neighbor-title').textContent = '';
   }
   return {
     get moving() {
@@ -312,6 +344,9 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     },
     get seeking() {
       return finger?.axis === 'seek';
+    },
+    refreshPreview() {
+      if (dragDirection) showNeighbor(dragDirection);
     },
     slide: slideFeed,
     clearDrag,

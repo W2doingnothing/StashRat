@@ -89,6 +89,10 @@ function tile(item){
 }
 const messageSources={x:'X',telegram:'Telegram',local:'本地'};
 const COMPACT_BODY_LENGTH=90;
+function sourceLabel(card){
+  return [Object.hasOwn(messageSources,card.source)?messageSources[card.source]:card.source,card.author]
+    .filter(Boolean).join(' · ');
+}
 function messageCard(card){
   const paper=document.createElement('article'); paper.className='message-card';
   const preview=document.createElement('div'); preview.className='message-preview';
@@ -126,8 +130,7 @@ function messageCard(card){
     }
   }
   const source=document.createElement('small'); source.className='message-source';
-  source.textContent=[Object.hasOwn(messageSources,card.source)?messageSources[card.source]:card.source,card.author]
-    .filter(Boolean).join(' · ');
+  source.textContent=sourceLabel(card);
   if(source.textContent)copy.append(source);
   paper.append(preview,copy); return paper;
 }
@@ -259,7 +262,7 @@ viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 const overview=$('overview');
 let signedIn=false;
 const reader=createComicReader({$,request,formatError});
-const videoFeed=createVideoFeed({$,request,formatError,message});
+const videoFeed=createVideoFeed({$,request,formatError,message,sourceLabel});
 
 const countFormat=new Intl.NumberFormat('zh-CN');
 function formatError(e){

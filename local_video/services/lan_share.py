@@ -124,6 +124,8 @@ class MediaAccess:
     added_at: float = 0
     content_id: int | None = None
     feed: bool = False
+    source: str = ''
+    author: str = ''
 
     @property
     def public_id(self):
@@ -213,9 +215,12 @@ class ShareCatalog:
 
     def _playable_entry(self, library, entry, root):
         for loc in entry['locations']:
+            source = entry.get('platform', '')
+            author = entry.get('source_label') if source == 'telegram' else entry.get('author')
             access = MediaAccess((loc['id'], loc.get('local_entry'), loc.get('local_location')),
                                  entry['media_type'], entry['title'][:220], entry['key'],
-                                 entry['added_at'] or 0, entry.get('content_id'))
+                                 entry['added_at'] or 0, entry.get('content_id'),
+                                 source=source, author=(author or '')[:220])
             accessible = (self.comic_source(library, access, root) if access.kind == 'comic'
                           else self.file(library, access, root))
             if accessible is not None:
@@ -1171,6 +1176,9 @@ class ShareHandler(BaseHTTPRequestHandler):
                 if not granted:
                     return None
                 result = granted[0]
+                # Only include the same attribution available to library readers.
+                if permission != 'guest' and item.source:
+                    result.update(source=item.source, author=item.author)
                 if permission in ('rate','trash') and data:
                     result['rating'] = data.get('rating')
                 return result
