@@ -168,8 +168,10 @@ try{
       document.querySelector("#feed-stage").getAttribute("aria-label")];
   });
   assert.deepEqual(await soundState(),[true,false,"true","恢复声音"]);
+  await page.locator("#feed-sound-hint").waitFor();
   await swipe(-1);
   await playing("first");
+  assert.equal(await page.locator("#feed-sound-hint").isVisible(),false);
   assert.ok(await page.evaluate(()=>window.initialVideo===document.querySelector('#feed-video')));
   assert.deepEqual(await soundState(),[false,false,"false","暂停视频"],"denial only affects the current clip");
   await swipe();
@@ -202,6 +204,34 @@ try{
   await hide(false);
   await playing("second");
   assert.deepEqual(await soundState(),[true,false,"true","恢复声音"],"foreground resume uses the same mute fallback");
+  await tapStage();
+  await page.waitForFunction(()=>!document.querySelector("#feed-video").muted);
+  await page.waitForTimeout(350);
+  await tapStage();
+  await page.waitForFunction(()=>document.querySelector("#feed-video").paused);
+  await page.locator("#feed-video").evaluate(v=>{v.currentTime=.45;});
+  await hide(true);
+  await page.locator("#feed-video").evaluate(v=>{v.currentTime=0;});
+  const recheck=page.waitForResponse(r=>r.url().endsWith("/api/rating"));
+  await hide(false);
+  await recheck;
+  await page.waitForFunction(()=>document.querySelector("#feed-video").currentTime>.4);
+  assert.ok((await rendered()).paused,"a manually paused video stays paused after backgrounding");
+  await tapStage();
+  await playing("second");
+  // A delayed previous swipe must not complete while the screen is locked.
+  const oldCheck=gate();
+  await page.route(origin+"/api/rating",async route=>{
+    await oldCheck.promise;
+    await route.fulfill({json:{permission:"view",excluded:false}}).catch(()=>{});
+  },{times:1});
+  await swipe(-1);
+  await page.waitForFunction(()=>document.querySelector("#feed").hasAttribute("data-buffering"));
+  await hide(true);
+  oldCheck.release();
+  await hide(false);
+  await playing("second");
+  assert.equal(await page.locator("#feed").getAttribute("data-buffering"),null);
   // Stress the real decoded media and both directions, not just the counters.
   for(let turn=0;turn<100;turn++){
     await page.evaluate(back=>document.querySelector(back?"#feed-prev":"#feed-next").click(),turn%2===0);

@@ -28,6 +28,7 @@ from ..images import read_image
 from ..local_import_files import read_page, selected_path
 from ..security import atomic_json
 from ..transfer import Paused
+from ..playback_io import playback_read
 from ..windows_thumbnail import windows_thumbnail
 from .lan_https import prepare_https
 from .lan_password import SavedShare, load_share_profile, make_verifier, password_digest, save_share_profile
@@ -1404,7 +1405,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             while remaining:
                 if not active():
                     return
-                count = file.readinto(buffer[:remaining])
+                with playback_read(path):
+                    count = file.readinto(buffer[:remaining])
                 if not count:
                     return
                 self.wfile.write(buffer[:count])

@@ -17,6 +17,7 @@ from ..auto_flatten import AutoFlatten, TELEGRAM_PLACEMENT_ERROR
 from ..images import check_image, is_alias
 from ..local_import_files import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, selected_path
 from ..transfer import Paused, file_hash
+from ..playback_io import yield_to_playback
 from .telegram_transport import TelegramTransportError
 
 
@@ -806,6 +807,7 @@ class TelegramQueue:
                                 raise _DownloadError('超过单个媒体体积上限')
                             if total and received + len(chunk) > total:
                                 raise _DownloadError('Telegram 下载长度超过消息记录')
+                            yield_to_playback(part)
                             if total:
                                 output.write(chunk)
                             else:

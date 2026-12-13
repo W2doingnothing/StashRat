@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 
 from ..archive import original_path
+from ..playback_io import playback_read
 from ..local_import_files import selected_path
 
 
@@ -205,7 +206,8 @@ class PlaybackHandler(BaseHTTPRequestHandler):
             return
         handle.seek(start)
         while remaining and not session.cancelled.is_set():
-            block = handle.read(min(CHUNK_SIZE,remaining))
+            with playback_read(session.path):
+                block = handle.read(min(CHUNK_SIZE,remaining))
             if not block:
                 return
             self.wfile.write(block)

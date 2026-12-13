@@ -37,7 +37,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     ratingRevision = 0,
     deferredTrash;
   const boundVideos = new WeakSet();
-  let playingItem, resumeItem, recovering, networkRetry;
+  let playingItem, resumeItem, recovering, networkRetry, suspended;
+  let userPaused = false;
   const NETWORK_RETRY_MS = 1500, STALL_RETRY_MS = 4500;
   let stallTimer, stalledItem;
   function clearStall() {
@@ -95,6 +96,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       showPosition,
       startVideo,
       pauseVideo() {
+        userPaused = true;
         ++playAttempt;
         cancelRecovery();
         video.pause();
@@ -269,9 +271,11 @@ export function createVideoFeed({ $, request, formatError, message }) {
   }
 
   function startVideo() {
+    if (document.hidden || !feed.open) return;
+    userPaused = false;
     const active = video;
     if (playingItem && (active.error?.code === MediaError.MEDIA_ERR_NETWORK || stalledItem === playingItem ||
-        resumeItem === playingItem)) {
+        resumeItem === playingItem || suspended?.item === playingItem)) {
       resumeItem = playingItem;
       void resume();
       return;
@@ -317,6 +321,10 @@ export function createVideoFeed({ $, request, formatError, message }) {
     updateControls();
     feedStage.disabled = current === -1;
     feedStage.setAttribute('aria-label', soundBlocked() ? '恢复声音' : video.paused ? '播放视频' : '暂停视频');
+    syncProgress();
+  }
+
+  function syncProgress() {
     seek.disabled = !Number.isFinite(video.duration) || video.duration <= 0 || !video.seekable.length;
     if (!gestures.seeking) showPosition(video.currentTime, video.duration);
   }
@@ -330,7 +338,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     return false;
   }
   function warmNext() {
-    if (!feed.open || document.hidden || current < 0 || stepAbort) return;
+    if (!feed.open || document.hidden || suspended || current < 0 || stepAbort) return;
     const link = navigator.connection;
     const constrained = link?.saveData || ['slow-2g', '2g'].includes(link?.effectiveType);
     const previous = playlist[current - 1];
@@ -426,7 +434,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
       if (!valid()) return;
     }
     cancelRecovery();
-    needsTap = retryUsed = false;
+    suspended = undefined;
+    userPaused = needsTap = retryUsed = false;
     activateVideo(item);
     playingItem = item;
     video.poster = item.cover || '';
@@ -538,7 +547,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       feedStatus('正在打开视频…');
       try {
         if (!playlist.length) await fillFeed();
-        if (!valid()) return;
+        if (!valid() || document.hidden) return;
         if (playlist.length) advance(0);
         else if (!$('feed-notice').textContent || $('feed-notice').textContent === '正在打开视频…')
           feedStatus('选中的媒体库没有可播放的视频。');
@@ -659,7 +668,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
     hideSoundHint();
     showPosition(0, 0);
     ++playAttempt;
-    needsTap = false;
+    needsTap = userPaused = false;
+    suspended = undefined;
     playlist = [];
     current = -1;
     seen.clear();
@@ -699,7 +709,11 @@ export function createVideoFeed({ $, request, formatError, message }) {
     if (boundVideos.has(media)) return;
     boundVideos.add(media);
     const active = () => media === video && feed.open;
-    for (const event of ['timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'play', 'pause'])
+    for (const event of ['timeupdate', 'durationchange', 'loadedmetadata', 'progress'])
+      media.addEventListener(event, () => {
+        if (active()) syncProgress();
+      });
+    for (const event of ['play', 'pause'])
       media.addEventListener(event, () => {
         if (active()) syncVideo();
       });
@@ -724,6 +738,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       clearStall();
       if (media.error?.code === MediaError.MEDIA_ERR_NETWORK) {
         needsTap = true;
+        if (userPaused) return;
         resumeItem = playingItem;
         feedStatus('网络中断，恢复连接后继续播放。');
         if (!retryUsed && !document.hidden && navigator.onLine) {
@@ -734,18 +749,34 @@ export function createVideoFeed({ $, request, formatError, message }) {
     });
   }
   bindFeedVideo(video);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
+  function suspend() {
+    if (!feed.open || suspended) return;
+    ++playAttempt;
+    hideSoundHint();
+    clearStall();
+    gestures.reset();
+    if (stepAbort) {
+      stepAbort.abort();
+      stepAbort = undefined;
+      busyFeed = false;
+      delete feed.dataset.buffering;
+      feedStatus('');
+    }
     clearTimeout(networkRetry);
     recovering?.abort();
     recovering = undefined;
-    if (feed.open && !video.paused) {
-      resumeItem = playingItem;
+    if (playingItem) {
+      suspended = { item: playingItem, time: video.currentTime };
+      if (!userPaused && !needsTap) resumeItem = playingItem;
       video.pause();
     }
-    stepAbort?.abort();
     buffer.clear();
+    syncVideo();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) suspend();
   });
+  window.addEventListener('pagehide', suspend);
   seek.oninput = () => {
     if (Number.isFinite(video.duration) && video.seekable.length)
       video.currentTime = (Number(seek.value) * video.duration) / seek.max;
@@ -775,7 +806,9 @@ export function createVideoFeed({ $, request, formatError, message }) {
   }
   async function resume() {
     const item = playlist[current];
-    if (!feed.open || !item || document.hidden || recovering || busyFeed || item !== playingItem) return;
+    if (!feed.open || document.hidden || recovering || busyFeed) return;
+    if (!item && current < 0) return stepFeed(1);
+    if (!item || item !== playingItem) return;
     const generation = feedGeneration;
     const controller = new AbortController();
     recovering = controller;
@@ -792,13 +825,20 @@ export function createVideoFeed({ $, request, formatError, message }) {
         }
         return feedStatus('连接暂时中断，轻点重试或滑到下一条。');
       }
-      if (resumeItem === item && (video.paused || video.error || stalledItem === item)) {
+      const saved = suspended?.item === item ? suspended.time : undefined;
+      suspended = undefined;
+      if (Number.isFinite(saved) && saved > 0 && !video.currentTime && !video.error) {
+        try { video.currentTime = saved; } catch { /* The decoder may have been released. */ }
+      }
+      if (!userPaused && resumeItem === item && (video.paused || video.error || stalledItem === item)) {
         resumeItem = undefined;
         if (video.error?.code === MediaError.MEDIA_ERR_NETWORK || stalledItem === item) {
           clearStall();
-          const position = video.currentTime;
+          const position = saved ?? video.currentTime;
           video.load();
-          if (Number.isFinite(position)) video.currentTime = position;
+          if (Number.isFinite(position)) {
+            try { video.currentTime = position; } catch { /* Metadata may be pending. */ }
+          }
         }
         startVideo();
       }
