@@ -38,6 +38,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (now < ignoreClickUntil || moving || player.busy || player.current < 0) return;
     if (player.restoreSound()) {
       clearFeedTaps();
+      feedTapQuietUntil = now + FEED_TAP_WINDOW_MS;
       return;
     }
     // A browser-blocked start must consume the tap synchronously. A timer
@@ -200,11 +201,9 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       const next = Math.min(duration, Math.max(0, finger.time + (dx / width) * span));
       const delta = next - finger.time;
       finger.target = next;
-      seek.value = String(Math.round((next / duration) * seek.max));
+      player.showPosition(next, duration);
       const time = clockTime(next) + ' / ' + clockTime(duration);
-      fingerFeedback.textContent = feed.classList.contains('clean')
-        ? time
-        : (delta >= 0 ? '+' : '−') + clockTime(delta) + ' · ' + time;
+      fingerFeedback.textContent = (delta >= 0 ? '+' : '−') + clockTime(delta) + ' · ' + time;
       fingerFeedback.hidden = false;
     } else {
       dragVideo(dy);
@@ -223,6 +222,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     // activation on release, and ignore the synthetic click if one follows.
     if (tap && !moving && !player.busy && player.restoreSound()) {
       clearFeedTaps();
+      feedTapQuietUntil = performance.now() + FEED_TAP_WINDOW_MS;
       ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
       return;
     }

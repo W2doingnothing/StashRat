@@ -52,7 +52,12 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 #feed.clean .immersive-top{background:none;justify-content:flex-end;padding-bottom:0}
 #feed.clean #feed-close,#feed.clean #feed-mute,#feed.clean .immersive-bottom,
 #feed.clean #feed-neighbor-title{display:none}
-#feed.clean #feed-gesture-feedback{bottom:max(1.7rem,calc(env(safe-area-inset-bottom,0px) + .8rem));font-size:.72rem;padding:.28rem .48rem}
+#feed-clean-progress{--track-height:2px;--scrub-height:4px;--played:#fff;display:none;position:absolute;z-index:2;inset-inline:0;bottom:env(safe-area-inset-bottom,0px);height:var(--track-height);background:color-mix(in srgb,var(--muted) 42%,transparent);pointer-events:none}
+#feed.clean #feed-clean-progress{display:block}
+#feed-clean-progress span{display:block;height:100%;background:var(--played);transform:scaleX(var(--position,0));transform-origin:left}
+#feed-stage[data-gesture="seek"] ~ #feed-clean-progress{height:var(--scrub-height)}
+#feed-sound-hint{top:25%;font-size:.91rem}
+#feed-stage[data-gesture] ~ #feed-sound-hint{display:none}
 .feed-nav{display:flex;justify-content:space-between}
 #feed-seek{min-height:28px;display:block;width:100%;accent-color:var(--accent);padding:0;background:transparent;border:0;touch-action:pan-x}
 .stage-status{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:max-content;max-width:80%;text-align:center;color:#fff;background:#000c;border-radius:.45rem;pointer-events:none}

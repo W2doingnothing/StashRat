@@ -45,6 +45,8 @@
 <dialog id="feed" class="immersive" aria-label="随机视频播放器">
   <button id="feed-stage" aria-label="播放或暂停"><video id="feed-video" playsinline loop preload="metadata"></video><span id="feed-neighbor" aria-hidden="true" hidden><img id="feed-neighbor-image" alt="" hidden><span id="feed-neighbor-title"></span></span></button>
   <div class="immersive-top"><button id="feed-close" class="glass">返回首页</button><span class="feed-tools"><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
+  <div id="feed-clean-progress" aria-hidden="true"><span></span></div>
+  <p id="feed-sound-hint" class="stage-status" role="status" hidden>轻点恢复声音</p>
   <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
   <div id="feed-ratings" role="group" aria-label="视频评分" hidden>
