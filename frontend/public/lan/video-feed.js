@@ -5,7 +5,8 @@ const FEED_LOOKAHEAD = 4,
   FEED_BATCH_SIZE = FEED_LOOKAHEAD + 1,
   FEED_RECENT_LIMIT = 48;
 const FEED_LOAD_TIMEOUT_MS = 8000,
-  FEED_WAIT_NOTICE_MS = 250;
+  FEED_WAIT_NOTICE_MS = 250,
+  SOUND_HINT_MS = 2200;
 
 export function createVideoFeed({ $, request, formatError, message }) {
   const feed = $('feed'),
@@ -18,7 +19,17 @@ export function createVideoFeed({ $, request, formatError, message }) {
     busyFeed = false,
     feedGeneration = 0,
     preferMuted = true;
-  let playAttempt = 0;
+  let playAttempt = 0, soundHintTimer;
+  function hideSoundHint() {
+    clearTimeout(soundHintTimer);
+    $('feed-sound-hint').hidden = true;
+  }
+  function showPosition(time, duration) {
+    const ratio = Number.isFinite(duration) && duration > 0 && Number.isFinite(time)
+      ? Math.max(0, Math.min(1, time / duration)) : 0;
+    seek.value = String(Math.round(ratio * seek.max));
+    $('feed-clean-progress').style.setProperty('--position', String(ratio));
+  }
   let batchPending, batchAbort, stepAbort;
   let ratingPermission = 'view',
     ratingChecks = false,
@@ -49,6 +60,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     seek,
     player: {
       restoreSound,
+      showPosition,
       startVideo,
       get needsTap() {
         return needsTap;
@@ -207,6 +219,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
 
   function restoreSound() {
     if (!soundBlocked()) return false;
+    hideSoundHint();
     ++playAttempt;
     video.muted = false;
     if (video.paused) startVideo();
@@ -218,6 +231,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     const active = video;
     const attempt = ++playAttempt;
     const currentAttempt = () => attempt === playAttempt && video === active && feed.open && !document.hidden;
+    hideSoundHint();
     active.muted = preferMuted;
     active.play()
       .catch((error) => {
@@ -231,7 +245,12 @@ export function createVideoFeed({ $, request, formatError, message }) {
         throw error;
       })
       .then(() => {
-        if (currentAttempt()) warmNext();
+        if (!currentAttempt()) return;
+        if (soundBlocked() && !active.paused) {
+          $('feed-sound-hint').hidden = false;
+          soundHintTimer = setTimeout(hideSoundHint, SOUND_HINT_MS);
+        }
+        warmNext();
       })
       .catch((error) => {
         if (!currentAttempt() || !active.paused) return;
@@ -252,8 +271,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     feedStage.disabled = current === -1;
     feedStage.setAttribute('aria-label', soundBlocked() ? '恢复声音' : video.paused ? '播放视频' : '暂停视频');
     seek.disabled = !Number.isFinite(video.duration) || video.duration <= 0 || !video.seekable.length;
-    if (!gestures.seeking)
-      seek.value = seek.disabled ? '0' : String(Math.round((video.currentTime / video.duration) * seek.max));
+    if (!gestures.seeking) showPosition(video.currentTime, video.duration);
   }
 
   function warmNext() {
@@ -534,6 +552,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
   }
   $('feed-clean-toggle').onclick = () => setCleanFeed(!feed.classList.contains('clean'));
   function resetFeed() {
+    hideSoundHint();
+    showPosition(0, 0);
     ++playAttempt;
     needsTap = false;
     playlist = [];
