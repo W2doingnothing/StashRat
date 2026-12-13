@@ -10,10 +10,11 @@ function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
 let sessionGeneration=0, listRequest, renderedQuery, reconnecting;
-const LOGOUT_TIMEOUT_MS=5000;
+const LOGOUT_TIMEOUT_MS=5000, RECONNECT_TIMEOUT_MS=8000;
 const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
   sessionGeneration++;
+  cancelReconnect();
   renderedQuery=undefined;
   listRequest?.abort();
   videoFeed.lock();
@@ -324,27 +325,45 @@ function renderLibraries(libs){
 }
 $('back-to-libraries').onclick=()=>showHome(true);
 
+function cancelReconnect(){
+  reconnecting?.abort();
+  reconnecting=undefined;
+}
 async function reconnect(){
   if(document.hidden||!signedIn||reconnecting)return;
   const session=sessionGeneration;
-  reconnecting=true;
+  const controller=new AbortController();
+  reconnecting=controller;
+  const timeout=setTimeout(()=>controller.abort(),RECONNECT_TIMEOUT_MS);
   try{
-    const access=await request('/api/rating-session');
-    if(!access.ok||session!==sessionGeneration)return;
+    const access=await request('/api/rating-session',{signal:controller.signal});
+    if(session!==sessionGeneration||reconnecting!==controller)return;
+    if(!access.ok)throw Error();
     const {permission}=await access.json();
-    if(session!==sessionGeneration||document.hidden)return;
+    if(session!==sessionGeneration||document.hidden||reconnecting!==controller)return;
     if((permission==='guest')!==!$('guest-home').hidden){
       locked();message('共享权限已更改，请重新登录。');return;
     }
     if(!gallery.hidden&&!listRequest&&!$('retry-list').hidden)void retryLoad?.();
     videoFeed.resume();
   }catch{
-    if(session===sessionGeneration)message('连接暂时中断，请检查网络。');
-  }finally{reconnecting=false;}
+    if(session===sessionGeneration&&reconnecting===controller){
+      const text='连接暂时中断，请检查网络。';
+      if($('feed').open)$('feed-notice').textContent=text;
+      else message(text);
+    }
+  }finally{
+    clearTimeout(timeout);
+    if(reconnecting===controller)reconnecting=undefined;
+  }
 }
 window.addEventListener('online',reconnect);
 window.addEventListener('pageshow',event=>{if(event.persisted)void reconnect();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)void reconnect();});
+window.addEventListener('pagehide',cancelReconnect);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)cancelReconnect();
+  else void reconnect();
+});
 
 let autoLogin=true;
 try{autoLogin=!localStorage.getItem(LOCAL_LOCK);}catch{}

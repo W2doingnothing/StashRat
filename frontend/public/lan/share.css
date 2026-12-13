@@ -123,6 +123,7 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
 /* Read-only desktop-style cards: one preview stack per original message. */
 :root {
   --message-card-padding: .75rem;
+  --message-estimated-height: 21rem;
   --message-card-gap: 1.25rem;
   --message-copy-gap: .25rem;
   --message-tile-radius: .75rem;
@@ -141,6 +142,8 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
   .message-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 .message-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--message-estimated-height);
   min-width: 0;
   padding: var(--message-card-padding);
   border: 1px solid var(--line);

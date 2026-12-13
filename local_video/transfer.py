@@ -17,6 +17,7 @@ import requests
 
 from .policy import normalize_proxy, validate_media_url
 from .security import atomic_json
+from .playback_io import yield_to_playback
 
 
 class TransferError(RuntimeError):
@@ -270,6 +271,7 @@ class Downloader:
                                                 raise TransferError('超过单个媒体体积上限')
                                             if request_end is not None and chunk_end > request_end + 1:
                                                 raise TransferError('实际数据超出预期范围')
+                                            yield_to_playback(destination)
                                             if not total and capacity is not None:
                                                 with self.storage_guard.lease(destination) as chunk_space:
                                                     chunk_space.reserve(len(chunk))
@@ -332,6 +334,7 @@ class Downloader:
                         while block := handle.read(1024 * 1024):
                             if cancel.is_set():
                                 raise Paused('已暂停，分段保留')
+                            yield_to_playback(destination)
                             output.write(block)
                             digest.update(block)
                             actual += len(block)
