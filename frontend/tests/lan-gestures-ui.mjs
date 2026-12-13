@@ -49,6 +49,21 @@ try {
   await page.waitForFunction(()=>window.warmClips.has('/fixture/1'));
   assert.deepEqual(await page.evaluate(()=>Array.from(window.warmClips.keys())),['/fixture/1'],
     'only the imminent clip should compete with playback for bandwidth');
+  await page.evaluate(()=>{
+    const video=document.querySelector("#feed-video");
+    Object.defineProperties(video,{
+      readyState:{configurable:true,get:()=>4},
+      buffered:{configurable:true,get:()=>({length:1,start:()=>0,end:()=>120})}
+    });
+    video.dispatchEvent(new Event("canplaythrough"));
+  });
+  assert.equal(await page.evaluate(()=>window.warmClips.get('/fixture/2')?.preload),"metadata");
+  await page.evaluate(()=>{
+    const video=document.querySelector("#feed-video");
+    delete video.readyState;delete video.buffered;
+    video.dispatchEvent(new Event("canplay"));
+  });
+  assert.equal(await page.evaluate(()=>window.warmClips.get('/fixture/2').hasAttribute('src')),false);
   const taps=async(x,count)=>{
     await page.locator("#feed-stage").evaluate((stage,{x,count})=>{
       const bounds=stage.getBoundingClientRect();
@@ -190,6 +205,10 @@ try {
   // Slow authorization must be interruptible without forcing the current clip to change.
   await page.locator("#feed-close").click();
   fixtures["/api/random-videos"].rating_checks=true;
+  await page.evaluate(()=>{
+    window.warmClips.clear();
+    Object.defineProperty(navigator,"connection",{configurable:true,value:{saveData:true}});
+  });
   let releaseCheck;
   const delayed=new Promise(resolve=>{releaseCheck=resolve;});
   await page.route(origin+"/api/rating",async route=>{
@@ -204,6 +223,7 @@ try {
     await waitAxis("vertical");
     await finger("touchEnd");
   };
+  assert.equal(await page.evaluate(()=>window.warmClips.size),0,"save-data must not preload");
   await flick();
   await page.waitForFunction(()=>document.querySelector("#feed").hasAttribute("data-buffering"));
   await flick(-1);

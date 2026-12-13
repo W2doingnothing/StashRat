@@ -3,7 +3,8 @@ import { createFeedGestures } from './feed-gestures.js';
 
 const FEED_LOOKAHEAD = 4,
   FEED_BATCH_SIZE = FEED_LOOKAHEAD + 1,
-  FEED_RECENT_LIMIT = 48;
+  FEED_RECENT_LIMIT = 48,
+  PRELOAD_HEADROOM_SECONDS = 8;
 const FEED_LOAD_TIMEOUT_MS = 8000,
   FEED_WAIT_NOTICE_MS = 250,
   SOUND_HINT_MS = 2200;
@@ -320,9 +321,33 @@ export function createVideoFeed({ $, request, formatError, message }) {
     if (!gestures.seeking) showPosition(video.currentTime, video.duration);
   }
 
+  function hasHeadroom(media) {
+    const ranges = media.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= media.currentTime && ranges.end(i) - media.currentTime >= PRELOAD_HEADROOM_SECONDS)
+        return true;
+    }
+    return false;
+  }
   function warmNext() {
     if (!feed.open || document.hidden || current < 0 || stepAbort) return;
-    buffer.preload(playlist.slice(current + 1, current + 2), video, playlist[current - 1]);
+    const link = navigator.connection;
+    const constrained = link?.saveData || ['slow-2g', '2g'].includes(link?.effectiveType);
+    const previous = playlist[current - 1];
+    const next = playlist[current + 1];
+    // Keep the current and previous decoder available. On constrained links
+    // never initiate speculative media traffic, even on repeat progress events.
+    if (constrained || !next) {
+      buffer.preload([], video, previous);
+      return;
+    }
+    const targets = [next];
+    if (!previous && playlist[current + 2] && !video.paused &&
+        video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA &&
+        link?.effectiveType !== '3g' && hasHeadroom(video)) {
+      targets.push(playlist[current + 2]);
+    }
+    buffer.preload(targets, video, previous);
   }
   async function reviewQueuedClip(item, signal) {
     if (!ratingChecks) return 'ready';
@@ -553,11 +578,12 @@ export function createVideoFeed({ $, request, formatError, message }) {
           return;
         }
         const media = buffer.stage(item);
-        let result = await reviewQueuedClip(item, signal);
+        // Only prepare a muted, invisible element. Never promote it until
+        // both access and the first playable frame have been confirmed.
+        const prepared = buffer.prepare(media, signal);
+        const access = await reviewQueuedClip(item, signal);
         if (!valid()) return;
-        if (result === 'ready') {
-          result = await buffer.prepare(media, signal);
-        }
+        const result = access === 'ready' ? await prepared : access;
         if (!valid()) return;
         if (signal.aborted) {
           buffer.clear((entry) => entry === item);
@@ -677,7 +703,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       media.addEventListener(event, () => {
         if (active()) syncVideo();
       });
-    for (const event of ['loadedmetadata', 'canplay'])
+    for (const event of ['loadedmetadata', 'canplay', 'canplaythrough'])
       media.addEventListener(event, () => {
         if (active()) warmNext();
       });

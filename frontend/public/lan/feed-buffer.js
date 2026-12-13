@@ -13,12 +13,16 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
   const triedWarmVideos = new WeakSet();
   const audibleVideos = new WeakSet();
   let warmProbe;
+  const cancelWait = new WeakMap();
+  const cleanupWarm = new WeakMap();
 
   function clearWarmVideos(remove = () => true) {
     for (const [item, media] of warmVideos) {
       if (!remove(item)) continue;
       warmVideos.delete(item);
       if (warmProbe?.media === media) warmProbe.controller.abort();
+      cancelWait.get(media)?.();
+      cleanupWarm.get(media)?.();
       releaseVideo(media);
       media.remove();
     }
@@ -37,9 +41,14 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
       media.playsInline = true;
       media.preload = priority ? 'auto' : 'metadata';
       warmVideos.set(item, media);
-      const advance = () => {
+      const cleanup = () => {
         media.removeEventListener('canplay', advance);
         media.removeEventListener('error', advance);
+        cleanupWarm.delete(media);
+      };
+      cleanupWarm.set(media, cleanup);
+      const advance = () => {
+        cleanup();
         if (warmVideos.get(item) === media) onProgress();
       };
       media.addEventListener('canplay', advance, { once: true });
@@ -70,13 +79,16 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
       if (audibleVideos.has(candidate)) recycled = candidate;
       return true;
     });
-    let priority = true;
-    for (const item of targets) {
+    for (const [index, item] of targets.entries()) {
+      const priority = index === 0;
       const media = warmClip(item, priority, recycled);
       recycled = undefined;
-      // Advance preload priority when the nearer clip has started buffering, not merely when it has metadata.
-      if (priority && !media.error && !clipReady(media)) primeNextVideo(media, video);
-      priority = priority && (Boolean(media.error) || clipReady(media));
+      // Only the nearest clip may buffer playback data. Wait until it is
+      // ready before allocating even a metadata request for the next one.
+      if (priority && !media.error && !clipReady(media)) {
+        primeNextVideo(media, video);
+        break;
+      }
     }
   }
   function primeNextVideo(media, video) {
@@ -110,6 +122,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
       function done(result) {
         if (finished) return;
         finished = true;
+        cancelWait.delete(media);
         media.removeEventListener('loadeddata', ready);
         media.removeEventListener('canplay', ready);
         media.removeEventListener('error', broken);
@@ -126,12 +139,13 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
       function aborted() {
         done('retry');
       }
+      cancelWait.set(media, aborted);
       media.addEventListener('loadeddata', ready);
       media.addEventListener('canplay', ready);
       media.addEventListener('error', broken);
       signal.addEventListener('abort', aborted, { once: true });
-      // Some mobile browsers ignore preload=auto for detached videos. After authorization,
-      // prime this one target muted and invisible; never expose it until a frame is available.
+      // Some mobile browsers ignore preload=auto for detached videos.
+      // Prime only muted, invisible media while the server verifies access.
       media.classList.add('feed-staged-video');
       if (!media.isConnected) feedStage.append(media);
       void media.play().catch((error) => {
@@ -149,6 +163,7 @@ export function createClipBuffer({ feedStage, timeoutMs, onProgress }) {
   function take(item) {
     const media = warmVideos.get(item);
     warmVideos.delete(item);
+    cleanupWarm.get(media)?.();
     return media;
   }
   return {
