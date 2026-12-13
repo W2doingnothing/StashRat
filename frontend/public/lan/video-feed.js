@@ -9,9 +9,10 @@ const FEED_LOAD_TIMEOUT_MS = 8000,
   FEED_WAIT_NOTICE_MS = 250,
   SOUND_HINT_MS = 2200;
 
-export function createVideoFeed({ $, request, formatError, message }) {
+export function createVideoFeed({ $, request, formatError, message, sourceLabel }) {
   const feed = $('feed'),
     feedStage = $('feed-stage'),
+    currentFrame = $('feed-current'),
     seek = $('feed-seek');
   let video = $('feed-video'),
     guestMode = false;
@@ -85,7 +86,11 @@ export function createVideoFeed({ $, request, formatError, message }) {
   const feedStatus = (text) => {
     $('feed-notice').textContent = text;
   };
-  const buffer = createClipBuffer({ feedStage, timeoutMs: FEED_LOAD_TIMEOUT_MS, onProgress: warmNext });
+  function setCaption(prefix, item) {
+    $(prefix + '-title').textContent = item?.title || '';
+    $(prefix + '-source').textContent = item ? sourceLabel(item) : '';
+  }
+  const buffer = createClipBuffer({ feedStage: currentFrame, timeoutMs: FEED_LOAD_TIMEOUT_MS, onProgress: warmNext });
   const gestures = createFeedGestures({
     $,
     feed,
@@ -117,7 +122,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
       get switching() {
         return Boolean(stepAbort);
       },
-      neighbor: (direction) => playlist[current + direction],
+      neighbor: (direction) => playlist[stepAbort ? pendingTarget : current + direction],
+      setNeighborCaption: (item) => setCaption('feed-neighbor', item),
       stepFeed,
       syncVideo,
       updateControls,
@@ -159,7 +165,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     }
     playlist = [];
     current = -1;
-    $('feed-title').textContent = '';
+    setCaption('feed');
     syncVideo();
     if (!busyFeed && !gestures.moving) void stepFeed(1);
   }
@@ -397,7 +403,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
       video.loop = true;
       video.preload = 'auto';
       bindFeedVideo(video);
-      if (!video.isConnected) feedStage.append(video);
+      if (!video.isConnected) currentFrame.append(video);
     } else {
       if (cached) {
         releaseVideo(cached);
@@ -410,7 +416,6 @@ export function createVideoFeed({ $, request, formatError, message }) {
     const item = playlist[current];
     if (!item) return;
     const generation = feedGeneration;
-    $('feed-title').textContent = item.title;
     feedStatus('');
     const valid = () => feed.open && generation === feedGeneration && playlist[current] === item;
     if (ratingChecks && !fresh && !prepared) {
@@ -438,6 +443,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     userPaused = needsTap = retryUsed = false;
     activateVideo(item);
     playingItem = item;
+    setCaption('feed', item);
     video.poster = item.cover || '';
     seen.delete(item.id);
     seen.add(item.id);
@@ -586,6 +592,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
           if (gestures.dragging) await gestures.slide(0);
           return;
         }
+        gestures.refreshPreview();
         const media = buffer.stage(item);
         // Only prepare a muted, invisible element. Never promote it until
         // both access and the first playable frame have been confirmed.
@@ -660,6 +667,8 @@ export function createVideoFeed({ $, request, formatError, message }) {
   function setCleanFeed(clean) {
     clean = guestMode || clean;
     feed.classList.toggle('clean', clean);
+    if (clean) feedStage.removeAttribute('aria-describedby');
+    else feedStage.setAttribute('aria-describedby', 'feed-caption');
     $('feed-clean-toggle').textContent = clean ? '恢复界面' : '清屏';
     $('feed-clean-toggle').setAttribute('aria-pressed', String(clean));
   }
@@ -687,7 +696,7 @@ export function createVideoFeed({ $, request, formatError, message }) {
     delete feed.dataset.buffering;
     busyFeed = false;
     gestures.reset();
-    $('feed-title').textContent = '';
+    setCaption('feed');
     video.removeAttribute('poster');
     releaseVideo(video);
     video.muted = preferMuted;

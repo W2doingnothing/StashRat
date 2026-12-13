@@ -42,16 +42,39 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 .immersive-top button,.immersive-bottom button,.immersive-bottom input{pointer-events:auto}
 .immersive h2{font-size:clamp(.95rem,2.8vw,1.2rem);overflow-wrap:anywhere;text-shadow:0 1px 3px #000}
 .glass{color:#fff;background:#191d19c9;border-color:#727972;font-size:.85rem}
-#feed-video,#feed-neighbor{position:absolute;inset:0;will-change:transform}
-#feed-neighbor{display:grid;place-items:center;color:#fff;background:#090909;pointer-events:none}
+#feed {
+  --feed-title-size:clamp(.95rem,2.8vw,1.2rem);
+  --feed-seek-height:28px;
+  --feed-bottom-safe:max(.55rem,env(safe-area-inset-bottom));
+  --feed-caption-offset:calc(var(--feed-bottom-safe) + var(--feed-seek-height) + var(--lan-feed-rating-touch-size));
+  --feed-shadow:0 1px 4px #000;
+}
+#feed-stage { overflow:hidden; color:inherit; }
+.feed-frame { position:absolute; inset:0; overflow:hidden; will-change:transform; pointer-events:none; }
+#feed-video { position:absolute; inset:0; }
+#feed-neighbor { background:var(--ground); }
+.feed-caption {
+  position:absolute; inset:auto 0 0; z-index:1;
+  padding:var(--lan-shell-gutter) calc(var(--lan-safe-right) + var(--lan-feed-rating-touch-size)) var(--feed-caption-offset) var(--lan-safe-left);
+  background:linear-gradient(transparent,#0009); text-align:left; text-shadow:var(--feed-shadow);
+}
+.feed-caption > :first-child {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; overflow-wrap:anywhere; font-size:var(--feed-title-size);
+}
+.feed-caption > :last-child:not(:empty) {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font-size:var(--message-source-size); font-weight:normal;
+}
+#feed .immersive-bottom { padding-bottom:var(--feed-bottom-safe); background:none; }
+#feed .feed-nav button { min-height:var(--lan-feed-rating-touch-size); }
 #feed-stage .feed-staged-video{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
-#feed-neighbor img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-#feed-neighbor-title{position:absolute;bottom:15%;left:1rem;right:1rem;text-align:left;text-shadow:0 1px 5px #000}
+.feed-frame > img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #feed-gesture-feedback{z-index:3;top:auto;bottom:calc(8.4rem + env(safe-area-inset-bottom,0px));transform:translateX(-50%);font-size:.91rem;font-variant-numeric:tabular-nums}
 .feed-tools{display:flex;align-items:center;gap:.45rem}
 #feed.clean .immersive-top{background:none;justify-content:flex-end;padding-bottom:0}
 #feed.clean #feed-close,#feed.clean #feed-mute,#feed.clean .immersive-bottom,
-#feed.clean #feed-neighbor-title{display:none}
+#feed.clean .feed-caption{display:none}
 #feed-clean-progress{--track-height:2px;--scrub-height:4px;--played:#fff;display:none;position:absolute;z-index:2;inset-inline:0;bottom:env(safe-area-inset-bottom,0px);height:var(--track-height);background:color-mix(in srgb,var(--muted) 42%,transparent);pointer-events:none}
 #feed.clean #feed-clean-progress{display:block}
 #feed-clean-progress span{display:block;height:100%;background:var(--played);transform:scaleX(var(--position,0));transform-origin:left}
@@ -59,7 +82,7 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 #feed-sound-hint{top:25%;font-size:.91rem}
 #feed-stage[data-gesture] ~ #feed-sound-hint{display:none}
 .feed-nav{display:flex;justify-content:space-between}
-#feed-seek{min-height:28px;display:block;width:100%;accent-color:var(--accent);padding:0;background:transparent;border:0;touch-action:pan-x}
+#feed-seek{height:var(--feed-seek-height);min-height:var(--feed-seek-height);margin:0;display:block;width:100%;accent-color:var(--accent);padding:0;background:transparent;border:0;touch-action:pan-x}
 .stage-status{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:max-content;max-width:80%;text-align:center;color:#fff;background:#000c;border-radius:.45rem;pointer-events:none}
 .stage-status:not(:empty){padding:.6rem .8rem}
 #comic-stage{position:absolute;inset:0}

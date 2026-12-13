@@ -34,7 +34,7 @@ try {
   const fixtures={
     "/api/libraries":[{id:"one",name:"Fixture"}],
     "/api/overview":{recent:[],stats:{video_count:2}},
-    "/api/random-videos":{items:["First","Second","Third","Fourth","Fifth","Sixth"].map((title,id)=>({id:String(id),title,kind:"video",url:"/fixture/"+id}))}
+    "/api/random-videos":{items:["First","Second","Third","Fourth","Fifth","Sixth"].map((title,id)=>({id:String(id),title,source:id?"telegram":"x",author:id?"Channel":"Creator",kind:"video",url:"/fixture/"+id}))}
   };
   await page.route(origin+"/**", route=>{
     const path=new URL(route.request().url()).pathname;
@@ -136,23 +136,37 @@ try {
   await finger("touchCancel");
   assert.equal(await page.locator("#feed-video").evaluate(el=>el.currentTime),saved);
 
+  assert.equal(await page.locator("#feed-source").textContent(),"X · Creator");
+  const titleBox=()=>page.locator("#feed-title").boundingBox();
+  const seekBox=()=>page.locator("#feed-seek").boundingBox();
+  const restingTitle=await titleBox(), restingSeek=await seekBox();
+  assert.ok(restingTitle.y+restingTitle.height<=restingSeek.y);
   await finger("touchStart",190,650);
   await finger("touchMove",206,575);
   await waitAxis("vertical");
-  const dragged=await page.locator("#feed-video").evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42);
+  const dragged=(await feedVideo.boundingBox()).y;
+  assert.ok(Math.abs((await titleBox()).y-restingTitle.y-dragged)<1,"caption should track the video, including mid-drag");
+  assert.deepEqual(await seekBox(),restingSeek,"progress stays fixed");
+  assert.equal(await page.locator("#feed-neighbor-title").textContent(),"Second");
+  assert.equal(await page.locator("#feed-neighbor-source").textContent(),"Telegram · Channel");
   assert.ok(dragged<0,"video should follow the hand before release");
+  await finger("touchCancel");
+  await page.waitForFunction(()=>document.querySelector("#feed-neighbor").hidden);
+  assert.deepEqual(await titleBox(),restingTitle);
+  assert.equal(await page.locator("#feed-title").textContent(),"First");
+  await finger("touchStart",190,650);
   await finger("touchMove",235,395);
   await finger("touchEnd");
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
   assert.equal(await page.evaluate(()=>document.querySelector("#feed-video")===window.warmClips.get('/fixture/1')),true,
     "switching should promote the warmed element rather than request the video again");
-  await page.waitForFunction(()=>new DOMMatrix(getComputedStyle(document.querySelector("#feed-video")).transform).m42===0);
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getBoundingClientRect().top===0);
   await page.locator("#feed-prev").click();
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
   await page.locator("#feed-clean-toggle").click();
   assert.equal(await page.locator("#feed-clean-toggle").textContent(),"恢复界面");
   assert.equal(await page.locator("#feed-video").isVisible(),true);
-  for(const id of ["feed-prev","feed-next","feed-notice","feed-title","feed-seek","feed-mute","feed-close","feed-gesture-feedback"])
+  for(const id of ["feed-prev","feed-next","feed-notice","feed-title","feed-seek","feed-mute","feed-close","feed-gesture-feedback","feed-source"])
     assert.equal(await page.locator("#"+id).isVisible(),false,id+" should be hidden in clean mode");
   await finger("touchStart",78,490);
   await finger("touchMove",156,513);
@@ -180,6 +194,9 @@ try {
   assert.ok(Math.abs((await fill.boundingBox()).width-195)<1);
   await finger("touchStart",180,650);
   await finger("touchMove",180,410);
+  await waitAxis("vertical");
+  assert.equal(await page.locator("#feed-neighbor-title").isVisible(),false);
+  assert.equal(await page.locator("#feed-neighbor-source").isVisible(),false);
   await finger("touchEnd");
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="Second");
   await page.locator("#feed-clean-toggle").click();
@@ -190,7 +207,7 @@ try {
   await finger("touchStart",184,396);
   await finger("touchMove",184,590);
   await waitAxis("vertical");
-  const motionless = await page.locator("#feed-video").evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m42);
+  const motionless = (await feedVideo.boundingBox()).y;
   assert.equal(motionless,0,"reduced motion should suppress displacement");
   await finger("touchEnd");
   await page.waitForFunction(()=>document.querySelector("#feed-title").textContent==="First");
