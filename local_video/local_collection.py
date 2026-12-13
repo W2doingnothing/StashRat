@@ -7,6 +7,7 @@ import time
 
 from .catalog import normalize_tag, remember_added_tags
 from .images import is_alias
+from .library_search import normalized, path_predicate, words_for, local_path
 
 
 def path_key(path):
@@ -22,6 +23,7 @@ class LocalCollection:
     def __init__(self, store):
         self.store, self.db, self.lock = store, store.db, store.lock
         with self.lock:
+            self.db.create_function('library_path', 1, normalized, deterministic=True)
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS local_entries(
                     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, digest TEXT NOT NULL,
@@ -301,23 +303,36 @@ class LocalCollection:
             if not cursor.rowcount:
                 raise ValueError('找不到当前媒体库的本地媒体')
 
-    def filters(self, query, tags, untagged, grouped=False, telegram=False):
+    def filters(self, query, tags, untagged, grouped=False, telegram=False, *, field='all', folder='', recursive=True):
         where = ''
         args = []
         body = 'CASE WHEN c.id IS NULL OR e.text_edited THEN e.body ELSE c.text END' if telegram else 'e.body'
         location = 'AND (c.id IS NULL OR l.id=t.local_location)' if telegram else ''
-        for word in query[:200].split():
-            where += f""" AND (instr(lower(e.title),lower(?)) OR instr(lower(e.display_title),lower(?))
-                OR instr(lower({body}),lower(?)) OR EXISTS(
-                SELECT 1 FROM local_locations l WHERE l.entry=e.id {location} AND instr(lower(l.path),lower(?)))"""
-            args.extend((word,word,word,word))
-            if grouped:
-                where += ' OR instr(lower(g.title),lower(?)) OR instr(lower(g.body),lower(?))'
-                args.extend((word,word))
-            if telegram:
-                where += ' OR instr(lower(tm.forward_title),lower(?))'
-                args.append(word)
-            where += ')'
+        words = words_for(query, field)
+        match, values = path_predicate(local_path('l'), folder, recursive, words if field == 'path' else ())
+        allowed = 'AND (l.owner IS NULL OR l.owner=m.library)'
+        if match:
+            where += f' AND EXISTS(SELECT 1 FROM local_locations l WHERE l.entry=e.id {allowed} {location} AND {match})'
+            args.extend(values)
+        for word in words if field != 'path' else ():
+            columns = []
+            if field in ('all', 'name'):
+                columns.extend(['e.title', 'e.display_title'])
+                if grouped:
+                    columns.append('g.title')
+                if telegram:
+                    columns.append('tm.forward_title')
+            if field in ('all', 'body'):
+                columns.append(body)
+                if grouped:
+                    columns.append('g.body')
+            clauses = [f'instr(lower({column}),lower(?))' for column in columns]
+            args.extend([word] * len(columns))
+            if field == 'all':
+                clauses.append(f'''EXISTS(SELECT 1 FROM local_locations l WHERE l.entry=e.id {allowed} {location}
+                    AND instr(library_path(l.path),?))''')
+                args.append(normalized(word))
+            where += ' AND (' + ' OR '.join(clauses) + ')'
         if untagged:
             where += ' AND NOT EXISTS(SELECT 1 FROM local_tags t WHERE t.entry=e.id)'
         for tag in tags:
@@ -361,11 +376,12 @@ class LocalCollection:
                     id=location['id'], state=state, managed=bool(location['managed']),
                     manageable=bool(owned and state == 'available' and Path(location['path']) != Path(location['root'])),
                     recyclable=bool(owned and state == 'available' and not location['directory']),
+                    path=location['path'] if location['owner'] in (None, library) else '',
                     label=Path(location['path']).name))
         return rows
 
-    def page(self, library, query, tags, untagged, offset, limit):
-        filters, args = self.filters(query, tags, untagged)
+    def page(self, library, query, tags, untagged, offset, limit, **options):
+        filters, args = self.filters(query, tags, untagged, **options)
         base = """ FROM local_entries e JOIN local_memberships m ON m.entry=e.id WHERE m.library=?
                   AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
                    AND hidden.source='local' AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring'))""" + filters

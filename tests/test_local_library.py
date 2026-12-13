@@ -135,6 +135,59 @@ class LocalLibraryTests(unittest.TestCase):
         self.assertTrue(source.is_file())
         self.assertFalse(copies[0].is_file())
 
+    def test_directory_search_uses_one_copy_and_counts_one_card(self):
+        left, right = (self.root/'library'/name for name in ('Alpha','Beta'))
+        for directory in (left,right):
+            directory.mkdir()
+            image = directory/'shared.png'
+            Image.new('RGB',(8,12)).save(image)
+            self.start(self.preview([image]))
+        params = dict(library_id=self.library, search_field='path')
+        item = self.call('library_cards',**params,query='Alpha')['items'][0]['entry']
+        self.assertEqual(len(item['locations']),2)
+        self.assertEqual(self.call('library_cards',**params,query='Alpha Beta')['total'],0)
+        self.assertEqual(self.call('library_cards',**params,folder=str(left),query='Beta')['total'],0)
+        self.call('local_media_tags',id=item['id'],tags=['图片'])
+        self.assertEqual(self.call('library_cards',**params,folder=str(right),tags=['图片'])['total'],1)
+        rows = self.call('library_directories',library_id=self.library)
+        self.assertEqual(next(row['count'] for row in rows if Path(row['path']) == left.parent),1)
+
+    def test_folder_filter_scopes_titles_paths_and_archive_parents(self):
+        base = self.root / 'library' / 'Series A'
+        nested = base / 'volume'
+        sibling = self.root / 'library' / 'Series AB'
+        for index, path in enumerate([base, nested, sibling]):
+            path.mkdir()
+            with ZipFile(path / f'book{index}.cbz','w') as archive:
+                buffer = io.BytesIO()
+                Image.new('RGB',(10,12),(index,0,0)).save(buffer,'PNG')
+                archive.writestr('1.png',buffer.getvalue())
+        self.start(self.preview([base/'book0.cbz',nested/'book1.cbz',sibling/'book2.cbz'],kind='comic'))
+        def search(**filters):
+            return self.call('library_cards',library_id=self.library,**filters)['total']
+        catalog = self.service._lan_share.catalog
+        root = str(self.root/'library')
+        self.assertEqual(catalog.directories(self.library,root), ['.', 'Series A','Series A/volume','Series AB'])
+        for recursive, expected in [(True,2),(False,1)]:
+            cards, _ = catalog.browse_cards(self.library,'comic','',0,root,folder='Series A',recursive=recursive)
+            self.assertEqual(len(cards),expected)
+        for bad in ('../other','X:/private','/private','folder\\outside','//pc/share'):
+            with self.assertRaises(ValueError):
+                catalog.folder_filter(root,bad)
+        self.assertEqual(search(folder=str(base)),2)
+        self.assertEqual(search(folder=str(base), recursive=False),1)
+        self.assertEqual(search(search_field='path',query='"'+(nested/'book1.cbz').as_posix().upper()+'"'),1)
+        self.assertEqual(search(search_field='path',query='volume book1'),1)
+        self.assertEqual(search(search_field='name',query='volume'),0)
+        self.assertEqual(search(search_field='body',query='book1'),0)
+        self.assertEqual(search(search_field='name',query='book1',folder=str(sibling)),0)
+        self.assertEqual(len(self.entries(folder=str(base))),2)
+        rows = self.call('library_directories',library_id=self.library)
+        row = next(r for r in rows if Path(r['path']) == base)
+        self.assertEqual((row['direct'],row['count']),(1,2))
+        self.assertEqual(self.call('library_directories',library_id=self.other),[])
+        self.assertEqual(Path(self.entries(folder=str(nested))[0]['locations'][0]['path']),nested/'book1.cbz')
+
     def test_cbz_order_cover_and_reading_position_survive_restart(self):
         comic = self.root/'漫画.cbz'
         broken = self.root/'bad.cbz'

@@ -1,0 +1,28 @@
+.list-toolbar:has(.library-search-field), .toolbar-right:has(.library-search-field),
+.directory-controls, .directory-controls nav { flex-wrap: wrap; }
+.library-search-field, .directory-panel input {
+  padding: var(--space-2); background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--space-2);
+}
+.directory-filter { color: var(--text-muted); margin-block: var(--space-2); }
+.directory-controls, .directory-controls nav, .directory-controls label,
+.directory-filter button, .directory-row { display: flex; align-items: center; gap: var(--space-2); }
+.directory-controls label { margin-inline-start: auto; white-space: nowrap; }
+.directory-filter button {
+  padding: var(--space-2); border-radius: var(--space-2); text-align: left; overflow-wrap: anywhere;
+}
+.directory-filter button:hover, .directory-filter button[aria-pressed=true],
+.directory-controls button[aria-expanded=true] { background: var(--accent-subtle); color: var(--accent-text); }
+.directory-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  padding: var(--space-3); border-radius: var(--space-3); max-height: 36vh; overflow: auto;
+  overscroll-behavior: contain;
+}
+.directory-panel input { width: 100%; margin-bottom: var(--space-2); }
+.directory-children { margin-inline-start: var(--space-5); border-inline-start: 1px solid var(--border); }
+.directory-row > svg { margin-inline: var(--space-2); }
+.directory-row button:last-child { flex: 1; justify-content: space-between; }
+.directory-actions:popover-open {
+  position-area: none; margin: 0; max-width: 90vw; max-height: 50vh; overflow: auto;
+}
+.directory-actions select { display: block; max-width: min(50vw, 32rem); padding: var(--space-2); }

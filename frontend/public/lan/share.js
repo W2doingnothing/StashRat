@@ -6,6 +6,47 @@ const $ = id => document.getElementById(id);
 const gate=$('gate'), gallery=$('gallery'), library=$('library'), grid=$('grid'), viewer=$('viewer');
 const message=text=>{ $('notice').textContent=text; };
 let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
+let folderRequest;
+function resetFolder(){
+  folderRequest?.abort();
+  $('folder-panel').open=false;
+  $('folder').replaceChildren(new Option('全部目录',''));
+  $('recursive').checked=true;
+  $('recursive').disabled=true;
+  $('folder-label').textContent='目录 · 全部目录';
+  $('folder-status').textContent='';
+}
+$('folder-panel').ontoggle=async()=>{
+  if(!$('folder-panel').open || !library.value)return;
+  folderRequest?.abort();
+  const controller=folderRequest=new AbortController();
+  const status=$('folder-status'), select=$('folder');
+  status.textContent='正在读取目录…';
+  try{
+    const params=new URLSearchParams({library:library.value, view:'folders'});
+    const response=await request('/api/items?'+params,{signal:controller.signal});
+    if(!response.ok)throw Error();
+    const {folders}=await response.json();
+    if(controller.signal.aborted)return;
+    const current=select.value;
+    const items=folders.map(path=>new Option(path==='.'?'媒体库根目录':path,path));
+    if(current&&!folders.includes(current))items.push(new Option('目录已变更',current));
+    select.replaceChildren(new Option('全部目录',''),...items);
+    select.value=current;
+    status.textContent=folders.length?'':'暂无目录';
+  }catch{
+    if(!controller.signal.aborted)status.textContent='读取失败，请重新展开目录。';
+  }
+};
+function applyFolder(){
+  $('folder-label').textContent='目录 · '+$('folder').selectedOptions[0].textContent;
+  $('recursive').disabled=!$('folder').value;
+  resetPagination();
+  void load();
+}
+$('folder').onchange=applyFolder;
+$('recursive').onchange=applyFolder;
+$('folder-clear').onclick=()=>{ $('folder').value=''; $('recursive').checked=true; applyFolder(); };
 function resetPagination(){
   offset=0; nextOffset=null; pageHistory=[]; retryLoad=null;
 }
@@ -14,6 +55,7 @@ const LOGOUT_TIMEOUT_MS=5000, RECONNECT_TIMEOUT_MS=8000;
 const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
   sessionGeneration++;
+  resetFolder();
   cancelReconnect();
   renderedQuery=undefined;
   listRequest?.abort();
@@ -141,6 +183,10 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
   listRequest=controller;
   retryLoad=()=>load(scrollToResults, target, history);
   const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,view:'cards'});
+  if($('folder').value){
+    params.set('folder',$('folder').value);
+    params.set('recursive',$('recursive').checked?'1':'0');
+  }
   const query=params.toString();
   if(query!==renderedQuery){
     grid.replaceChildren();
@@ -251,7 +297,7 @@ $('logout').onclick=async()=>{
   finally{clearTimeout(timeout);button.disabled=false;}
 };
 $('filters').onsubmit=e=>{e.preventDefault();resetPagination();void load();};
-library.onchange=()=>{updateLibraryTitle();resetPagination();void load();};
+library.onchange=()=>{resetFolder();updateLibraryTitle();resetPagination();void load();};
 $('kind').onchange=()=>{resetPagination();void load();};
 $('prev').onclick=()=>{if(pageHistory.length)void load(true,pageHistory.at(-1),pageHistory.slice(0,-1));};
 $('next').onclick=()=>{if(nextOffset!==null)void load(true,nextOffset,[...pageHistory,offset]);};
@@ -281,6 +327,7 @@ function updateLibraryTitle(){
   $('title').textContent=library.selectedOptions[0]?.textContent||'媒体库';
 }
 function openLibrary(id){
+  resetFolder();
   library.value=id;
   $('kind').value='all';
   $('search').value='';

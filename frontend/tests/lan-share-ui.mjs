@@ -73,7 +73,11 @@ class Catalog:
             sleep(.24)  # Proves that the test waits for the new search result, not the old list.
         entries = [i for i in entries if (kind=='all' or kind==i.kind) and query.lower() in i.title.lower()]
         return entries,len(entries),0
-    def browse_cards(self, lib, kind, query, offset, scope):
+    def directories(self, lib, scope):
+        return ['.', 'Series', 'Series/Vol 1']
+    def browse_cards(self, lib, kind, query, offset, scope, **options):
+        if options.get('folder') == 'Series' and not options.get('recursive'):
+            kind='image'
         entries, _, _ = self.page(lib, kind, query, offset, scope)
         videos = [item for item in entries if item.kind == 'video']
         cards = [SimpleNamespace(public_id=str(i), source='local', author='',
@@ -264,6 +268,14 @@ finally:
   await page.getByRole("button",{name:/Fixture photo/}).click();
   await page.waitForFunction(() => document.querySelector("#media img")?.naturalWidth > 0);
   await page.getByRole("button",{name:"关闭预览"}).click();
+  await page.locator("#folder-label").click();
+  await page.locator("#folder").selectOption("Series");
+  await page.locator("#recursive").uncheck();
+  await page.getByRole("button",{name:/Fixture photo/}).waitFor();
+  assert.equal(await page.locator("#grid video").count(),0);
+  await page.locator("#folder-clear").click();
+  await page.getByRole("button",{name:/Fixture photo/}).waitFor();
+  await page.locator("#folder-label").click();
   await page.route("**/api/items?**", route => route.fulfill({status:503}), {times:1});
   await page.locator("#search").fill("clip");
   await page.getByRole("button",{name:"搜索",exact:true}).click();

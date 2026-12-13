@@ -70,6 +70,7 @@ class LanShareTest(unittest.TestCase):
                 attach(tweet, 'two', 'video')
 
                 catalog = service._lan_share.catalog
+                self.assertEqual(catalog.directories('shared', str(shared)), ['.'])
                 cards, following = catalog.browse_cards('shared', 'all', '', 0, str(shared))
                 self.assertEqual(len(cards), PAGE_SIZE)
                 card = cards[0]

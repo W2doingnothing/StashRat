@@ -214,6 +214,16 @@ class LibraryRootScanTests(unittest.TestCase):
         self.confirm(loose_job)
         loose = next(item for item in self.entries() if item['title'] == 'library')
         self.assertFalse(loose['locations'][0]['manageable'])
+        params = dict(library_id=self.library, folder=str(self.folder), recursive=False)
+        result = self.service._queries.library_cards(params)
+        self.assertEqual([row['entry']['id'] for row in result['items']], [loose['id']])
+        catalog = self.service._lan_share.catalog
+        self.assertEqual(catalog.directories(self.library, str(self.folder)), ['.', '分类', '分类/新书'])
+        books, _ = catalog.browse_cards(self.library, 'comic', '', 0, str(self.folder),
+                                        folder='分类', recursive=False)
+        self.assertEqual(len(books),2)
+        self.assertEqual(self.service._queries.library_cards({**params, 'folder':str(book)})['total'],0)
+        self.assertEqual(self.service._queries.library_cards({**params, 'folder':str(book.parent/'新书')})['total'],1)
 
     def test_library_scan_skips_platform_location_from_another_output(self):
         protected = self.folder / 'transferred' / 'saved.png'

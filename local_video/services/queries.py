@@ -2,6 +2,7 @@
 """Content read models, tags and author preferences. No native UI dependency."""
 from .. import __version__
 from ..catalog import normalize_tag
+from ..library_search import X_PATH, directory_counts, search_options
 
 
 class QueryService:
@@ -122,14 +123,26 @@ class QueryService:
     def bootstrap(self,p):
         return self.present(self.empty_page(),self.library_rows(),[])
 
+    def library_directories(self, p):
+        library = self.libraries.manager.get(p['library_id'])
+        sql, args = self.groups.cards_query(library['id'], '', [], False, paths=True)
+        with self.store.lock:
+            rows = [(card['card_type'],card['identifier'],card['path'])
+                    for card in self.store.db.execute(sql, args)]
+            if p.get('mixed',True):
+                rows.extend(self.store.db.execute(f"""SELECT 'x',tweet_id,{X_PATH} FROM jobs
+                    WHERE output=? AND state='completed'""", (library['path'],)))
+        return directory_counts(rows, library['path'])
+
     def library_cards(self, p):
         library = self.libraries.manager.get(p['library_id'])
         self.store.catalog.ensure_ready()
         filters = (p.get('query',''), p.get('tags',[]), p.get('untagged',False))
         offset = max(0,p.get('offset',0))
         limit = min(100,max(1,p.get('limit',50)))
-        x_sql, x_args = self.store.catalog.saved_cards_query(library['path'], *filters)
-        local_sql, local_args = self.groups.cards_query(library['id'], *filters, archive_order=True)
+        options = search_options(p)
+        x_sql, x_args = self.store.catalog.saved_cards_query(library['path'], *filters, **options)
+        local_sql, local_args = self.groups.cards_query(library['id'], *filters, archive_order=True, **options)
         # Page over grouped identities so only visible cards need media details.
         cte = f"""WITH x_cards AS ({x_sql}), local_cards AS ({local_sql}), cards AS (
             SELECT 'x' type,tweet_id identifier,'' card_type,added,newest tie_breaker,ignored FROM x_cards

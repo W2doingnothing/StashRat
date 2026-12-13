@@ -23,6 +23,7 @@ from .services.media import MediaService
 from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
 from .services.local_library import LocalLibraryService
+from .library_search import search_options
 from .services.playback import PlaybackService
 from .services.lan_share import LanShare, ShareCatalog
 from .services.random_feed import RandomFeed
@@ -121,6 +122,7 @@ class DesktopService:
         return {
             'bootstrap': self._queries.bootstrap,
             'snapshot': self._queries.snapshot,
+            'library_directories': self._queries.library_directories,
             'library_cards': self._queries.library_cards,
             'filters': self._tools.filters, 'filters_clear': self._tools.clear_filters,
             'removal_plan': self._tools.plan_removal, 'removal_start': self._tools.start_removal,
@@ -241,7 +243,7 @@ class DesktopService:
                         or current.query != expected.query):
                     raise ValueError('仅本地应用界面可调用桌面接口')
             if self._closed: raise ValueError('窗口正在关闭')
-            if action in ('bootstrap', 'snapshot', 'library_cards', 'resources', 'resource_overview', 'library_refresh',
+            if action in ('bootstrap', 'snapshot', 'library_cards', 'library_directories', 'resources', 'resource_overview', 'library_refresh',
                           'preview', 'avatar', 'cover',
                           'overview_random', 'overview_downloads', 'saved_image',
                           'local_media_preview', 'local_comic_page', 'duplicates_preview', 'library_migration_plan',
@@ -455,7 +457,7 @@ class DesktopService:
     def _local_page(self, p):
         library = self._libraries.get(p['library_id'])
         return self._groups.page(library['id'],p.get('query',''),p.get('tags',[]),
-                                 p.get('untagged',False),p.get('offset',0),p.get('limit',40))
+                                 p.get('untagged',False),p.get('offset',0),p.get('limit',40),**search_options(p))
 
     def _change_local_group(self, p):
         library = self._libraries.get(p['library_id'])

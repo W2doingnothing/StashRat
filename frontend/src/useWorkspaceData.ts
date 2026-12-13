@@ -66,7 +66,7 @@ export function useWorkspaceData(notify: (text: string) => void) {
   } = navigation;
   const mixedCollection =
     desktop && !!data?.library_cards && isCollection && collectionRoute.mode === "tweets";
-  const localQueryKey = JSON.stringify([scope, query, tagFilters, untagged]);
+  const localQueryKey = JSON.stringify([scope, query, navigation.libraryFilter, tagFilters, untagged]);
   const mixedPageKey = JSON.stringify([localQueryKey, offset]);
   const mixedTasks = mixedPage?.key === mixedPageKey ? mixedPage.tasks : emptyTasks;
   const infiniteScroll = data?.settings.infinite_scroll === true;

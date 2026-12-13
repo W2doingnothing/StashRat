@@ -201,6 +201,15 @@ class DesktopTest(unittest.TestCase):
 
         args = {'library_id':library['id'],'limit':2}
         self.assertTrue(self.call('bootstrap')['library_cards'])
+        folder_rows = self.call('library_directories', {'library_id':library['id']})
+        self.assertEqual(next(row['count'] for row in folder_rows if Path(row['path']) == folder),4)
+        x_folder = folder / 'best' / 'alice'
+        x_files = self.call('library_cards',{**args,'folder':str(x_folder)})
+        self.assertEqual(x_files['total'], 2)
+        self.assertEqual(self.call('library_cards',{**args,'folder':str(x_folder),'recursive':False})['total'],0)
+        self.assertEqual(self.call('library_cards',{**args,'query':'alice/123/123_1.mp4','search_field':'path'})['total'],1)
+        self.assertEqual(self.call('library_cards',{**args,'query':'telegram-1','search_field':'path'})['total'],1)
+        self.assertEqual(self.call('library_cards',{**args,'query':'旅行归档','search_field':'body'})['total'],3)
         summary = self.call('snapshot',{**args,'collection':True,'summary_only':True})
         self.assertEqual(summary['tasks'], [])
         self.assertEqual(summary['collection_author_count'], 1)
