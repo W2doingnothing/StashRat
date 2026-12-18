@@ -26,6 +26,7 @@ from .services.local_library import LocalLibraryService
 from .library_search import search_options
 from .library_sort import CardSort
 from .sort_index import SortIndexer
+from .services.file_sync import FileSync
 from .services.playback import PlaybackService
 from .services.lan_share import LanShare, ShareCatalog
 from .services.random_feed import RandomFeed
@@ -112,6 +113,7 @@ class DesktopService:
             self._x_likes = XLikesAutomation(lambda: self._settings, self._downloads.start_likes_scan,
                                            self._downloads.likes_status, self._likes_scanned,
                                            self._data/'x-likes-automation.json', profiles=self._settings_service.x_accounts)
+            self._file_sync = FileSync(self)
             self._handlers = self._build_handlers()
             if set(self._handlers) != set(ACTIONS):
                 raise RuntimeError('桌面接口注册不完整')
@@ -190,6 +192,9 @@ class DesktopService:
             'library_auto_flatten': self._set_auto_flatten,
             **{name: (lambda p, action=name: self._media.open(action, p))
                for name in ('open_profile', 'open_tweet', 'open_folder', 'open_media')},
+            'file_forget': self._file_sync.forget,
+            'file_status': lambda p: self._file_sync.status(),
+            'file_recheck': lambda p: self._file_sync.notify(),
             'video_history_clear': lambda p: self._store.watch.clear('desktop'),
             'video_view': self._playback.observe,
             'video_open': self._open_video, 'video_close': self._playback.revoke,
@@ -542,6 +547,7 @@ class DesktopService:
 
     def _close(self):
         if self._closed: return True
+        if not self._file_sync.close(): return False
         if not self._scheduler.close(): return False
         if not self._local.close(): return False
         if not self._runtime.close(): return False

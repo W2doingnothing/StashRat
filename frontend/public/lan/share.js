@@ -8,7 +8,23 @@ const message=text=>{ $('notice').textContent=text; };
 let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
 const sortNames={added:'入库时间',modified:'文件修改时间',name:'文件名称',size:'文件大小',
   duration:'视频时长',count:'媒体数量',rating:'媒体评分',pages:'漫画页数',read:'最近阅读'};
-let profile = '';
+let profile = '', filesRevision;
+const FILE_REFRESH_MS = 3000;
+let checkingFiles = false;
+async function refreshFiles(){
+  if(!signedIn || gallery.hidden || document.hidden || checkingFiles || viewer.open || $('comic').open || listRequest)return;
+  checkingFiles=true;
+  try{
+    const response=await request('/api/rating-session');
+    const version=response.headers.get('X-StashRat-Files');
+    if(response.ok && version && version!==filesRevision && !gallery.hidden){
+      filesRevision=version;
+      await load();
+    }
+  }catch{}finally{checkingFiles=false;}
+}
+setInterval(refreshFiles,FILE_REFRESH_MS);
+document.addEventListener('visibilitychange',refreshFiles);
 const readingScope=()=>profile + '.' + library.value;
 const sortPreference=()=> 'stashrat.lan.sort.'+readingScope();
 let sorting;
@@ -318,6 +334,7 @@ async function begin(session=sessionGeneration){
   }
   if(access.ok){
     const {permission}=await access.json();
+    if(session===sessionGeneration)filesRevision=access.headers.get('X-StashRat-Files');
     if(session===sessionGeneration)profile=access.headers.get('X-StashRat-Profile')||'session-'+session;
     if(session!==sessionGeneration)return;
     if(permission==='guest'){

@@ -234,7 +234,13 @@ class RandomFeed:
             try:
                 ticket = issue(payload)
             except (ValueError, OSError):
-                continue
+                if 'location_id' not in payload:
+                    continue
+                payload.pop('location_id')
+                try:
+                    ticket = issue(payload)
+                except (ValueError,OSError):
+                    continue
             self._played = item
             score = self._ratings.describe(*self._args(item,payload.get('location_id')))['rating']
             return {**ticket, 'library': item.library, 'rating':score}

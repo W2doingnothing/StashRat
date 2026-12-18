@@ -116,6 +116,8 @@ ACTIONS={
     'library_auto_flatten':dict(library_id=ID,enabled=Field(bool,required=True)),
     'open_profile':dict(handle=ID),'open_tweet':dict(job_id=JOB),
     'open_folder':dict(job_id=JOB),'open_media':dict(job_id=JOB),
+    'file_forget':dict(id=JOB,location_id=JOB,library_id=ID),
+    'file_status':{}, 'file_recheck':{},
     'video_history_clear':{},
     'video_open':dict(id=JOB,source=Field(str,required=True,max_length=5),location_id=I),
     'video_view':dict(token=ID,watched=Field(bool,required=True)),

@@ -92,7 +92,9 @@ class LocalGroups:
             LEFT JOIN telegram_messages tm ON tm.content=c.id
             {saved_join}
             {path_join}
-            WHERE m.library IN ({marks}) AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
+            WHERE m.library IN ({marks}) AND NOT EXISTS (
+                SELECT 1 FROM unavailable_media WHERE source='local' AND identifier=e.id)
+            AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=m.library
                 AND hidden.entry_id=e.id AND hidden.phase IN ('active','expired','restoring','expiring') AND (
                     (hidden.source='local' AND mm.id IS NULL)
                     OR (hidden.source='telegram' AND hidden.media_id=mm.id)

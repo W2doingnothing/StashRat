@@ -1,3 +1,4 @@
+import { FileStatus } from "./FileStatus";
 import { useSettingsDrafts } from "./settingsDrafts";
 import { DownloadQueue, QueueSelectButton, DownloadSourcePanel } from "./DownloadQueue";
 import "./studio.css";
@@ -1033,6 +1034,7 @@ function Workspace() {
                         void action("video_history_clear", {}, "已清除桌面观看记录");
                     }}>清除桌面观看记录</Button>
                 </section>
+                {desktop && <FileStatus libraries={data.libraries} privacy={!!data.settings.privacy_mode} scan={setLocalScan} />}
               </div>
             )}
             {page === "organize" && toolOpen === "duplicates" && (

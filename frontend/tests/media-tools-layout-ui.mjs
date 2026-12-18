@@ -23,6 +23,8 @@ try {
         tasks: [], counts: { all: 0, completed: 0, pending: 0, ignored: 0 },
         total: 0, offset: 0, busy: false,
       });
+      if (action === "file_status") return ok({revision:1,total:1,items:[
+        {state:"missing",label:"test-only.mp4",library:"fixture",entry:3,location:4,removable:true}]});
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
       return ok(null);
@@ -35,6 +37,10 @@ try {
   const duplicate = page.getByRole("button", { name: "重复文件", exact: true });
   const preview = page.getByRole("heading", { name: "预览缓存", exact: true }).locator("..");
   await preview.waitFor();
+  const files = page.getByRole("region",{name:"文件状态"});
+  await files.getByText("文件缺失").waitFor();
+  await files.getByRole("button",{name:"重新定位"}).waitFor();
+  await files.getByRole("button",{name:"移除失效记录"}).waitFor();
   const token = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")));
   const bounds = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
