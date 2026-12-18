@@ -131,7 +131,7 @@ def package():
                  'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(ROOT / name, stage / name)
     (stage / 'docs').mkdir()
-    for name in ('lan-sharing.md', 'lan-https.md'):
+    for name in ('lan-sharing.md', 'lan-https.md', 'video-ratings.md'):
         shutil.copy2(ROOT / 'docs' / name, stage / 'docs' / name)
     shutil.copytree(ROOT / 'third-party-licenses', stage / 'third-party-licenses')
     shutil.copy2(built / 'build-info.json', stage / 'build-info.json')

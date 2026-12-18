@@ -13,6 +13,12 @@ StashRat is a Windows desktop app for downloading and organizing a local media c
 - Move libraries while preserving their folder structure. Optionally store downloaded media in a single folder while keeping archive records in their original folders.
 - Switch between light and dark modes and four rat icons. The app opens in the collection workspace; Classic appearance restores the previous interface and accent color. Privacy mode blurs previews. Windows DPAPI protects saved credentials.
 
+## Library changes and random video
+
+Sort by name, size, timestamps, duration, ratings or comic reading history. While StashRat is running, open Media Tools → File Status to review moved, missing or changed files. Reconnect offline drives before removing any records. A move outside the library may require manual relocation.
+
+Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.
@@ -21,7 +27,7 @@ Share selected libraries with mobile browsers on the same LAN. Sharing is off by
 
 ## Install on Windows
 
-1. Download `StashRat-0.9.0-windows-x64.zip` from [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest).
+1. Download `StashRat-0.10.0-windows-x64.zip` from [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest).
 2. Extract the entire ZIP to a folder on your computer. Keep the runtime folder beside `StashRat.exe`.
 3. Open `StashRat.exe`. Install [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if Windows reports it missing.
 
