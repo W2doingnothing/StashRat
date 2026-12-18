@@ -19,13 +19,13 @@ from .removal import checked_path, recycle_file, recycle_verified
 from .runner import destination_for
 
 TRASH_LIFETIME = 30 * 24 * 60 * 60
-UNRATED_WEIGHT = 2
+UNRATED_WEIGHT = 4
 HASH_CHUNK = 1024 * 1024
 RECYCLE_BATCH = 8
 
 
 def weighted_order(items, score_of, rng):
-    """Weighted sampling without replacement; unscored has weight two."""
+    """Weighted sampling without replacement; use the shared unscored weight."""
     ranked = []
     for index, item in enumerate(items):
         score = score_of(item)
