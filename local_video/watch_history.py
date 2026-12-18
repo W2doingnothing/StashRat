@@ -27,6 +27,28 @@ def media_key(store, source, identifier):
     return 'hash:' + row[0].lower() if row and row[0] else f'{source}:{identifier}'
 
 
+class SessionHistory:
+    """A guest session never writes viewing data to disk."""
+    def __init__(self):
+        self.clear(None)
+
+    def clear(self,viewer):
+        self.views, self.played, self.target = {},set(),None
+
+    def snapshot(self,viewer,scope):
+        return dict(reversed(self.views.items())),self.played,self.target
+
+    def start(self,viewer,scope,target):
+        self.played.clear()
+        self.target = target
+
+    def observe(self,viewer,key,watched,scope=None):
+        _, was_watched = self.views.pop(key,(0,False))
+        self.views[key] = (time.time(),watched or was_watched)
+        if scope and not watched:
+            self.played.add(key)
+
+
 class WatchHistory:
     def __init__(self, store):
         self.db, self.lock = store.db, store.lock

@@ -1,5 +1,5 @@
 import { createComicReader, readHistory } from './comic-reader.js';
-import { createVideoFeed } from './video-feed.js';
+import { createVideoFeed, trackViewing } from './video-feed.js';
 import { releaseVideo } from './feed-buffer.js';
 
 const $ = id => document.getElementById(id);
@@ -178,6 +178,7 @@ function openMedia(item){
   media.src=item.url; $('media').replaceChildren(media);
   if(!viewer.open)viewer.showModal();
   // Keep native controls available when the device requires a second tap.
+  if(item.kind==='video')trackViewing(media,item,request,()=>viewer.open && media.parentNode===$('media'));
   if(item.kind==='video')void media.play().catch(error=>{
     if(error.name==='NotSupportedError')failed();
   });
@@ -349,6 +350,13 @@ $('login').onsubmit=async e=>{
     $('password').value='';await begin(session);
   }catch(e){message(e.message==='Failed to fetch'?'连接不上电脑，请检查共享是否仍开启。':e.message);}
   finally{b.disabled=false;}
+};
+$('clear-views').onclick=async()=>{
+  if(!confirm('清除当前账号的观看记录和随机播放进度？评分和文件会保留。'))return;
+  try{
+    const r=await request('/api/view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clear:true})});
+    message(r.ok?'已清除观看记录。':'暂时无法清除观看记录。');
+  }catch{message('无法连接电脑，请稍后重试。');}
 };
 $('logout').onclick=async()=>{
   // Hide private content immediately, even if the host has gone offline.

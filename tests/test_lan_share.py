@@ -352,7 +352,7 @@ class LanShareTest(unittest.TestCase):
                 self.assertEqual(rate(owner,4),200)
                 self.assertEqual(items(owner)[0]['rating'],4)
                 self.assertEqual(items(owner, '/api/random-videos?exclude='+video['id']), [],
-                                 'the new score must not change this share session’s policy')
+                                 'explicit exclusions remain effective after a score update')
                 self.assertNotIn('rating',items(guest)[0])
                 limited_item, = items(limited)
                 self.assertNotIn('rating',limited_item)
@@ -392,8 +392,8 @@ class LanShareTest(unittest.TestCase):
                 origin = started['url'].rstrip('/')
                 port = urlsplit(origin).port
                 new_guest = login('reader','reader-password')
-                self.assertEqual(items(new_guest, '/api/random-videos?limit=5&exclude='+video['id'])[0]['id'],
-                                 video['id'], 'a new share uses the newly saved weight')
+                self.assertEqual(items(new_guest, '/api/random-videos?limit=5&exclude='+video['id']),
+                                 [], 'an explicit exclusion takes priority over a high score')
             finally:
                 share.stop()
 
@@ -512,6 +512,15 @@ class LanShareTest(unittest.TestCase):
                     auth['Cookie'] = headers['Set-Cookie'].split(';')[0]
                     items = json.loads(request('/api/random-videos')[2])['items']
                     self.assertEqual(len(items),2)
+                    first_batch = json.loads(request('/api/random-videos?queue=1&limit=1')[2])['items']
+                    second_batch = json.loads(request('/api/random-videos?queue=1&limit=1')[2])['items']
+                    self.assertNotEqual(first_batch[0]['id'],second_batch[0]['id'])
+                    ticket = first_batch[0]['url'].split('/')[-1]
+                    self.assertEqual(request('/api/view',{'ticket':ticket,'watched':False})[0],204)
+                    self.assertEqual(request('/api/view',{'ticket':ticket,'watched':True})[0],204)
+                    self.assertEqual(request('/api/view',{'release':True})[0],204)
+                    self.assertEqual(json.loads(request('/api/random-videos?queue=1')[2])['items'][0]['id'],second_batch[0]['id'])
+                    self.assertEqual(request('/api/view',{'clear':True})[0],204)
                     old_cards = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards']
                     card, = old_cards
                     self.assertEqual(len(card['media']),2)

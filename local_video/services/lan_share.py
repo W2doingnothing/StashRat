@@ -14,7 +14,6 @@ import hmac
 import json
 import logging
 import os
-import random
 import re
 import secrets
 import socket
@@ -25,6 +24,8 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..archive import original_path
+from ..watch_history import draw, media_key, scope_key, SessionHistory
+from ..video_ratings import UNRATED_WEIGHT
 from ..images import read_image
 from ..local_import_files import read_page, selected_path
 from ..security import atomic_json
@@ -63,11 +64,10 @@ PAGE_SIZE = 24
 MAX_FOLDER_LENGTH = 2048
 MAX_BROWSE_BATCHES = 12
 STREAM_CHUNK_BYTES = 256 * 1024
-FEED_CANDIDATES_PER_LIBRARY = 96
+FEED_INDEX_PAGE = 100
+RESERVATION_SECONDS = 90
 FEED_BATCH_MAX = 12
 FEED_POOL_REFRESH_SECONDS = 90
-FEED_RECENT_FACTOR = .55
-FEED_SECOND_RECENT_FACTOR = .8
 MAX_BROWSE_OFFSET = 1_000_000
 CARD_BODY_LIMIT = 4096
 HOURS = 12 * 3600
@@ -206,7 +206,23 @@ class ShareCatalog:
             return {row['key']: row['score'] for row in ratings.db.execute('SELECT key,score FROM video_ratings')}
 
     def random_page(self, library, root):
-        return self.page(library, 'video', '', 0, root, shuffle=True)[0]
+        return list(self.random_entries(library,root))
+
+    def random_entries(self, library, root):
+        offset = 0
+        while not self.cancel.is_set():
+            page = self._candidate_page(library,'video','',offset,root,shuffle=True)
+            for entry in page['resources']:
+                access = self._playable_entry(library,entry,root)
+                if access:
+                    yield access
+            offset += FEED_INDEX_PAGE
+            if offset >= page['total']:
+                break
+
+    def watch_key(self, access):
+        job, entry, _ = access.identity
+        return media_key(self.store,'local',entry) if entry else media_key(self.store,'x',job)
 
     def directories(self, library, root):
         if self.manager.get(library)['path'] != root:
@@ -247,8 +263,8 @@ class ShareCatalog:
         self.store.catalog.ensure_ready()
         # Query only the chosen library. Search only metadata this browser can see.
         return self.store.resources.page([root], kind=kind, query=query, offset=offset,
-                                         limit=FEED_CANDIDATES_PER_LIBRARY if shuffle else PAGE_SIZE, libraries={library:root},
-                                         share_titles_only=True, share_random=shuffle, share_cards=cards,
+                                         limit=FEED_INDEX_PAGE if shuffle else PAGE_SIZE, libraries={library:root},
+                                         share_titles_only=True, share_random=False, share_cards=cards,
                                          share_folder=folder, recursive=recursive, sorting=sorting, history=history)
 
     def _playable_entry(self, library, entry, root):
@@ -808,11 +824,12 @@ class ShareServer(ThreadingHTTPServer):
         self.accounts = accounts
         self.feed_lock = threading.Lock()
         self.feed_pool = None
-        self.feed_scores = catalog.feed_scores() if hasattr(catalog, 'feed_scores') else None
+        self.draw_lock = threading.RLock()
+        self.reservations = {}
+        self.scope = scope_key(selected)
         self.feed_prepared_at = 0
         self.feed_worker = None
         self.feed_worker_lock = threading.Lock()
-        self.feed_opened = False
         self.salt, self.password_hash = verifier
         # Host and Origin are pinned to this specific bound IPv4 endpoint.
         super().__init__((address, port), ShareHandler)
@@ -820,8 +837,7 @@ class ShareServer(ThreadingHTTPServer):
         self.origin = ('https://' if tls else 'http://') + self.host
 
     def warm_feed(self):
-        # The HTTP server may already be serving from an older pool. Refresh
-        # candidates in the background without changing the share's score weights.
+        # Refresh catalog membership independently from live ratings.
         if self.stopping.is_set():
             return
         with self.feed_worker_lock:
@@ -839,15 +855,17 @@ class ShareServer(ThreadingHTTPServer):
             self.warm_feed()
         return self.feed_pool
 
-    def first_feed(self):
-        with self.feed_worker_lock:
-            first = not self.feed_opened
-            self.feed_opened = True
-            return first
+    def history(self, token, peer):
+        viewer = self.viewer(token,peer)
+        with self.lock:
+            entry = self._session(token,peer)
+            if not entry or not viewer:
+                raise ValueError('共享已结束')
+            store = getattr(self.catalog,'store',None)
+            history = entry[4] if viewer.startswith('guest:') or not store else store.watch
+            return viewer,history
 
     def _prepare_feed(self, *, refresh=False):
-        from ..video_ratings import weighted_order
-
         with self.feed_lock:
             if self.feed_pool is not None and (not refresh or
                     time.monotonic() - self.feed_prepared_at < FEED_POOL_REFRESH_SECONDS):
@@ -858,7 +876,9 @@ class ShareServer(ThreadingHTTPServer):
                 if self.stopping.is_set():
                     return ()
                 try:
-                    if hasattr(catalog, 'random_page'):
+                    if hasattr(catalog,'random_entries'):
+                        entries = catalog.random_entries(key,root)
+                    elif hasattr(catalog, 'random_page'):
                         entries = catalog.random_page(key, root)
                     elif hasattr(catalog, 'page'):
                         entries, _, _ = catalog.page(key, 'video', '', 0, root)
@@ -873,14 +893,11 @@ class ShareServer(ThreadingHTTPServer):
                             data = catalog.describe_rating(key, item) if hasattr(catalog, 'describe_rating') else {}
                         except (ValueError, OSError, KeyError):
                             continue
-                        current = data.get('rating')
-                        if current == 0:
-                            continue
-                        score = current if self.feed_scores is None else self.feed_scores.get(data.get('key'))
-                        candidates[item.public_id] = (key, replace(item, feed=True), score or None)
+                        identity = catalog.watch_key(item) if hasattr(catalog,'watch_key') else item.public_id
+                        candidates[item.public_id] = (key, replace(item, feed=True), identity, data.get('key'))
                 except (ValueError, OSError, KeyError):
                     continue
-            self.feed_pool = tuple(weighted_order(candidates.values(), lambda candidate: candidate[2], random))
+            self.feed_pool = tuple(candidates.values())
             self.feed_prepared_at = time.monotonic()
             return self.feed_pool
 
@@ -932,7 +949,7 @@ class ShareServer(ThreadingHTTPServer):
         with self.lock:
             while len(self.sessions) >= 16:
                 self.sessions.popitem(last=False)
-            self.sessions[token] = (now + HOURS, peer, OrderedDict(), account)
+            self.sessions[token] = (now + HOURS, peer, OrderedDict(), account, SessionHistory())
         return token, 204
 
     def _session(self, token, peer):
@@ -955,6 +972,8 @@ class ShareServer(ThreadingHTTPServer):
     def forget(self, token):
         with self.lock:
             self.sessions.pop(token, None)
+        with self.draw_lock:
+            self.reservations = {k:v for k,v in self.reservations.items() if v[0]!=token}
 
     def authorization(self, token, peer):
         with self.lock:
@@ -1033,7 +1052,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         if self.path == '/api/logout':
             self.server.forget(self._token())
             return self.reply(204, extra={'Set-Cookie': self._session_cookie('', expire=True)})
-        if self.path not in ('/api/login', RATING_POST_ROUTE):
+        if self.path not in ('/api/login', RATING_POST_ROUTE, '/api/view'):
             return self.reply(404)
         try:
             size = int(self.headers.get('Content-Length','0'))
@@ -1042,6 +1061,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == '/api/view':
+                return self.post_view(payload)
             if self.path != '/api/login':
                 return self.post_rating(payload)
             password = payload.get('password')
@@ -1057,6 +1078,40 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self.reply(status)
         self.server.forget(self._token())
         self.reply(204, extra={'Set-Cookie': self._session_cookie(token)})
+
+    def post_view(self, payload):
+        token, peer = self._token(), self.client_address[0]
+        grants, permission = self.server.authorization(token,peer)
+        if grants is None:
+            return self.reply(401)
+        viewer, history = self.server.history(token,peer)
+        if len(payload)==1 and (payload.get('clear') is True or payload.get('release') is True):
+            with self.server.draw_lock:
+                if 'clear' in payload:
+                    history.clear(viewer)
+                self.server.reservations = {k:v for k,v in self.server.reservations.items()
+                                            if v[0] != token}
+            return self.reply(204)
+        ticket = payload.get('ticket')
+        if not isinstance(ticket,str) or type(payload.get('watched')) is not bool:
+            return self.reply(400)
+        with self.server.lock:
+            grant = grants.get(ticket)
+        if not grant or grant[1].kind != 'video' or (permission == 'guest' and not grant[1].feed):
+            return self.reply(404)
+        library, access = grant
+        catalog = self.server.catalog
+        if not self.grant_visible(library,access,self.server.selected[library]) or not self._visible_video(library,access):
+            return self.reply(404)
+        key = catalog.watch_key(access) if hasattr(catalog,'watch_key') else access.public_id
+        with self.server.draw_lock:
+            if not self.session_active(grants):
+                return self.reply(401)
+            history.observe(viewer,key,payload['watched'],self.server.scope if access.feed else None)
+            lease = self.server.reservations.get((viewer,key))
+            if lease and lease[0] == token:
+                self.server.reservations.pop((viewer,key))
+        return self.reply(204)
 
     def post_rating(self, payload):
         token, peer = self._token(), self.client_address[0]
@@ -1207,17 +1262,28 @@ class ShareHandler(BaseHTTPRequestHandler):
                 params = parse_qs(parts.query,max_num_fields=64)
             except ValueError:
                 return self.reply(400)
-            from ..video_ratings import UNRATED_WEIGHT, weighted_order
-            recent_ids = params.get('exclude', [])
-            excluded = set(recent_ids)
-            pool = [c for c in self.server.random_pool() if c[0] in active]
-            weighted = any(score is not None for _, _, score in pool)
+            token = self._token()
             try:
-                limit = int(params.get('limit', [1 if weighted else FEED_BATCH_MAX])[0])
+                viewer, history = self.server.history(token,self.client_address[0])
+                limit = int(params.get('limit',[FEED_BATCH_MAX])[0])
                 if not 1 <= limit <= FEED_BATCH_MAX:
                     raise ValueError
             except ValueError:
                 return self.reply(400)
+            pool = self.server.random_pool()
+            managed = params.get('queue') == ['1']
+            grouped, ids = {}, {}
+            live = catalog.feed_scores() if hasattr(catalog,'feed_scores') else {}
+            for key,item,identity,rating_key in pool:
+                if key not in active:
+                    continue
+                score = live.get(rating_key)
+                if score == 0:
+                    continue
+                ids[item.public_id] = identity
+                grouped.setdefault(identity,[]).append((key,item,score))
+            scores = {ident:max((c[2] for c in group),key=lambda s: UNRATED_WEIGHT if s is None else s)
+                      for ident,group in grouped.items()}
 
             def emit(candidate):
                 key, item, _ = candidate
@@ -1241,40 +1307,34 @@ class ShareHandler(BaseHTTPRequestHandler):
                 return result
 
             items = []
-            first = not recent_ids and self.server.first_feed()
-            if weighted:
-                # Draw repeatedly, rather than sweeping each candidate once (which
-                # would cancel out the scores in a small library). Prefer the warm
-                # order for the initial clip, then use frozen weights for refills.
-                history = recent_ids[-2:]
-                while pool and len(items) < limit:
-                    def weight(candidate):
-                        ident, score = candidate[1].public_id, candidate[2]
-                        base = UNRATED_WEIGHT if score is None else score
-                        if history and ident == history[-1]:
-                            return base * FEED_RECENT_FACTOR
-                        if len(history) > 1 and ident == history[-2]:
-                            return base * FEED_SECOND_RECENT_FACTOR
-                        return base
-
-                    candidate = pool[0] if first and not history else weighted_order(pool, weight, random)[0]
-                    result = emit(candidate)
-                    if result is None:
-                        pool.remove(candidate)
-                        continue
-                    items.append(result)
-                    history.append(result['id'])
-                    if len(pool) == 1:
+            excluded = {ids.get(i,i) for i in params.get('exclude',[])}
+            with self.server.draw_lock:
+                now = time.monotonic()
+                leases = self.server.reservations
+                for k,(_,expires) in list(leases.items()):
+                    if expires <= now:
+                        del leases[k]
+                held = {key for owner,key in leases if owner == viewer}
+                while len(items)<limit and scores:
+                    keys = draw(history,viewer,self.server.scope,scores,limit-len(items),
+                                reserved=held,exclude=excluded)
+                    if not keys:
                         break
-            else:
-                if not first:
-                    random.shuffle(pool)
-                for candidate in pool:
-                    if candidate[1].public_id not in excluded:
-                        if item := emit(candidate):
-                            items.append(item)
-                            if len(items) == limit:
+                    for identity in keys:
+                        result = None
+                        for candidate in grouped[identity]:
+                            result = emit(candidate)
+                            if result:
                                 break
+                        if result is None:
+                            scores.pop(identity)
+                            continue
+                        items.append(result)
+                        held.add(identity)
+                        if managed:
+                            leases[viewer,identity] = (token,now+RESERVATION_SECONDS)
+                    if len(keys) and all(k in held for k in keys):
+                        break
             if not self.session_active(grants):
                 return self.reply(401)
             if permission == 'guest':
@@ -1282,7 +1342,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                     item.pop('cover',None)
                     item['title'] = '视频'
             return self.json_reply(200,{'items':items, 'permission':permission,
-                                        'rating_checks':hasattr(catalog,'describe_rating')})
+                                        'single':len(scores)==1, 'rating_checks':hasattr(catalog,'describe_rating')})
         if parts.path == '/api/items':
             try:
                 params = parse_qs(parts.query,max_num_fields=10)

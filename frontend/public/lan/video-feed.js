@@ -9,6 +9,37 @@ const FEED_LOAD_TIMEOUT_MS = 8000,
   FEED_WAIT_NOTICE_MS = 250,
   SOUND_HINT_MS = 2200;
 
+const WATCH_SECONDS = 3;
+const WATCH_FRACTION = 0.5;
+const MAX_SAMPLE_SECONDS = 1;
+
+export function trackViewing(video, item, request, active) {
+  const report = (watched) => {
+    if (watched ? item.watched : item.shown) return;
+    item[watched ? 'watched' : 'shown'] = true;
+    void request('/api/view', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ticket:item.url.split('/').at(-1),watched})}).catch(()=>{});
+  };
+  let last = video.currentTime, elapsed = 0, shown = false, watched = false;
+  const reset = () => { last = video.currentTime; };
+  const sample = () => {
+    const delta = video.currentTime - last;
+    reset();
+    if (watched || document.hidden || !active() || video.seeking || video.error ||
+        (video.paused && !video.ended) || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (!shown) { shown = true; report(false); }
+    if (delta > 0 && delta <= MAX_SAMPLE_SECONDS * video.playbackRate) elapsed += delta;
+    const threshold = video.duration > 0 ? Math.min(WATCH_SECONDS,video.duration * WATCH_FRACTION) : WATCH_SECONDS;
+    if (elapsed >= threshold) { watched = true; report(true); }
+  };
+  for (const name of ["seeking","seeked","pause","waiting"]) video.addEventListener(name,reset);
+  for (const name of ["playing","timeupdate","ended"]) video.addEventListener(name,sample);
+  return () => {
+    for (const name of ["seeking","seeked","pause","waiting"]) video.removeEventListener(name,reset);
+    for (const name of ["playing","timeupdate","ended"]) video.removeEventListener(name,sample);
+  };
+}
+
 export function createVideoFeed({ $, request, formatError, message, sourceLabel }) {
   const feed = $('feed'),
     feedStage = $('feed-stage'),
@@ -384,6 +415,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       return 'retry';
     }
   }
+  let untrack;
   function activateVideo(item) {
     const cached = buffer.take(item);
     if (cached && !cached.error) {
@@ -443,6 +475,9 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     userPaused = needsTap = retryUsed = false;
     activateVideo(item);
     playingItem = item;
+    video.loop = !item.single;
+    untrack?.();
+    untrack = trackViewing(video,item,request,()=>feed.open && playingItem===item);
     setCaption('feed', item);
     video.poster = item.cover || '';
     seen.delete(item.id);
@@ -452,7 +487,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     if (playlist.length - current - 1 < FEED_LOOKAHEAD) void fillFeed();
   }
   async function fetchBatch(exclude, signal) {
-    const params = new URLSearchParams({ limit: String(FEED_BATCH_SIZE) });
+    const params = new URLSearchParams({ limit: String(FEED_BATCH_SIZE),queue:'1' });
     for (const id of exclude) params.append('exclude', id);
     const r = await request('/api/random-videos?' + params, { signal });
     if (!r.ok) throw Error('无法获取随机视频。');
@@ -468,7 +503,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     batchPending = (async () => {
       try {
         const queued = playlist.slice(current + 1).map((item) => item.id);
-        const exclude = [...seen, ...queued].slice(-FEED_RECENT_LIMIT);
+        const exclude = [...(playlist[current] ? [playlist[current].id] : []),...queued].slice(-FEED_RECENT_LIMIT);
         let data = await fetchBatch(exclude, abort.signal);
         if (!valid()) return false;
         if (!data.items.length && exclude.length && !queued.length) {
@@ -485,6 +520,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
         const incoming = data.items.filter(
           (item) => item.kind === 'video' && item.url && !urls.has(item.url) && urls.add(item.url),
         );
+        for (const item of incoming) item.single = data.single === true;
         playlist.push(...incoming);
         if (!video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) warmNext();
         return incoming.length > 0;
@@ -674,6 +710,9 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
   }
   $('feed-clean-toggle').onclick = () => setCleanFeed(!feed.classList.contains('clean'));
   function resetFeed() {
+    untrack?.();
+    untrack = undefined;
+    if (playlist.length) void postRating('/api/view',{release:true}).catch(()=>{});
     hideSoundHint();
     showPosition(0, 0);
     ++playAttempt;
@@ -734,6 +773,9 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       media.addEventListener(event, () => {
         if (active() && media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) watchBuffering();
       });
+    media.addEventListener('ended', () => {
+      if (active() && playingItem?.single) feedStatus('本库只有这一条视频，点按重播。');
+    });
     media.addEventListener('playing', () => {
       if (active()) {
         clearStall();
