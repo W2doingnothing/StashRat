@@ -57,6 +57,7 @@ class PlaybackSession:
     origin: str
     expires: float
     cancelled: threading.Event = field(default_factory=threading.Event)
+    view_key: str | None = None
 
 
 class PlaybackServer(ThreadingHTTPServer):
@@ -260,7 +261,20 @@ class PlaybackService:
             path,size,known = self._local_path(p) if source == 'local' else self._saved_path(p)
         except OSError:
             raise ValueError('视频文件不可用') from None
-        return self.issue_path(path, size, known, shell_url)
+        from ..watch_history import media_key
+        ticket = self.issue_path(path, size, known, shell_url)
+        session = self.session(ticket['token'])
+        if session:
+            session.view_key = media_key(self._store,source,p['id'])
+        return ticket
+
+    def observe(self,p):
+        from ..watch_history import DESKTOP
+        session = self.session(p['token'])
+        if not session or not session.view_key:
+            return False
+        self._store.watch.observe(DESKTOP,session.view_key,p['watched'])
+        return True
 
     def issue_path(self, path, size, known, shell_url):
         shell = urlsplit(shell_url)

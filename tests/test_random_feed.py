@@ -98,6 +98,22 @@ class RandomFeedTests(unittest.TestCase):
         self.assertEqual([entry[0].title for entry in warm],
                          [feed.step('next')['title'] for _ in range(4)])
 
+    def test_actual_display_not_preloading_advances_saved_round(self):
+        for index in range(4):
+            self.add_local(f'Clip {index}',self.first)
+        def start():
+            return RandomFeed(self.store,self.libraries,[self.first['id']])
+        feed = start()
+        item = feed.step('current')
+        feed.play(item['revision'],lambda _: {'token':'test'})
+        feed.upcoming()
+        self.assertFalse(self.store.watch.snapshot('desktop',feed._scope)[0])
+        feed.observe(False)
+        feed.observe(True)
+        self.assertNotEqual(start().step('current')['title'],item['title'])
+        self.assertTrue(self.service.call('video_history_clear')['ok'])
+        self.assertFalse(self.store.watch.snapshot('desktop',feed._scope)[0])
+
     def test_window_warms_only_approved_videos_reuses_and_revokes(self):
         from local_video.services.random_window import RandomFeedBridge
         for index in range(7):

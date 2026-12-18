@@ -1,3 +1,4 @@
+import { trackViewing } from "./trackViewing";
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type ReactNode,
@@ -112,7 +113,11 @@ function PlaybackDialog({ target, close }: { target: Target; close: () => void }
         moreVideoAttr: { crossOrigin: "anonymous", preload: "auto" },
       });
       player.current = instance;
-      stopAudio = configurePlaybackAudio(instance.video, result);
+      const detach = configurePlaybackAudio(instance.video, result);
+      const untrack = trackViewing(instance.video, () => current, watched => {
+        void call("video_view", {token: result.token, watched}).catch(() => {});
+      });
+      stopAudio = () => { untrack(); detach(); };
       let ready = false;
       const onReady = () => {
         if (!current || ready) return;
