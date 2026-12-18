@@ -33,6 +33,7 @@
   <section id="overview" hidden aria-labelledby="overview-title">
     <div class="library-heading"><h1 id="overview-title" tabindex="-1">媒体库</h1><button id="open-feed" type="button">随机刷视频</button></div>
     <div id="libraries" class="library-cards"></div>
+    <button type="button" class="quiet" id="clear-views">清除观看记录</button>
   </section>
   <section id="gallery" hidden aria-labelledby="title">
     <div class="library-heading"><h1 id="title" tabindex="-1"></h1><button id="back-to-libraries" type="button" class="quiet">返回媒体库</button></div>
@@ -75,7 +76,7 @@
   <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
   <div id="feed-ratings" role="group" aria-label="视频评分" hidden>
-    <button type="button" class="glass" data-score="0" aria-label="0 分，不再推荐" aria-pressed="false">0</button>
+    <button type="button" class="glass" data-score="0" aria-label="0 分，切换后移入电脑垃圾库" aria-pressed="false">0</button>
     <button type="button" class="glass" data-score="1" aria-label="1 分" aria-pressed="false">1</button>
     <button type="button" class="glass" data-score="2" aria-label="2 分" aria-pressed="false">2</button>
     <button type="button" class="glass" data-score="3" aria-label="3 分" aria-pressed="false">3</button>
