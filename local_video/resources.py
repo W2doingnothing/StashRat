@@ -3,6 +3,7 @@
 import json
 import time
 from pathlib import Path
+from .library_sort import CardSort, setup_sort
 from .catalog import MEDIA_FIELDS, normalize_tag
 from .library_search import MODEL_PATH, path_predicate, normalized, parent, local_path
 
@@ -11,6 +12,7 @@ class Resources:
     def __init__(self, db, lock):
         self.db,self.lock=db,lock
         with lock,db:
+            setup_sort(db)
             db.create_function('library_parent', 1, lambda path: normalized(parent(path)), deterministic=True)
             db.execute('''CREATE TABLE IF NOT EXISTS resource_entries (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL,
@@ -81,9 +83,9 @@ class Resources:
                                         (content_id if content_id is not None else local_entry, output)).fetchone()[0])
 
     @staticmethod
-    def _local_candidates(libraries, kind='all', query='', tags=(), share_titles_only=False):
+    def _local_candidates(libraries, kind='all', query='', tags=(), share_titles_only=False, metric='NULL'):
         marks = ','.join('?' for _ in libraries)
-        sql = f"""SELECT DISTINCT e.id,e.kind,e.added FROM local_entries e
+        sql = f"""SELECT DISTINCT e.id,e.kind,e.added,{metric} metric FROM local_entries e
             JOIN local_memberships lm ON lm.entry=e.id WHERE lm.library IN ({marks})
             AND NOT EXISTS (SELECT 1 FROM video_trash hidden WHERE hidden.library=lm.library
               AND hidden.entry_id=e.id AND hidden.source='local' AND hidden.phase IN ('active','expired','restoring','expiring'))
@@ -198,7 +200,7 @@ class Resources:
                     result[kind+'_count'] = result.get(kind+'_count',0) + count
             return result
 
-    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False, share_folder='', recursive=True):
+    def page(self, outputs, kind='all', query='', tags=None, offset=0, limit=50, local_tags=False, libraries=None, share_titles_only=False, share_random=False, share_cards=False, share_folder='', recursive=True, sorting=CardSort(), history=None):
         if kind not in ('all','video','image','comic'):raise ValueError('媒体类型无效')
         if not isinstance(tags or [],(list,tuple)) or len(tags or [])>20:raise ValueError('标签筛选无效')
         locations_scope,location_args=self._scope(outputs)
@@ -233,7 +235,9 @@ class Resources:
             roster = None
             local_rows = {}
             if libraries:
-                local_sql,params = self._local_candidates(libraries,kind,query,tags,share_titles_only)
+                local_metric, local_values = sorting.local(share_folder, recursive, web=True, history=history)
+                model_metric, model_values = sorting.social(next(iter(libraries)), web=True)
+                local_sql,params = self._local_candidates(libraries,kind,query,tags,share_titles_only,local_metric)
                 if share_folder:
                     predicate, values = path_predicate(local_path('loc'), share_folder, recursive)
                     local_sql += f""" AND EXISTS(SELECT 1 FROM local_locations loc WHERE loc.entry=e.id
@@ -242,17 +246,17 @@ class Resources:
                         AND NOT EXISTS(SELECT 1 FROM local_locations b WHERE b.entry=e.id AND b.owner=lm.library)))
                         AND {predicate})"""
                     params.extend(values)
-                candidates = (('SELECT 0 local,c.id,MAX(saved.added_at) added,MAX(saved.seq) tie'
-                               if share_cards else 'SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie')
+                candidates = ((f'SELECT 0 local,c.id,MAX(saved.added_at) added,MAX(saved.seq) tie,{model_metric} metric'
+                               if share_cards else 'SELECT DISTINCT 0 local,m.id,saved.added_at added,saved.seq tie,NULL metric')
                               + self._base() + ' WHERE ' + scope + (' GROUP BY c.id' if share_cards else '')
-                              + ' UNION ALL SELECT 1,id,added,id FROM (' + local_sql + ')')
-                roster_args = [*args,*params]
-                order = 'random()' if share_random else 'added DESC,local,tie DESC'
+                              + ' UNION ALL SELECT 1,id,added,id,metric FROM (' + local_sql + ')')
+                roster_args = [*model_values,*args,*local_values,*params]
+                order = 'random()' if share_random else sorting.order('local,tie DESC')
                 # Count and page the same narrow IDs without repeating the visibility filters.
                 roster = self.db.execute(f"""
                     WITH candidates AS MATERIALIZED ({candidates}),
                          stats AS (SELECT COUNT(*) total FROM candidates)
-                    SELECT local,id,(SELECT total FROM stats) total FROM candidates
+                    SELECT local,id,metric,(SELECT total FROM stats) total FROM candidates
                     ORDER BY {order} LIMIT ? OFFSET (
                         SELECT CASE WHEN ? >= total THEN max(0,(total-1)/?)*? ELSE ? END FROM stats
                     )""", [*roster_args,limit,offset,limit,limit,offset]).fetchall()
@@ -263,7 +267,8 @@ class Resources:
                 if not model_ids:
                     rows = list(local_rows.values())
                     if share_cards:
-                        rows = [dict(key=row['key'], source='local', author='', body='', media=[row]) for row in rows]
+                        rows = [sorting.annotate(dict(key=row['key'], source='local', author='', body='', media=[row]),record)
+                                for record,row in zip(roster,rows)]
                     return dict(resources=rows,total=total,offset=offset)
                 scope += (' AND c.id IN (' if share_cards else ' AND m.id IN (') + ','.join('?' for _ in model_ids) + ')'
                 args.extend(model_ids)
@@ -336,7 +341,7 @@ class Resources:
                     card['media'] = [resource for _, resource in sorted(card['media'], key=lambda pair: pair[0])]
                 local_cards = {i:dict(key=row['key'], source='local', author='', body='', media=[row])
                                for i,row in local_rows.items()}
-                resources = [(local_cards if r['local'] else cards)[r['id']] for r in roster]
+                resources = [sorting.annotate((local_cards if r['local'] else cards)[r['id']],r) for r in roster]
             elif roster is not None:
                 modeled = dict(zip(ids, resources))
                 resources = [(local_rows if r['local'] else modeled)[r['id']] for r in roster]

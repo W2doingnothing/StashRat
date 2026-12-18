@@ -1,3 +1,4 @@
+import { formatMetric, type SortInfo } from "./LibrarySort";
 import { directoryName, matchesLocation, type LibraryFilter } from "./LibrarySearch";
 import { useThumbnail } from "./useThumbnail";
 import { PhotoViewer } from "./PhotoViewer";
@@ -41,6 +42,7 @@ type Location = {
 };
 type TelegramForward = { id: string; title: string; url: string; avatar_key: string };
 type Entry = {
+  sort_info?: SortInfo;
   preview_version?: string;
   id: number;
   title: string;
@@ -829,8 +831,9 @@ function LocalCard({
       )}
       <footer className="local-card-meta library-media-card-footer">
         {item.telegram?.has_url && <button type="button" className="text-button" onClick={openSource}>查看原消息</button>}
-        {group && <span>{group.items.length} 项媒体</span>}
-        <span>{bytes(item.telegram_items?.reduce((total, member) => total + member.bytes, 0) ?? item.bytes)}</span>
+        {formatMetric(item.sort_info) && <span>{formatMetric(item.sort_info)}</span>}
+        {group && item.sort_info?.field !== "count" && <span>{group.items.length} 项媒体</span>}
+        {item.sort_info?.field !== "size" && <span>{bytes((group?.items ?? item.telegram_items)?.reduce((total, member) => total + member.bytes, 0) ?? item.bytes)}</span>}
         {item.tags.map((tag) => (
           <span key={tag} className="local-tag">
             #{tag.replace(/^#/, "")}
@@ -1738,7 +1741,7 @@ export function LocalLibrary({
       {comic !== null && (
         <ComicReader
           id={comic}
-          close={() => setComic(null)}
+          close={() => { setComic(null); if (libraryFilter.sort === "read") setReload(n => n + 1); }}
           onChanged={changed}
         />
       )}

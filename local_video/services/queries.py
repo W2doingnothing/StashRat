@@ -2,6 +2,7 @@
 """Content read models, tags and author preferences. No native UI dependency."""
 from .. import __version__
 from ..catalog import normalize_tag
+from ..library_sort import CardSort
 from ..library_search import X_PATH, directory_counts, search_options
 
 
@@ -96,10 +97,23 @@ class QueryService:
     def capacity_changed(self):
         self.runtime.emit({'type':'changed'})
 
+    def library_set_sort(self,p):
+        library = self.libraries.manager.get(p['library_id'])
+        sorting = CardSort.parse(p)
+        with self.store.lock,self.store.db:
+            self.store.db.execute('INSERT OR REPLACE INTO library_sort_preferences VALUES (?,?,?)',
+                                  (library['id'],sorting.field,sorting.direction))
+        return True
+
     def library_rows(self):
         manager = self.libraries.manager
         rows = manager.snapshot(cached_only=True)
+        with self.store.lock:
+            preferences = {key:dict(sort=field,direction=direction) for key,field,direction in
+                           self.store.db.execute('SELECT * FROM library_sort_preferences')}
         for library in rows:
+            if library['id'] in preferences:
+                library['sorting'] = preferences[library['id']]
             error = self.libraries.errors.get(library['id'])
             if error:
                 library.update(online=False,capacity_pending=False,error=error)
@@ -140,30 +154,31 @@ class QueryService:
         filters = (p.get('query',''), p.get('tags',[]), p.get('untagged',False))
         offset = max(0,p.get('offset',0))
         limit = min(100,max(1,p.get('limit',50)))
+        sorting = CardSort.parse(p)
         options = search_options(p)
-        x_sql, x_args = self.store.catalog.saved_cards_query(library['path'], *filters, **options)
-        local_sql, local_args = self.groups.cards_query(library['id'], *filters, archive_order=True, **options)
+        x_sql, x_args = self.store.catalog.saved_cards_query(library['path'], *filters, library=library['id'], sorting=sorting, **options)
+        local_sql, local_args = self.groups.cards_query(library['id'], *filters, archive_order=True, sorting=sorting, **options)
         # Page over grouped identities so only visible cards need media details.
         cte = f"""WITH x_cards AS ({x_sql}), local_cards AS ({local_sql}), cards AS (
-            SELECT 'x' type,tweet_id identifier,'' card_type,added,newest tie_breaker,ignored FROM x_cards
+            SELECT 'x' type,tweet_id identifier,'' card_type,added,newest tie_breaker,ignored,metric FROM x_cards
             UNION ALL
-            SELECT 'local',identifier,card_type,added,identifier,0 FROM local_cards
+            SELECT 'local',identifier,card_type,added,identifier,0,metric FROM local_cards
         ) """
         args = [*x_args,*local_args]
         with self.store.lock:
             total = self.store.db.execute(cte + 'SELECT COUNT(*) FROM cards', args).fetchone()[0]
             if offset >= total:
                 offset = max(0,(total-1)//limit)*limit
-            cards = self.store.db.execute(cte + '''SELECT * FROM cards
-                ORDER BY added DESC,type DESC,tie_breaker DESC,card_type DESC LIMIT ? OFFSET ?''',
+            order = sorting.order('type DESC,tie_breaker DESC,card_type DESC')
+            cards = self.store.db.execute(cte + f'SELECT * FROM cards ORDER BY {order} LIMIT ? OFFSET ?',
                 [*args,limit,offset]).fetchall()
             x_groups = [{'tweet_id':card['identifier'],'ignored':card['ignored']}
                         for card in cards if card['type'] == 'x']
             tasks = self.store.catalog.describe_tasks(x_groups, library['path'], saved_only=True)
             self.redact_task_errors(tasks)
             tasks = {task['id']:task for task in tasks}
-            items = [dict(type='x',task=tasks[card['identifier']]) if card['type'] == 'x' else
-                     dict(type='local',entry=self.groups.describe_card(library['id'],card)) for card in cards]
+            items = [dict(type='x',task=sorting.annotate(tasks[card['identifier']],card)) if card['type'] == 'x' else
+                     dict(type='local',entry=sorting.annotate(self.groups.describe_card(library['id'],card),card)) for card in cards]
         return dict(items=items,total=total,offset=offset)
 
     def redact_task_errors(self, tasks):

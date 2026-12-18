@@ -1,4 +1,4 @@
-import { createComicReader } from './comic-reader.js';
+import { createComicReader, readHistory } from './comic-reader.js';
 import { createVideoFeed } from './video-feed.js';
 import { releaseVideo } from './feed-buffer.js';
 
@@ -6,6 +6,68 @@ const $ = id => document.getElementById(id);
 const gate=$('gate'), gallery=$('gallery'), library=$('library'), grid=$('grid'), viewer=$('viewer');
 const message=text=>{ $('notice').textContent=text; };
 let offset=0, nextOffset=null, pageHistory=[], revision=0, retryLoad=null;
+const sortNames={added:'入库时间',modified:'文件修改时间',name:'文件名称',size:'文件大小',
+  duration:'视频时长',count:'媒体数量',rating:'媒体评分',pages:'漫画页数',read:'最近阅读'};
+let profile = '';
+const readingScope=()=>profile + '.' + library.value;
+const sortPreference=()=> 'stashrat.lan.sort.'+readingScope();
+let sorting;
+const panel=$('sort-panel');
+function sortFields(){
+  const kind=$('kind').value;
+  const fields=['added','modified','name','size'];
+  if(kind==='all'||kind==='video')fields.push('duration','count','rating');
+  if(kind==='image')fields.push('count');
+  if(kind==='all'||kind==='comic')fields.push('pages','read');
+  return fields;
+}
+function updateSort(){
+  $('sort-open').textContent=(sorting.direction==='asc'?'↑ ':'↓ ')+sortNames[sorting.sort];
+}
+function restoreSort(){
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(sortPreference()));}catch{}
+  sorting=saved&&sortFields().includes(saved.sort)&&['asc','desc'].includes(saved.direction)
+    ?saved:{sort:'added',direction:'desc'};
+  updateSort();
+}
+function sortButton(text,active,change){
+  const button=document.createElement('button');
+  button.type='button'; button.className='quiet';
+  button.textContent=text; button.setAttribute('aria-pressed',String(active));
+  button.onclick=()=>{
+    sorting=change;
+    try{localStorage.setItem(sortPreference(),JSON.stringify(sorting));}catch{}
+    updateSort();panel.close();resetPagination();void load();
+  };
+  return button;
+}
+$('sort-open').onclick=()=>{
+  $('sort-fields').replaceChildren(...sortFields().map(sort=>sortButton(sortNames[sort],sorting.sort===sort,
+    {sort,direction:sort===sorting.sort?sorting.direction:sort==='name'?'asc':'desc'})));
+  $('sort-direction').replaceChildren(...['asc','desc'].map(direction=>
+    sortButton(direction==='asc'?'↑ 升序':'↓ 降序',direction===sorting.direction,{...sorting,direction})));
+  panel.showModal();
+};
+$('sort-close').onclick=()=>panel.close();
+panel.onclick=e=>{if(e.target===panel&&e.clientY<panel.getBoundingClientRect().top)panel.close();};
+function metricText(info){
+  if(info?.value==null)return '';
+  const {field,value}=info;
+  if(field==='size'){
+    const units=['B','KB','MB','GB','TB'];
+    const unit=Math.min(units.length-1,Math.max(0,Math.floor(Math.log2(value)/10)));
+    return Number((value/1024**unit).toFixed(1))+' '+units[unit];
+  }
+  if(field==='read'||field==='modified')return (field==='read'?'读于 ':'修改于 ')+
+    new Date(value*1000).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'});
+  if(field==='duration'){
+    const seconds=Math.round(value);
+    return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+      .slice(seconds>=3600?0:1).map(n=>String(n).padStart(2,'0')).join(':');
+  }
+  return value+({pages:' 页',rating:' 分',count:' 项媒体'}[field]||'');
+}
 let folderRequest;
 function resetFolder(){
   folderRequest?.abort();
@@ -55,12 +117,14 @@ const LOGOUT_TIMEOUT_MS=5000, RECONNECT_TIMEOUT_MS=8000;
 const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
   sessionGeneration++;
+  if(panel.open)panel.close();
   resetFolder();
   cancelReconnect();
   renderedQuery=undefined;
   listRequest?.abort();
   videoFeed.lock();
   reader.lock();
+  profile='';
   for(const id of ['title','viewer-title','page']){
     $(id).textContent='';
   }
@@ -172,7 +236,7 @@ function messageCard(card){
     }
   }
   const source=document.createElement('small'); source.className='message-source';
-  source.textContent=sourceLabel(card);
+  source.textContent=[metricText(card.sort_info),sourceLabel(card)].filter(Boolean).join(' · ');
   if(source.textContent)copy.append(source);
   paper.append(preview,copy); return paper;
 }
@@ -183,12 +247,16 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
   listRequest=controller;
   retryLoad=()=>load(scrollToResults, target, history);
   const params=new URLSearchParams({library:library.value,kind:$('kind').value,q:$('search').value,view:'cards'});
+  params.set('sort',sorting.sort);
+  params.set('direction',sorting.direction);
+  const headers=sorting.sort==='read'?{'X-StashRat-Read':JSON.stringify(readHistory(readingScope()))}:{};
   if($('folder').value){
     params.set('folder',$('folder').value);
     params.set('recursive',$('recursive').checked?'1':'0');
   }
   const query=params.toString();
   if(query!==renderedQuery){
+    target=0;history=[];
     grid.replaceChildren();
     $('pages').hidden=true;
     renderedQuery=undefined;
@@ -203,7 +271,7 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     let cursor=target, data, following, cards;
     do{
       params.set('offset',String(cursor));
-      const r=await request('/api/items?'+params,{signal:controller.signal});
+      const r=await request('/api/items?'+params,{signal:controller.signal,headers});
       if(requestId!==revision)return;
       if(!r.ok){
         if(r.status===403||r.status===404){
@@ -228,7 +296,8 @@ async function load(scrollToResults=false, target=offset, history=pageHistory){
     $('prev').disabled=!pageHistory.length;
     $('next').disabled=nextOffset===null;
     $('page').textContent='第 '+(pageHistory.length+1)+' 页';
-    message(cards.length?'':'没有可查看的媒体。');
+    message(cards.length?'':$('search').value||$('folder').value||$('kind').value!=='all'
+      ?'没有匹配的媒体，请更换关键词或清除筛选。':'没有可查看的媒体。');
     if(scrollToResults)gallery.scrollIntoView({block:'start'});
   }catch(e){if(requestId!==revision)return;message(formatError(e));$('retry-list').hidden=false;}
   finally{
@@ -248,6 +317,7 @@ async function begin(session=sessionGeneration){
   }
   if(access.ok){
     const {permission}=await access.json();
+    if(session===sessionGeneration)profile=access.headers.get('X-StashRat-Profile')||'session-'+session;
     if(session!==sessionGeneration)return;
     if(permission==='guest'){
       message('');
@@ -297,8 +367,8 @@ $('logout').onclick=async()=>{
   finally{clearTimeout(timeout);button.disabled=false;}
 };
 $('filters').onsubmit=e=>{e.preventDefault();resetPagination();void load();};
-library.onchange=()=>{resetFolder();updateLibraryTitle();resetPagination();void load();};
-$('kind').onchange=()=>{resetPagination();void load();};
+library.onchange=()=>{restoreSort();resetFolder();updateLibraryTitle();resetPagination();void load();};
+$('kind').onchange=()=>{restoreSort();resetPagination();void load();};
 $('prev').onclick=()=>{if(pageHistory.length)void load(true,pageHistory.at(-1),pageHistory.slice(0,-1));};
 $('next').onclick=()=>{if(nextOffset!==null)void load(true,nextOffset,[...pageHistory,offset]);};
 $('retry-list').onclick=()=>retryLoad?.();
@@ -307,7 +377,10 @@ viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
 const overview=$('overview');
 let signedIn=false;
-const reader=createComicReader({$,request,formatError});
+const reader=createComicReader({$,request,formatError,library:readingScope});
+$('comic').addEventListener('close',()=>{
+  if(signedIn&&!gallery.hidden&&sorting?.sort==='read'){resetPagination();void load();}
+});
 const videoFeed=createVideoFeed({$,request,formatError,message,sourceLabel});
 
 const countFormat=new Intl.NumberFormat('zh-CN');
@@ -330,6 +403,7 @@ function openLibrary(id){
   resetFolder();
   library.value=id;
   $('kind').value='all';
+  restoreSort();
   $('search').value='';
   resetPagination();
   updateLibraryTitle();

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address, ip_network
 from io import BytesIO
 from pathlib import Path
+from ..library_sort import CardSort
 import hashlib
 import hmac
 import json
@@ -141,6 +142,7 @@ class ShareCard:
     author: str
     body: str
     media: tuple[MediaAccess, ...]
+    sort_info: dict | None = None
 
     @property
     def public_id(self):
@@ -152,6 +154,7 @@ class ShareCatalog:
     def __init__(self, store, libraries, collection, comic_covers=None, preview_cache=None, cancel=None,
                  library_assets=None):
         self.store, self.manager, self.collection = store, libraries, collection
+        self.remember_reading = lambda: True
         self.comic_covers = comic_covers
         self.library_assets = library_assets
         self.preview_cache = preview_cache
@@ -162,7 +165,7 @@ class ShareCatalog:
     def libraries(self):
         with self.manager.lock:
             return [{'id':lib['id'], 'name':lib['name'], 'root':lib['path'],
-                     'emoji':lib.get('emoji'), 'cover':lib.get('cover')} for lib in self.manager.items]
+                     'emoji':lib.get('emoji'), 'cover':lib.get('cover'), 'comic':lib.get('scan_mode') == 'comic'} for lib in self.manager.items]
 
     def library_cover(self, library, root):
         if self.library_assets is None or not self.thumbnail_slots.acquire(blocking=False):
@@ -238,7 +241,7 @@ class ShareCatalog:
             raise ValueError('Invalid folder')
         return str(Path(root) / value)
 
-    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False, cards=False, folder='', recursive=True):
+    def _candidate_page(self, library, kind, query, offset, root, *, shuffle=False, cards=False, folder='', recursive=True, sorting=CardSort(), history=None):
         if self.manager.get(library)['path'] != root:
             raise ValueError('Library was moved')
         self.store.catalog.ensure_ready()
@@ -246,7 +249,7 @@ class ShareCatalog:
         return self.store.resources.page([root], kind=kind, query=query, offset=offset,
                                          limit=FEED_CANDIDATES_PER_LIBRARY if shuffle else PAGE_SIZE, libraries={library:root},
                                          share_titles_only=True, share_random=shuffle, share_cards=cards,
-                                         share_folder=folder, recursive=recursive)
+                                         share_folder=folder, recursive=recursive, sorting=sorting, history=history)
 
     def _playable_entry(self, library, entry, root):
         for loc in entry['locations']:
@@ -271,25 +274,27 @@ class ShareCatalog:
     def browse_page(self, library, kind, query, offset, root):
         return self._browse(library, kind, query, offset, root)
 
-    def browse_cards(self, library, kind, query, offset, root, *, folder='', recursive=True):
+    def browse_cards(self, library, kind, query, offset, root, *, folder='', recursive=True, sorting=CardSort(), history=None):
         return self._browse(library, kind, query, offset, root, cards=True,
-                            folder=self.folder_filter(root, folder), recursive=recursive)
+                            folder=self.folder_filter(root, folder), recursive=recursive, sorting=sorting,
+                            history=history if self.remember_reading() else None)
 
     def _playable_card(self, library, entry, root):
         media = tuple(item for resource in entry['media']
                       if (item := self._playable_entry(library, resource, root)) is not None)
         if media:
             return ShareCard(entry['key'], entry['source'], entry['author'][:220],
-                             entry['body'][:CARD_BODY_LIMIT], media)
+                             entry['body'][:CARD_BODY_LIMIT], media, entry.get('sort_info'))
         return None
 
-    def _browse(self, library, kind, query, offset, root, *, cards=False, folder='', recursive=True):
+    def _browse(self, library, kind, query, offset, root, *, cards=False, folder='', recursive=True, sorting=CardSort(), history=None):
         project = self._playable_card if cards else self._playable_entry
         # Fill from readable entries, not from raw database rows. Bound the work
         # for one request; an empty continuation is not the end of the library.
         available = []
         for _ in range(MAX_BROWSE_BATCHES):
-            page = self._candidate_page(library, kind, query, offset, root, cards=cards, folder=folder, recursive=recursive)
+            page = self._candidate_page(library, kind, query, offset, root, cards=cards, folder=folder, recursive=recursive,
+                                        sorting=sorting, history=history)
             entries = page['resources']
             if offset >= page['total'] or not entries:
                 return available, None
@@ -959,6 +964,16 @@ class ShareServer(ThreadingHTTPServer):
             account = entry[3]
             return entry[2], account.permission
 
+    def viewer(self, token, peer):
+        with self.lock:
+            entry = self._session(token,peer)
+            if not entry:
+                return None
+            account = entry[3]
+            if account.permission == 'guest':
+                return 'guest:' + hashlib.sha256(token.encode()).hexdigest()
+            return 'lan:' + hashlib.sha256(account.username.encode() + account.verifier[0]).hexdigest()
+
     def rating_permission(self, token, peer):
         return self.authorization(token, peer)[1]
 
@@ -1133,7 +1148,11 @@ class ShareHandler(BaseHTTPRequestHandler):
         if grants is None:
             return self.reply(401)
         if parts.path == RATING_SESSION_ROUTE:
-            return self.json_reply(200, {'permission':permission})
+            viewer = self.server.viewer(self._token(), self.client_address[0])
+            if viewer is None:
+                return self.reply(401)
+            return self.reply(200,json.dumps({'permission':permission}).encode(),
+                              extra={'X-StashRat-Profile':viewer})
         if permission == 'guest' and parts.path != '/api/random-videos' and not (media and not media.group(2)):
             return self.reply(403)
         catalog = self.server.catalog
@@ -1145,6 +1164,8 @@ class ShareHandler(BaseHTTPRequestHandler):
                 for card in libs:
                     lib = active[card['id']]
                     root = lib.get('root')
+                    if lib.get('comic'):
+                        card['comic'] = True
                     if lib.get('emoji'):
                         card['emoji'] = lib['emoji']
                     cover = lib.get('cover')
@@ -1285,6 +1306,16 @@ class ShareHandler(BaseHTTPRequestHandler):
                     options = {}
                     if params.get('folder'):
                         options = dict(folder=params['folder'][0], recursive=params.get('recursive') != ['0'])
+                    if 'sort' in params or 'direction' in params:
+                        sorting = CardSort(params.get('sort',['added'])[0],params.get('direction',['desc'])[0])
+                        options['sorting'] = sorting
+                        if sorting.field == 'read':
+                            history = json.loads(self.headers.get('X-StashRat-Read','{}'))
+                            if not isinstance(history,dict) or len(history)>1000 or not all(
+                                re.fullmatch('[0-9a-f]{32}',key) and type(value) is int and 0 < value < 10**11
+                                for key,value in history.items()):
+                                raise ValueError
+                            options['history'] = history
                     cards, next_offset = catalog.browse_cards(library, kind, q, offset, root, **options)
                     if not self.session_active(grants):
                         return self.reply(401)
@@ -1294,6 +1325,8 @@ class ShareHandler(BaseHTTPRequestHandler):
                         if media:
                             result.append({'id':card.public_id,'source':card.source,'author':card.author,
                                            'body':card.body,'media':media})
+                            if getattr(card,'sort_info',None):
+                                result[-1]['sort_info'] = card.sort_info
                     return self._session_json(grants, {'cards':result,'offset':offset,'limit':PAGE_SIZE,
                                                  'next_offset':next_offset})
                 if hasattr(catalog, 'browse_page'):
@@ -1303,7 +1336,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                     entries, total, offset = catalog.page(library, kind, q, offset, root)
                     pagination = {'next_offset':offset+PAGE_SIZE if offset+PAGE_SIZE < total else None,
                                   'total':total}
-            except (ValueError,OSError):
+            except (ValueError,OSError,RecursionError):
                 return self.reply(404)
             result = self.grant_items(grants,((library,item) for item in entries))
             return self._session_json(grants, {'items':result,'offset':offset,'limit':PAGE_SIZE,**pagination})
@@ -1398,8 +1431,11 @@ class ShareHandler(BaseHTTPRequestHandler):
             if not pages or not self.session_active(grants) or not self.grant_visible(*grant, root):
                 return self.reply(404)
             if target is None:
-                return self.json_reply(200,{'id':grant[1].public_id,'title':grant[1].title,
-                       'pages':[{'url':f'/comic/{ticket}/{i}'} for i in range(len(pages))]})
+                manifest = {'id':grant[1].public_id,'title':grant[1].title,
+                            'pages':[{'url':f'/comic/{ticket}/{i}'} for i in range(len(pages))]}
+                if hasattr(catalog,'remember_reading') and not catalog.remember_reading():
+                    manifest['remember'] = False
+                return self.json_reply(200,manifest)
             if target == 'cover':
                 page = 'cover'
             elif int(target) >= len(pages):

@@ -25,4 +25,12 @@
 .directory-actions:popover-open {
   position-area: none; margin: 0; max-width: 90vw; max-height: 50vh; overflow: auto;
 }
+.library-sort { margin-inline-start: auto; }
+.directory-controls label + .library-sort { margin-inline-start: 0; }
+.library-sort-menu:popover-open {
+  position-area: bottom span-left; position-try-fallbacks: flip-block;
+  min-width: 11rem; max-height: 50vh; overflow: auto; overscroll-behavior: contain;
+}
+.directory-filter .library-sort-menu button { display: flex; justify-content: space-between; gap: var(--space-4); }
+.library-sort-menu hr { border-color: var(--border); margin-block: var(--space-2); }
 .directory-actions select { display: block; max-width: min(50vw, 32rem); padding: var(--space-2); }

@@ -24,6 +24,8 @@ from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
 from .services.local_library import LocalLibraryService
 from .library_search import search_options
+from .library_sort import CardSort
+from .sort_index import SortIndexer
 from .services.playback import PlaybackService
 from .services.lan_share import LanShare, ShareCatalog
 from .services.random_feed import RandomFeed
@@ -80,8 +82,10 @@ class DesktopService:
                 password_path=self._data / 'lan-share-password.json',
                 access_log_path=self._data / 'lan-access.log',
             )
+            self._lan_share.catalog.remember_reading = lambda: self._settings["comic_remember_progress"]
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
+            self._sort_index = SortIndexer(self._store)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,
                                          self._groups)
             self._downloads = DownloadService(self._store, self._settings_service, self._library_service, self._runtime)
@@ -122,6 +126,7 @@ class DesktopService:
         return {
             'bootstrap': self._queries.bootstrap,
             'snapshot': self._queries.snapshot,
+            'library_set_sort': self._queries.library_set_sort,
             'library_directories': self._queries.library_directories,
             'library_cards': self._queries.library_cards,
             'filters': self._tools.filters, 'filters_clear': self._tools.clear_filters,
@@ -457,7 +462,7 @@ class DesktopService:
     def _local_page(self, p):
         library = self._libraries.get(p['library_id'])
         return self._groups.page(library['id'],p.get('query',''),p.get('tags',[]),
-                                 p.get('untagged',False),p.get('offset',0),p.get('limit',40),**search_options(p))
+                                 p.get('untagged',False),p.get('offset',0),p.get('limit',40),sorting=CardSort.parse(p),**search_options(p))
 
     def _change_local_group(self, p):
         library = self._libraries.get(p['library_id'])
@@ -540,6 +545,7 @@ class DesktopService:
         if not self._runtime.close(): return False
         if not self._telegram.close(): return False
         if not self._duplicates.close(): return False
+        if not self._sort_index.close(): return False
         self._closed = True
         if self._random_player and not self._random_player.closed:
             self._random_player.close()

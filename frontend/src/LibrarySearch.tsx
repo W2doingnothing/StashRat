@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Folder, X } from "lucide-react";
 import { call } from "./api";
 import "./library-search.css";
+import { initialOrder, LibrarySort, type Sorting } from "./LibrarySort";
 
-export type LibraryFilter = { search_field: "all" | "name" | "path" | "body"; folder: string; recursive: boolean };
-export const defaultLibraryFilter: LibraryFilter = { search_field: "all", folder: "", recursive: true };
+export type LibraryFilter = Sorting & { search_field: "all" | "name" | "path" | "body"; folder: string; recursive: boolean };
+export const defaultLibraryFilter: LibraryFilter = { ...initialOrder, search_field: "all", folder: "", recursive: true };
 type Directory = { path: string; count: number; direct: number };
 const key = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "").toLowerCase();
 export function matchesLocation(path: string, root: string, filter: LibraryFilter, query: string) {
@@ -22,7 +23,8 @@ export const directoryName = (path: string, root = "") => {
   return file.slice(0, file.lastIndexOf("/")) || "/";
 };
 
-export function DirectoryFilter({ library, mixed, revision, filter, change }: {
+export function DirectoryFilter({ library, mixed, revision, filter, change, comic, sort }: {
+  comic: boolean; sort: (next: Sorting) => void;
   library: string; mixed: boolean; revision: number; filter: LibraryFilter;
   change: (filter: LibraryFilter) => void;
 }) {
@@ -97,6 +99,7 @@ export function DirectoryFilter({ library, mixed, revision, filter, change }: {
       </nav>}
       {(folder || open) && <label><input type="checkbox" checked={recursive}
         onChange={event => change({ ...filter, recursive: event.target.checked })}/>包含子目录</label>}
+      <LibrarySort comic={comic} current={filter} change={sort}/>
     </div>
     {open && <div className="directory-panel">
       <input type="search" aria-label="查找目录" placeholder="查找目录…" value={term} onChange={e => setTerm(e.target.value)}/>
