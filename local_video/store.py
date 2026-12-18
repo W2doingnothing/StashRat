@@ -76,6 +76,8 @@ class Store:
         self.duplicate_links = DuplicateLinks(self.db,self.lock)
         from .video_ratings import VideoRatings
         self.video_ratings = VideoRatings(self,None)
+        from .watch_history import WatchHistory
+        self.watch = WatchHistory(self)
 
     def _backup_before_catalog(self, path):
         """Snapshot a populated legacy DB before any schema additions.
