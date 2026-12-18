@@ -73,6 +73,7 @@ export default function RandomFeed() {
     let deadline: number | undefined;
     const warmed = new Map<string, HTMLVideoElement>();
     let warmRevision = 0;
+    let cancelPrime: (() => void) | undefined;
 
     function clearDeadline() {
       window.clearTimeout(deadline);
@@ -103,8 +104,13 @@ export default function RandomFeed() {
       video.load();
     }
 
-    function clearWarm() {
+    function interruptWarm() {
       ++warmRevision;
+      cancelPrime?.();
+    }
+
+    function clearWarm() {
+      interruptWarm();
       for (const [key, video] of warmed) {
         detachWarm(video);
         release(key);
@@ -112,10 +118,32 @@ export default function RandomFeed() {
       warmed.clear();
     }
 
+    // WebView2 can suspend a detached video after metadata, even with preload=auto.
+    // Only the nearest clip may start decoding. It has no viewing tracker yet.
+    function primeNext(video: HTMLVideoElement) {
+      return new Promise<void>(resolve => {
+        function finish() {
+          if (cancelPrime !== finish) return;
+          cancelPrime = undefined;
+          video.removeEventListener("canplay", finish);
+          video.removeEventListener("error", finish);
+          window.clearTimeout(timeout);
+          video.pause();
+          resolve();
+        }
+        const timeout = window.setTimeout(finish, LOAD_LIMIT_MS);
+        cancelPrime = finish;
+        video.addEventListener("canplay", finish);
+        video.addEventListener("error", finish);
+        void video.play().catch(finish);
+      });
+    }
+
     function refreshWarm(item: Entry, id: number) {
       if (document.hidden || item.privacy || !isCurrent(id)) return;
-      const generation = ++warmRevision;
-      void call<WarmTicket[] | null>("random_feed_preload", { revision: item.revision }).then((batch) => {
+      interruptWarm();
+      const generation = warmRevision;
+      void call<WarmTicket[] | null>("random_feed_preload", { revision: item.revision }).then(async (batch) => {
         if (!isCurrent(id) || generation !== warmRevision || !Array.isArray(batch)) return;
         const keep = new Set<string>();
         for (const candidate of batch.slice(0, LOOKAHEAD_LIMIT)) {
@@ -132,6 +160,10 @@ export default function RandomFeed() {
               warmed.set(candidate.token, video);
             }
             keep.add(candidate.token);
+            if (keep.size === 1 && !video.error && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+              await primeNext(video);
+              if (!isCurrent(id) || generation !== warmRevision) return;
+            }
           } catch {
             release(candidate.token);
           }
@@ -251,6 +283,7 @@ export default function RandomFeed() {
       setRatingError("");
       setConfirmTrash(false);
       const id = ++revision;
+      interruptWarm();
       stop();
       setView({ state: "loading" });
       // Advance the native queue in input order without waiting for video tickets or decoding.
@@ -293,8 +326,8 @@ export default function RandomFeed() {
       setConfirmTrash(false);
       // Invalidate callbacks and release the decoder before attempting a Windows file move.
       const id = score === 0 ? ++revision : revision;
-      clearWarm();
       if (score === 0) {
+        clearWarm();
         lastApplied = id;
         stop();
         setView({ state: "loading", entry: item });

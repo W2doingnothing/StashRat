@@ -135,8 +135,8 @@ class RandomFeedBridge:
         if action == 'video_view':
             return bool(self._token and request['token'] == self._token and self._feed.observe(request['watched']))
         if action == 'random_feed_rate':
-            self._clear_warm()
             if request['score']==0:
+                self._clear_warm()
                 self._revoke()
             return self._feed.rate(request['revision'],request['score'])
         if action == 'random_feed_restore':

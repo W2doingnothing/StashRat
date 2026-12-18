@@ -9,6 +9,7 @@ const files = process.env.STASHRAT_TEST_WEB_ROOT
   ? pathToFileURL(process.env.STASHRAT_TEST_WEB_ROOT + sep)
   : new URL("../../local_video/web/", import.meta.url);
 let clip;
+let firstPreload;
 const fetched = [];
 const server = createServer((request, response) => {
   const name = new URL(request.url, "http://127.0.0.1").pathname.slice(1);
@@ -19,6 +20,10 @@ const server = createServer((request, response) => {
   if (name === "fixture.webm" || name === "broken.webm" || /^warm-[0-6]\.webm$/.test(name)) {
     fetched.push(name);
     response.setHeader("Content-Type", "video/webm");
+    if (name === "warm-1.webm" && firstPreload) {
+      firstPreload.then(() => response.end(clip));
+      return;
+    }
     return response.end(name !== "broken.webm" ? clip : "invalid video");
   }
   if (!/^(|theme-boot\.js|assets\/[\w-]+\.(js|css))$/.test(name)) {
@@ -240,13 +245,33 @@ try {
   await page.getByRole("button", {name:"撤销",exact:true}).click();
   await page.waitForFunction(() => window.feedCalls.some(call=>call.action === "random_feed_restore"));
   assert.equal(await page.getByRole("group", {name:"视频评分"}).count(), 0);
+  // Hold the nearest clip before its first frame. Later metadata reads must
+  // not compete for bandwidth while this one is still buffering.
+  let unblock;
+  firstPreload = new Promise(resolve => { unblock = resolve; });
+  const nextRequest = page.waitForRequest("**/warm-1.webm");
   await page.goto(origin + "/?desktop=1&view=random-feed&warm=1");
+  await page.waitForFunction(() => {
+    const video = document.querySelector(".random-feed-stage video");
+    return video && (!video.paused || document.querySelector(".random-feed-overlay button"));
+  });
+  const manual = page.getByRole("button", {name:"播放视频",exact:true});
+  if (await manual.isVisible()) await manual.click();
   await playing();
+  await nextRequest;
+  const sources = await page.evaluate(() => window.warmedVideoElements.filter(video => video.src).length);
+  unblock();
+  assert.equal(sources, 1, "only the next clip loads until its first frame is ready");
   await page.waitForFunction(() => {
     const warmed = window.warmedVideoElements;
     return warmed.length === 4 && warmed[0].readyState >= 3;
   });
   assert.equal(await page.evaluate(() => window.warmedVideoElements.filter(v=>v.preload==="auto").length),1);
+  assert.ok((await calls("video_view")).every(call=>call.payload.token==="warm-0"), "preloading never counts as viewing");
+  await page.keyboard.press("4");
+  await page.waitForFunction(() => window.feedCalls.some(call => call.action === "random_feed_rate"));
+  assert.ok(await page.evaluate(() => window.warmedVideoElements[0].readyState >= 3),
+    "positive ratings keep the already buffered next clip");
   const rail = page.locator(".random-feed-rating");
   const [zero,one] = await rail.locator(":scope > button").all();
   const railBounds = await rail.boundingBox();
