@@ -329,6 +329,12 @@ class ShareCatalog:
 
     def grant_visible(self, library, access, root):
         try:
+            job,entry,_ = access.identity
+            if library in getattr(self.store,'offline_libraries',()):
+                return False
+            key = ('local',entry) if entry else ('x',job)
+            if key in getattr(self.store,'unavailable_media',()):
+                return False
             return (self.manager.get(library)['path'] == root
                     and not self.store.resources.share_hidden(
                         root, content_id=access.content_id, local_entry=access.identity[1]))
@@ -798,6 +804,8 @@ class LanShare:
         server.stopping.set()
         server.shutdown()
         server.server_close()
+        if server.feed_worker:
+            server.feed_worker.join()
 
     def stop(self, _=None):
         server, self.server = self.server, None
@@ -1206,8 +1214,9 @@ class ShareHandler(BaseHTTPRequestHandler):
             viewer = self.server.viewer(self._token(), self.client_address[0])
             if viewer is None:
                 return self.reply(401)
+            revision = getattr(getattr(self.server.catalog,'store',None),'files_revision',0)
             return self.reply(200,json.dumps({'permission':permission}).encode(),
-                              extra={'X-StashRat-Profile':viewer})
+                              extra={'X-StashRat-Profile':viewer,'X-StashRat-Files':str(revision)})
         if permission == 'guest' and parts.path != '/api/random-videos' and not (media and not media.group(2)):
             return self.reply(403)
         catalog = self.server.catalog

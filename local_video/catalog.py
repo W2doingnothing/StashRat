@@ -320,6 +320,8 @@ class Catalog:
             args.append(str(Path(output).resolve()))
         if saved_only:
             scope += " AND state='completed'"
+            if archive_order:
+                scope += " AND id NOT IN (SELECT identifier FROM unavailable_media WHERE source='x')"
         # Discovery and relocation can update completed jobs. Use the saved date
         # when it was recorded and fall back to the job date for legacy rows.
         added = ''' ,MAX(COALESCE((SELECT r.added_at FROM resource_entries r WHERE r.platform='x'

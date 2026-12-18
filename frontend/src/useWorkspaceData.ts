@@ -295,7 +295,7 @@ export function useWorkspaceData(notify: (text: string) => void) {
               ["changed", "finished", "resync"].includes(e.type),
           )
         ) {
-          if (mixedCollection) setLocalRevision((value) => value + 1);
+          if (mixedCollection || events.some(e => e.scope === "files")) setLocalRevision((value) => value + 1);
           void refresh();
         }
       } catch (e) {

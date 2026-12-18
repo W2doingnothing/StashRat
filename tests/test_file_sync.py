@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-2.0-only
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+
+from local_video.desktop_service import DesktopService
+from local_video.local_import_files import fingerprint
+from local_video.services.random_feed import RandomFeed
+
+
+class FileSyncTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name).resolve()
+        self.root = base/'Test library'
+        self.root.mkdir()
+        self.service = DesktopService(base/'data',base/'home')
+        self.addCleanup(self.service._close)
+        self.sync = self.service._file_sync
+        self.library = self.service._libraries.add('test',self.root)['id']
+        self.collection = self.service._local.collection
+        self.path = self.root/'original.mp4'
+        self.path.write_bytes(b'test-content')
+        self.entry = self.collection.add(dict(kind='video',title='test',bytes=self.path.stat().st_size,
+            extension='mp4',pages=[]),fingerprint(self.path,'video',[]),self.path,self.root,self.library,True,True)
+        self.collection.set_tags(self.entry,['tag'])
+        self.sync.check()
+
+    def test_external_rename_delete_restore_and_same_size_replacement(self):
+        feed = RandomFeed(self.service._store,self.service._libraries,[self.library])
+        current = feed.step('current')
+        feed.play(current['revision'],lambda _: {})
+        feed.observe(False)
+        feed.observe(True)
+        dest = self.root/'sub'/'new.mp4'
+        dest.parent.mkdir()
+        self.path.rename(dest)
+        self.sync.check({self.path,dest})
+        self.assertEqual(Path(self.collection.get_location(self.entry)['path']),dest)
+        self.assertTrue(self.service._store.watch.snapshot('desktop',feed._scope)[0][feed._keys[0]][1])
+        dest.unlink()
+        self.sync.check({dest})
+        self.assertIsNone(feed.step('next'))
+        self.assertIn('missing',[r['state'] for r in self.sync.status()['items']])
+        self.assertEqual(self.service.call('library_cards',dict(library_id=self.library))['data']['total'],0)
+        dest.write_bytes(b'fake-content')
+        self.sync.check({dest})
+        self.assertIsNone(self.collection.get_location(self.entry))
+        self.assertIn('changed',[r['state'] for r in self.sync.status()['items']])
+        dest.write_bytes(b'test-content')
+        self.sync.check({dest})
+        self.assertIsNotNone(self.collection.get_location(self.entry))
+        self.assertEqual(self.service.call('library_cards',dict(library_id=self.library))['data']['total'],1)
+        self.assertEqual(self.service._local.page(dict(library_id=self.library))['items'][0]['tags'],['tag'])
+
+    def test_startup_rename_offline_and_reconnect(self):
+        dest = self.root/'renamed.mp4'
+        self.path.rename(dest)
+        self.sync.check()
+        self.assertEqual(Path(self.collection.get_location(self.entry)['path']),dest)
+        offline = self.root.with_name('offline')
+        self.root.rename(offline)
+        self.sync.check()
+        self.assertIn(self.library,self.service._store.offline_libraries)
+        self.assertNotIn('missing',[r['state'] for r in self.sync.status()['items']])
+        self.root.mkdir()
+        self.sync.check()
+        self.assertIn('root_changed',[r['state'] for r in self.sync.status()['items']])
+        self.root.rmdir()
+        offline.rename(self.root)
+        self.sync.check()
+        self.assertNotIn(self.library,self.service._store.offline_libraries)
+        self.assertIsNotNone(self.collection.get_location(self.entry))
+
+    def test_only_a_still_missing_scanned_record_can_be_removed(self):
+        location = self.collection.location_rows(self.entry)[0]['id']
+        args = dict(id=self.entry,location_id=location,library_id=self.library)
+        self.path.unlink()
+        self.sync.check({self.path})
+        self.path.write_bytes(b'test-content')
+        self.assertFalse(self.service.call('file_forget',args)['ok'])
+        self.assertTrue(self.path.exists())
+        self.path.unlink()
+        self.assertTrue(self.service.call('file_forget',args)['ok'])
+        self.assertTrue(self.collection.excluded(self.library,self.entry))
+
+    def test_moved_download_keeps_completion_and_verified_content(self):
+        from local_video.discovery import Video
+        src = self.root/'clip.mp4'
+        src.write_bytes(b'x-video')
+        store = self.service._store
+        job = store.enqueue(Video('567','1','test','https://video.twimg.com/test.mp4',
+                                  'https://x.com/test/status/567'),str(self.root),'best')
+        store.set_state(job,'completed',bytes=7,sha256=fingerprint(src,'video',[]))
+        with store.lock,store.db:
+            store.db.execute('UPDATE jobs SET local_path=? WHERE id=?',(str(src),job))
+        self.sync.check()
+        target = self.root/'another.mp4'
+        src.rename(target)
+        self.sync.check({src,target})
+        row = store.get_many([job])[0]
+        self.assertEqual(row['state'],'completed')
+        self.assertEqual(Path(row['local_path']),target)
+        target.write_bytes(b'changed')
+        self.sync.check({target})
+        self.assertIn(('x',job),store.unavailable_media)
+
+    def test_move_outside_library_stays_missing(self):
+        dest = self.root.parent/'private.mp4'
+        self.path.rename(dest)
+        self.sync.check({self.path,dest})
+        self.assertIsNone(self.collection.get_location(self.entry))
+        self.assertTrue(dest.exists())
+
+    @unittest.skipUnless(os.name=='nt','Windows directory notifications')
+    def test_real_notifications_and_shutdown(self):
+        self.sync.worker.start()
+        def until(check):
+            end = time.monotonic()+8
+            while time.monotonic()<end:
+                if check():
+                    return
+                time.sleep(.05)
+            self.fail('notification timeout')
+        until(lambda: self.root in self.sync.watchers and self.sync.watchers[self.root].ready.is_set())
+        dest = self.root/'live.mp4'
+        self.path.rename(dest)
+        until(lambda: Path(self.collection.location_rows(self.entry)[0]['path'])==dest)
+        dest.unlink()
+        until(lambda: ('local',self.entry) in self.service._store.unavailable_media)
+        self.assertTrue(self.sync.close())
+        for watcher in self.sync.watchers.values():
+            watcher.join(timeout=2)
+            self.assertFalse(watcher.is_alive())

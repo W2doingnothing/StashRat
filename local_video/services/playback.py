@@ -255,6 +255,8 @@ class PlaybackService:
 
     def issue(self, p, shell_url):
         source = p['source']
+        if (source,p['id']) in getattr(self._store,'unavailable_media',()):
+            raise ValueError('文件已变化或离线，请重新核对')
         if source not in ('local','x') or (source == 'x' and 'location_id' in p):
             raise ValueError('视频来源无效')
         try:

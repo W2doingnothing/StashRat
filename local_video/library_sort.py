@@ -22,6 +22,8 @@ def setup_sort(db):
         hashlib.sha256(f'local:{identifier}'.encode()).hexdigest()[:32],deterministic=True)
     db.create_aggregate('card_value',3,CardValue)
     db.executescript("""
+        CREATE TEMP TABLE IF NOT EXISTS unavailable_media(
+            source TEXT, identifier INTEGER, PRIMARY KEY(source,identifier));
         CREATE TABLE IF NOT EXISTS library_sort_preferences(
             library TEXT PRIMARY KEY, field TEXT NOT NULL, direction TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS library_file_info(
