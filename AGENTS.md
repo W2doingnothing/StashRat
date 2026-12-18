@@ -21,6 +21,7 @@
 | 后台任务协调 | Telegram 列表增量刷新见 `TelegramQueue.changes`，游标失效时返回全量快照。 `local_video/services/task_coordination.py` 统一检查任务冲突与迁移前暂停。查重和电报写入扫描分别通过 `DuplicateScan.scanning`、`TelegramService.scanning_into` 查看，按库保存下载断点用 `TelegramQueue.pause_for_storage`。定时触发见 `scheduler.py` |
 | Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
 | 去重后的桌面媒体引用 | `local_video/duplicate_links.py`；仅在明确读取媒体时解析，不得用于原文件删除或跨库局域网授权 |
+| 媒体排序 | `local_video/library_sort.py` 统一卡片排序规则，`sort_index.py` 后台补充文件时间和视频时长。`frontend/src/LibrarySort.tsx` 提供桌面排序选择。 |
 | 目录检索 | `frontend/src/LibrarySearch.tsx`、`local_video/library_search.py`；共享目录由 `ShareCatalog.directories` 校验，只显示库内相对目录 |
 | 视频观看记录与推荐 | `local_video/watch_history.py` 维护按用户隔离的观看记录和选库轮次。`draw` 只分配候选，前台首帧才能提交展示记录。 |
 | 评分与垃圾库 | `local_video/video_ratings.py`：两端共享持久评分，只有已登记且独占的文件才可移动；使用签名和目录身份验证回收、恢复 |

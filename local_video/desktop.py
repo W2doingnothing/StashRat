@@ -440,6 +440,7 @@ def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=Fals
         if not smoke:
             start_saved_lan_if_enabled(service)
             service._scheduler.start()
+            service._sort_index.worker.start()
         webview.start(gui='edgechromium',debug=False,private_mode=True,storage_path=str(data/'webview'),http_server=True,
                       icon=app_icon_path(service._settings['app_icon']))
         if smoke:

@@ -813,7 +813,14 @@ function Workspace() {
                 </div>}
                 {searchable && currentLibrary && <DirectoryFilter key={currentLibrary.id}
                   library={currentLibrary.id} mixed={mixedCollection} filter={libraryFilter}
-                  change={filterLibrary} revision={localRevision}/>}
+                  change={filterLibrary} revision={localRevision}
+                  comic={currentLibrary.scan_mode === "comic"}
+                  sort={next => {
+                    navigation.sortPreferences.current.set(currentLibrary.id,next);
+                    filterLibrary({ ...libraryFilter, ...next });
+                    void call("library_set_sort", { library_id: currentLibrary.id, ...next })
+                      .catch(() => notify("排序已切换，偏好保存失败"));
+                  }}/>}
                 {(!studio || isCollection) && tagControls}
                 {(!studio || isCollection) && !(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
                 <div

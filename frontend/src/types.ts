@@ -51,6 +51,7 @@ export type XProfiles = {
   accounts: { id: string; username: string; configured: boolean }[];
 };
 export type Library = {
+  sorting?: import("./LibrarySort").Sorting;
   can_resume?: boolean;
   emoji?: string;
   scan_mode?: "media" | "comic";
@@ -120,6 +121,7 @@ export type ResourcePage = {
   offset: number;
 };
 export type Tweet = {
+  sort_info?: import("./LibrarySort").SortInfo;
   source?: {
     kind: "social" | "message" | "website" | "local";
     label?: string;

@@ -188,6 +188,61 @@ class LocalLibraryTests(unittest.TestCase):
         self.assertEqual(self.call('library_directories',library_id=self.other),[])
         self.assertEqual(Path(self.entries(folder=str(nested))[0]['locations'][0]['path']),nested/'book1.cbz')
 
+    def test_sort_whole_library_and_lan_before_paging(self):
+        import os
+        from local_video.library_sort import CardSort
+        root = self.root/'library'
+        for title, count in [('第10卷',3),('第2卷',1),('第3卷',2)]:
+            path = root/(title+'.cbz')
+            with ZipFile(path,'w') as archive:
+                for page in range(count):
+                    buffer = io.BytesIO()
+                    Image.new('RGB',(12,12),(count,page,0)).save(buffer,'PNG')
+                    archive.writestr(str(page)+'.png',buffer.getvalue())
+            os.utime(path,(100000+count,100000+count))
+            self.start(self.preview([path],kind='comic'))
+        self.service._sort_index.fill()
+        catalog = self.service._lan_share.catalog
+        def get(field,direction='desc',offset=0):
+            args = dict(library_id=self.library,sort=field,direction=direction,offset=offset,limit=1)
+            mixed = self.call('library_cards',**args)['items'][0]['entry']
+            single = self.call('local_library',**args)['items'][0]
+            self.assertEqual(mixed['id'],single['id'])
+            shared = catalog.browse_cards(self.library,'comic','',offset,str(root),sorting=CardSort(field,direction))[0][0]
+            if field!='read':
+                self.assertEqual(mixed['title'],shared.media[0].title)
+            return mixed
+        self.assertEqual(get('name','asc')['title'],'第2卷')
+        self.assertEqual(get('name','asc',1)['title'],'第3卷')
+        self.assertEqual(get('pages')['sort_info']['value'],3)
+        self.assertEqual(get('modified','asc')['title'],'第2卷')
+        self.assertEqual(get('size')['title'],'第10卷')
+        first = root/'第2卷.cbz'
+        os.utime(first,(100009,100009))
+        self.service._sort_index.invalidate([first])
+        self.service._sort_index.fill()
+        # LAN refuses the changed signature until revalidated.
+        self.assertEqual(self.call('library_cards',library_id=self.library,sort='modified')['items'][0]['entry']['title'],'第2卷')
+        self.assertNotIn('第2卷',[c.media[0].title for c in catalog.browse_cards(
+            self.library,'comic','',0,str(root),sorting=CardSort('modified'))[0]])
+        os.utime(first,(100001,100001))
+        self.service._sort_index.invalidate([first])
+        self.service._sort_index.fill()
+        self.assertTrue(self.service._sort_index.close())
+        book = get('pages','asc',1)
+        self.call('local_comic_update',id=book['id'],page=1)
+        self.assertEqual(get('read')['title'],'第3卷')
+        shared = catalog.browse_cards(self.library,'comic','',0,str(root),sorting=CardSort('read'))[0]
+        self.assertTrue(all(c.sort_info['value'] is None for c in shared))
+        recent = shared[-1].media[0].public_id
+        ordered = catalog.browse_cards(self.library,'comic','',0,str(root),sorting=CardSort('read'),
+                                       history={recent:1234})[0]
+        self.assertEqual(ordered[0].media[0].public_id,recent)
+        self.call('library_set_sort',library_id=self.library,sort='pages',direction='asc')
+        info = next(lib for lib in self.call('bootstrap')['libraries'] if lib['id']==self.library)
+        self.assertEqual(info['sorting'],dict(sort='pages',direction='asc'))
+        self.assertFalse(self.service.call('library_cards',dict(library_id=self.library,sort='sql'))['ok'])
+
     def test_cbz_order_cover_and_reading_position_survive_restart(self):
         comic = self.root/'漫画.cbz'
         broken = self.root/'bad.cbz'

@@ -1,7 +1,15 @@
 const COMIC_SWIPE_MIN_PX = 48;
 const COMIC_SWIPE_HORIZONTAL_RATIO = 1.35;
 
-export function createComicReader({ $, request, formatError }) {
+// Keep each device's history separate. Only send opaque IDs for the selected
+// library when ordering by recency, below the request header size limit.
+const MAX_RECENT_BOOKS = 1000;
+const historyKey = library => 'stashrat.lan.read.' + library;
+export function readHistory(library) {
+  try { return JSON.parse(localStorage.getItem(historyKey(library))) || {}; }
+  catch { return {}; }
+}
+export function createComicReader({ $, request, formatError, library = () => '' }) {
   const comic = $('comic'),
     comicStage = $('comic-stage');
   const comicZones = comic.querySelector('.comic-zones');
@@ -14,7 +22,7 @@ export function createComicReader({ $, request, formatError }) {
     $('comic-notice').textContent = text;
     $('comic-retry').hidden = !retry;
   }
-  const progressKey = (id) => 'stashrat.lan.comic.' + id;
+  const progressKey = (id) => 'stashrat.lan.comic.' + library() + '.' + id;
   function savedPage(id) {
     try {
       return Math.max(0, Number.parseInt(localStorage.getItem(progressKey(id)), 10) || 0);
@@ -43,7 +51,16 @@ export function createComicReader({ $, request, formatError }) {
     const failed = frame.complete && !frame.naturalWidth;
     comicStatus(failed ? '这一页无法加载。' : '', failed);
     try {
-      localStorage.setItem(progressKey(book.id), String(comicPage));
+      if (book.remember !== false) {
+        localStorage.setItem(progressKey(book.id), String(comicPage));
+        const previous = readHistory(library());
+        const now = Math.floor(Date.now()/1000);
+        if (previous[book.id] !== now) {
+          previous[book.id] = now;
+          const entries = Object.entries(previous).sort((a,b)=>b[1]-a[1]).slice(0,MAX_RECENT_BOOKS);
+          localStorage.setItem(historyKey(library()), JSON.stringify(Object.fromEntries(entries)));
+        }
+      }
     } catch {}
     for (const pos of [comicPage + 1, comicPage - 1]) {
       if (book.pages[pos]) comicFrame(pos);
@@ -80,7 +97,7 @@ export function createComicReader({ $, request, formatError }) {
       if (!comic.open || generation !== comicGeneration) return;
       if (!data.pages.length) throw Error('找不到可读的漫画页面。');
       book = data;
-      comicPage = Math.min(savedPage(data.id), data.pages.length - 1);
+      comicPage = data.remember === false ? 0 : Math.min(savedPage(data.id), data.pages.length - 1);
       renderComic();
     } catch (e) {
       if (comic.open && generation === comicGeneration) comicStatus(formatError(e));

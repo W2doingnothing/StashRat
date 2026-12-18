@@ -201,6 +201,11 @@ class DesktopTest(unittest.TestCase):
 
         args = {'library_id':library['id'],'limit':2}
         self.assertTrue(self.call('bootstrap')['library_cards'])
+        for sort in ('count','name','rating','duration','size','modified','pages','read'):
+            sorted_cards = self.call('library_cards',{**args,'sort':sort})
+            self.assertEqual(sorted_cards['total'],4)
+            if sort=='count':
+                self.assertEqual(sorted_cards['items'][0]['entry']['sort_info']['value'],2)
         folder_rows = self.call('library_directories', {'library_id':library['id']})
         self.assertEqual(next(row['count'] for row in folder_rows if Path(row['path']) == folder),4)
         x_folder = folder / 'best' / 'alice'

@@ -299,11 +299,11 @@ class Catalog:
                 JOIN jobs j ON j.tweet_id=g.tweet_id AND j.state='failed'
                 WHERE g.ignored=0 AND (""" + search + ') ORDER BY j.id', args).fetchall()
 
-    def saved_cards_query(self, output, query, tags, untagged, **options):
-        cte, search, args = self._page_query(query, output, tags, untagged, True, archive_order=True, **options)
-        return cte + 'SELECT g.tweet_id,g.newest,g.ignored,g.added FROM grouped g WHERE ' + search, args
+    def saved_cards_query(self, output, query, tags, untagged, *, sorting=None, library=None, **options):
+        cte, search, args = self._page_query(query, output, tags, untagged, True, archive_order=True, sort_metric=sorting.social(library) if sorting else ('NULL',[]), **options)
+        return cte + 'SELECT g.tweet_id,g.newest,g.ignored,g.added,g.metric FROM grouped g WHERE ' + search, args
 
-    def _page_query(self, query, output, tags, untagged, saved_only, author_key='', source_key='', archive_order=False, *, field='all', folder='', recursive=True):
+    def _page_query(self, query, output, tags, untagged, saved_only, author_key='', source_key='', archive_order=False, *, sort_metric=None, field='all', folder='', recursive=True):
         if tags is not None and (not isinstance(tags, (list, tuple)) or len(tags) > 20):
             raise ValueError('标签筛选无效')
         required = [normalize_tag(t)[0] for t in (tags or [])]
@@ -325,8 +325,12 @@ class Catalog:
         added = ''' ,MAX(COALESCE((SELECT r.added_at FROM resource_entries r WHERE r.platform='x'
             AND r.message_id=scoped.tweet_id AND r.media_type=scoped.media_type AND r.media_id=scoped.media_id),
             scoped.updated,0)) added''' if archive_order else ''
+        if sort_metric:
+            expression, metric_args = sort_metric
+            added += f', {expression} metric'
+            args.extend(metric_args)
         location = X_PATH if archive_order else "local_path"
-        cte = f'''WITH scoped AS (SELECT id,tweet_id,media_type,media_id,extension,state,updated,author,tweet_text,{location} AS local_path
+        cte = f'''WITH scoped AS (SELECT id,tweet_id,media_type,media_id,extension,state,updated,author,tweet_text,bytes,{location} AS local_path
             FROM jobs''' + scope + '''), grouped AS (
             SELECT tweet_id,MAX(id) newest,MIN(state='completed') complete,MAX(state='completed') archived,MAX(state='failed') failed,
             EXISTS(SELECT 1 FROM ignored_tweets i WHERE i.tweet_id=scoped.tweet_id) ignored''' + added + '''

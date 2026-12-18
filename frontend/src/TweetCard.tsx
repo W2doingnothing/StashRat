@@ -6,6 +6,7 @@ import { ContentIdentity } from "./ContentIdentity";
 import { TaskStatus } from "./DownloadQueue";
 import { LibraryCard } from "./LibraryCard";
 import { MediaStack } from "./MediaStack";
+import { formatMetric } from "./LibrarySort";
 import { usePlayback } from "./Playback";
 import { ContentMenu, type ContextTarget } from "./Removal";
 import { TweetThumbnail } from "./TweetThumbnail";
@@ -211,6 +212,7 @@ export function TweetCard({
       )}
       <footer className="tweet-footer library-media-card-footer">
         <span>
+          {formatMetric(t.sort_info) && <>{formatMetric(t.sort_info)}<i>·</i></>}
           <Film size={13} />
           {media.filter((g) => g[0].media_type === "video").length} 视频
           <i>·</i>

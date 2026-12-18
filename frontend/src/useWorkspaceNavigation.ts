@@ -61,6 +61,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [libraryFilter, setLibraryFilter] = useState(defaultLibraryFilter);
+  const sortPreferences = useRef(new Map<string, Pick<LibraryFilter,"sort" | "direction">>());
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
@@ -133,7 +134,9 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     sectionScope.current[p] = nextScope;
     setFilter(view?.filter || (nextScope ? "completed" : "all"));
     setQuery(view?.query || "");
-    setLibraryFilter(view?.libraryFilter ?? defaultLibraryFilter);
+    const sorting = nextScope ? sortPreferences.current.get(nextScope) ??
+      dataRef.current?.libraries.find(lib => lib.id === nextScope)?.sorting : undefined;
+    setLibraryFilter({ ...(view?.libraryFilter ?? defaultLibraryFilter), ...sorting });
     setOffset(view?.offset || 0);
     setTagFilters(view?.tags || []);
     setUntagged(view?.untagged || false);
@@ -238,7 +241,7 @@ export function useWorkspaceNavigation(dataRef: RefObject<Snapshot | null>, canc
     setFilter,
     query,
     setQuery,
-    libraryFilter, setLibraryFilter,
+    libraryFilter, setLibraryFilter, sortPreferences,
     offset,
     setOffset,
     paginate,

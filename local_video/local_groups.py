@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from uuid import uuid4
 import unicodedata
+from .library_sort import CardSort
 from .library_search import SEARCH_LIMIT, local_path
 
 
@@ -42,22 +43,23 @@ class LocalGroups:
             if 'body' not in {row['name'] for row in self.db.execute('PRAGMA table_info(local_groups)')}:
                 self.db.execute("ALTER TABLE local_groups ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
-    def page(self, library, query, tags, untagged, offset, limit, **options):
+    def page(self, library, query, tags, untagged, offset, limit, *, sorting=CardSort(), **options):
         with self.lock:
-            if not self.collection.one("""SELECT 1 FROM local_groups WHERE library=?
+            if sorting == CardSort() and not self.collection.one("""SELECT 1 FROM local_groups WHERE library=?
                                          UNION ALL SELECT 1 FROM telegram_saved WHERE library=? LIMIT 1""",
                                        (library, library)):
                 return self.collection.page(library,query,tags,untagged,offset,limit,**options)
-            matches, args = self.cards_query(library,query,tags,untagged,**options)
+            matches, args = self.cards_query(library,query,tags,untagged,sorting=sorting,**options)
             total = self.db.execute('SELECT COUNT(*) FROM (' + matches + ')',args).fetchone()[0]
             limit = min(60,max(1,limit))
             offset = min(max(0,offset),max(0,(total-1)//limit)*limit)
-            cards = self.collection.rows(matches + ' ORDER BY added DESC,identifier DESC,card_type DESC LIMIT ? OFFSET ?',
+            cards = self.collection.rows(matches + ' ORDER BY ' +
+                                         sorting.order('identifier DESC,card_type DESC') + ' LIMIT ? OFFSET ?',
                                          [*args,limit,offset])
-            items = [self.describe_card(library, card) for card in cards]
+            items = [sorting.annotate(self.describe_card(library, card),card) for card in cards]
             return dict(items=items,total=total,offset=offset)
 
-    def cards_query(self, library, query, tags, untagged, archive_order=False, *, paths=False, **options):
+    def cards_query(self, library, query, tags, untagged, archive_order=False, *, paths=False, sorting=CardSort(), **options):
         if archive_order and options.get('field') != 'path' and '#' in query:
             # The mixed feed recognizes the same #tag syntax for both sources.
             words, tags = [], list(tags)
@@ -75,10 +77,11 @@ class LocalGroups:
         projection = local_path('loc') + ' path' if paths else f'MAX({added}) added'
         path_join = """JOIN local_locations loc ON loc.entry=e.id AND (loc.owner IS NULL OR loc.owner=m.library)
                       AND (c.id IS NULL OR loc.id=t.local_location)""" if paths else ''
+        metric, values = sorting.local(options.get("folder",""),options.get("recursive",True))
         matches = f"""
             SELECT COALESCE(g.id,c.id,e.id) identifier, MIN(m.library) library,
                 CASE WHEN g.id IS NOT NULL THEN 'group' WHEN c.id IS NOT NULL THEN 'telegram'
-                     ELSE 'entry' END card_type, {projection}
+                     ELSE 'entry' END card_type, {projection}, {metric} metric
             FROM local_memberships m JOIN local_entries e ON e.id=m.entry
             LEFT JOIN local_group_items gi ON gi.library=m.library AND gi.entry=e.id
             LEFT JOIN local_groups g ON g.id=gi.group_id
@@ -104,7 +107,7 @@ class LocalGroups:
         grouping = ' GROUP BY identifier,card_type'
         # Match any member while retaining the complete card's archive date.
         matches += grouping + f' HAVING MAX(1{suffix})' if archive_order else suffix + grouping
-        return matches, [*libraries,*params]
+        return matches, [*values,*libraries,*params]
 
     def describe_card(self, library, card):
         if card['card_type'] == 'telegram':
