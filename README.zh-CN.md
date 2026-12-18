@@ -8,10 +8,16 @@ StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
 
 - 从 X 点赞和推文链接，以及 Telegram 频道、消息链接和「我的收藏」下载图片与视频。Telegram 支持增量扫描。
 - 支持暂停、断点续传、失败重试和 SHA-256 完整性校验。
-- 开发版可在「设置 → 下载与自动任务」设置 Telegram 同时下载文件数，最多 8 个。
+- 可在「设置 → 下载与自动任务」设置 Telegram 同时下载文件数，最多 8 个。
 - 导入本地图片、视频和漫画。支持多库管理、搜索、标签、聚合、播放和阅读。
 - 按原目录层级迁移整库。支持自动脱壳，把媒体集中保存，归档记录留在原目录。
-- 支持深浅主题和四款鼠鼠图标。开发版默认打开收藏工作台，外观设置可切回经典界面及原主题色。隐私模式可模糊预览，登录凭证由 Windows DPAPI 加密保存。
+- 支持深浅主题和四款鼠鼠图标。默认打开收藏工作台，外观设置可切回经典界面及原主题色。隐私模式可模糊预览，登录凭证由 Windows DPAPI 加密保存。
+
+## 文件状态与随机播放
+
+媒体库可按名称、大小、时间、时长、评分及漫画阅读记录等排序。桌面运行期间会核对外部移动和删除。请在「媒体工具 → 文件状态」查看异常、重新定位或扫描新增。移动到库外或无法验证身份的文件需手动处理。硬盘离线时请先重新连接，避免误清理记录。
+
+随机播放优先展示未看和未评分视频，预加载不计观看。桌面与各共享账号分别记录进度。可在媒体工具或手机共享首页清除记录。0 分涉及电脑上的垃圾库，详见[评分与恢复](docs/video-ratings.md)。
 
 ## 重复文件
 
@@ -23,7 +29,7 @@ StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
 
 ## Windows 安装
 
-1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载 `StashRat-0.9.0-windows-x64.zip`。
+1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载 `StashRat-0.10.0-windows-x64.zip`。
 2. 完整解压到本地文件夹，保留 `StashRat.exe` 旁边的运行目录。
 3. 双击 `StashRat.exe`。如果系统提示缺少 WebView2，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 

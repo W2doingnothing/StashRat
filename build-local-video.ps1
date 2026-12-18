@@ -1,3 +1,4 @@
+param([string]$PythonExe = '.\.local-runtime\Scripts\python.exe')
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $appName = 'StashRat'
@@ -10,10 +11,10 @@ try {
     & npm run build
     if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
 } finally { Pop-Location }
-& '.\.local-runtime\Scripts\python.exe' -m PyInstaller --noconfirm --onedir --contents-directory 'local-video-runtime' --windowed --name $appName --distpath '.dist-local' --workpath '.build-local/work' --specpath '.build-local' --collect-all gallery_dl --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-all cryptg --hidden-import _cffi_backend --hidden-import socks --add-data "$webAssets;local_video/web" --icon $iconPath 'launch_local_video.py'
+& $PythonExe -m PyInstaller --noconfirm --onedir --contents-directory 'local-video-runtime' --windowed --name $appName --distpath '.dist-local' --workpath '.build-local/work' --specpath '.build-local' --collect-all gallery_dl --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-all cryptg --hidden-import _cffi_backend --hidden-import socks --add-data "$webAssets;local_video/web" --icon $iconPath 'launch_local_video.py'
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
 $builtDir = Join-Path $PSScriptRoot ".dist-local/$appName"
-& '.\.local-runtime\Scripts\python.exe' 'scripts/prepare-release.py' --record-build $builtDir
+& $PythonExe 'scripts/prepare-release.py' --record-build $builtDir
 if ($LASTEXITCODE -ne 0) { throw 'Release provenance check failed; commit source and install locked build dependencies' }
 $runtimeDir = Join-Path $PSScriptRoot 'local-video-runtime'
 New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
