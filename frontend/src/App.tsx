@@ -1027,6 +1027,11 @@ function Workspace() {
                     onClick={() => void action("clear_previews", {}, "预览缓存已清理")}>
                     清空预览缓存
                   </Button>
+                  <Button variant="outline" size="sm" disabled={transition}
+                    onClick={() => {
+                      if (window.confirm("清除桌面观看记录和随机播放进度？评分和文件会保留。"))
+                        void action("video_history_clear", {}, "已清除桌面观看记录");
+                    }}>清除桌面观看记录</Button>
                 </section>
               </div>
             )}

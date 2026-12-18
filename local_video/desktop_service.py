@@ -190,6 +190,8 @@ class DesktopService:
             'library_auto_flatten': self._set_auto_flatten,
             **{name: (lambda p, action=name: self._media.open(action, p))
                for name in ('open_profile', 'open_tweet', 'open_folder', 'open_media')},
+            'video_history_clear': lambda p: self._store.watch.clear('desktop'),
+            'video_view': self._playback.observe,
             'video_open': self._open_video, 'video_close': self._playback.revoke,
             'video_volume': lambda p: self._settings_service.save_playback_volume(p['volume']),
             'random_feed_launch': self._launch_random_feed,

@@ -1,3 +1,4 @@
+import { trackViewing } from "./trackViewing";
 import { ArrowDown, ArrowUp, Eye, Maximize, Shuffle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
@@ -205,10 +206,18 @@ export default function RandomFeed() {
           muted: audio.private === true,
           volume: (audio.volume ?? 70) / 100,
           hotkey: false,
-          moreVideoAttr: { crossOrigin: "anonymous", preload: "auto", loop: true },
+          moreVideoAttr: { crossOrigin: "anonymous", preload: "auto", loop: item.count > 1 },
         });
         player = instance;
-        stopAudio = configurePlaybackAudio(instance.video, audio);
+        const detach = configurePlaybackAudio(instance.video, audio);
+        const untrack = trackViewing(instance.video, () => isCurrent(id), watched => {
+          void call("video_view", {token: result.token, watched}).catch(() => {});
+        });
+        stopAudio = () => { untrack(); detach(); };
+        instance.video.loop = item.count > 1;
+        instance.on("video:ended", () => {
+          if (isCurrent(id) && item.count === 1) setView({state:"manual",entry});
+        });
         let ready = false;
         const onReady = () => {
           if (!isCurrent(id) || ready) return;

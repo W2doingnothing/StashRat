@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """A shuffle session over saved video records from selected libraries."""
 from dataclasses import dataclass
-import random
+from ..watch_history import DESKTOP, RECENT_LIMIT, draw, media_key, scope_key
 import secrets
 
-from ..video_ratings import weighted_order, UNRATED_WEIGHT
+from ..video_ratings import UNRATED_WEIGHT
 
 _HISTORY_LIMIT = 200
 _PRELOAD_COUNT = 4
@@ -90,20 +90,16 @@ class RandomFeed:
         self._played = None
         self._forecast = []
         self._forecast_scores = None
-        self._weighted_history = None
-        self._cursor = 0
-        self._seed = secrets.randbits(128)
-        self._round = 0
-        self._index = 0
-        self._order = self._round_order(0)
+        self._store = store
+        self._scope = scope_key(library_ids)
+        self._keys = [media_key(store, group[0].source, group[0].id) for group in self._items]
+        self._indices = {key:i for i,key in enumerate(self._keys)}
+        self._history = []
+        self._cursor = -1
+        self._pending = set()
         self._revision = secrets.token_hex(16)
-        if self._has_scores():
-            self._weighted_history = []
-            self._weighted_step('current')
-
-    def _has_scores(self):
-        with self._ratings.lock:
-            return bool(self._ratings.db.execute('SELECT 1 FROM video_ratings LIMIT 1').fetchone())
+        self._replay = False
+        self._advance('current')
 
     def _score_map(self):
         with self._ratings.lock:
@@ -122,144 +118,96 @@ class RandomFeed:
                 self._identity_cache[item] = {}
         return self._identity_cache[item]
 
-    def _weight(self,index,scores):
-        weights = [scores.get(self._descriptor(item).get('key'))
-                   for item in self._items[index]]
-        return max((UNRATED_WEIGHT if value is None else value for value in weights),default=0)
+    def _scores(self):
+        scores = self._score_map()
+        changed = getattr(self._store,'files_revision',0)
+        if (scores,changed) != self._forecast_scores:
+            self._identity_cache.clear()
+            self._forecast.clear()
+            self._forecast_scores = (scores,changed)
+            self._pool = {}
+            for key, group in zip(self._keys,self._items):
+                values = [scores.get(desc['key']) for item in group
+                          if (desc := self._descriptor(item)) and self._available(item)]
+                self._pool[key] = max(values,key=lambda v: UNRATED_WEIGHT if v is None else v,default=0)
+        return scores
 
-    def _history_start(self):
-        if self._weighted_history is None:
-            self._weighted_history = list(self._order[:self._index + 1])
-            self._cursor = len(self._weighted_history) - 1
+    def _available(self,item):
+        return (item.source,item.id) not in getattr(self._store,'unavailable_media',())
 
-    def _draw(self,scores,previous=None,earlier=None):
-        def weight(index):
-            base = self._weight(index,scores)
-            return base * (.12 if index==previous else .45 if index==earlier else 1)
-        return next(iter(weighted_order(range(len(self._items)),weight,
-                                         random.Random(secrets.randbits(128)))),None)
+    def _next_batch(self, count):
+        self._scores()
+        if len(self._forecast) < count:
+            recent = [self._keys[i] for i in reversed(self._history[-RECENT_LIMIT:])]
+            reserved = self._pending.union(self._forecast)
+            keys = draw(self._store.watch,DESKTOP,self._scope,self._pool,
+                        count-len(self._forecast),reserved=reserved,recent=recent)
+            self._forecast.extend(keys)
+        return self._forecast[:count]
 
-    def _recent_forecast(self,scores):
-        if scores != self._forecast_scores:
-            self._forecast = []
-            self._forecast_scores = scores
-        return self._forecast
+    def _advance(self,direction):
+        self._scores()
+        if direction=='current' and self._cursor >= 0:
+            return
+        delta = -1 if direction=='previous' else 1
+        for pos in range(self._cursor+delta, len(self._history) if delta>0 else -1,delta):
+            if self._pool[self._keys[self._history[pos]]] != 0:
+                self._cursor = pos
+                self._replay = True
+                return
+        if direction=='previous':
+            return
+        if not self._next_batch(1):
+            # Failed decodes and rapid skips are transient, not durable observations.
+            self._pending.clear()
+            if not self._next_batch(1):
+                return
+        key = self._forecast.pop(0)
+        self._pending.add(key)
+        self._history.append(self._indices[key])
+        if len(self._history)>_HISTORY_LIMIT:
+            del self._history[0]
+        self._cursor = len(self._history)-1
+        self._replay = False
+
+    def observe(self, watched):
+        if not self._played or self._cursor < 0:
+            return False
+        key = self._keys[self._history[self._cursor]]
+        if not self._replay or watched:
+            self._store.watch.observe(DESKTOP,key,watched,None if self._replay else self._scope)
+        self._pending.discard(key)
+        return True
+
+    def _group(self,index,scores):
+        return [i for i in self._items[index] if self._available(i)
+                and (desc := self._descriptor(i)) and scores.get(desc['key']) != 0]
 
     def upcoming(self):
-        if self._weighted_history is not None:
-            scores = self._score_map()
-            forecast = self._recent_forecast(scores)
-            history = self._weighted_history
-            ahead = [index for index in history[self._cursor+1:] if self._weight(index,scores)]
-            previous = history[-2:]
-            while len(ahead) + len(forecast) < _PRELOAD_COUNT:
-                tail = (previous + forecast)[-2:]
-                index = self._draw(scores,tail[-1] if tail else None,tail[-2] if len(tail)>1 else None)
-                if index is None:
-                    break
-                forecast.append(index)
-            indices = (ahead + forecast)[:_PRELOAD_COUNT]
-        else:
-            if self._has_scores():
-                return []
-            scores = {}
-            round_number, position, order = self._round, self._index, self._order
-            indices = []
-            for _ in range(min(_PRELOAD_COUNT,len(self._items)-1)):
-                position += 1
-                if position == len(order):
-                    round_number += 1
-                    position = 0
-                    order = self._round_order(round_number)
-                indices.append(order[position])
-        return [[item for item in self._items[index]
-                 if not scores or scores.get(self._descriptor(item).get('key')) != 0] for index in indices]
+        scores = self._scores()
+        ahead = [i for i in self._history[self._cursor+1:] if self._pool[self._keys[i]] != 0]
+        count = max(0,_PRELOAD_COUNT-len(ahead))
+        if count:
+            ahead.extend(self._indices[k] for k in self._next_batch(count))
+        return [self._group(i,scores) for i in ahead[:_PRELOAD_COUNT]]
 
     def preload_candidates(self,revision):
         if revision != self._revision or self._played is None:
             return None
         return [[self._play_payload(item) for item in group] for group in self.upcoming()]
 
-    def _weighted_step(self,direction):
-        self._history_start()
-        scores = self._score_map()
-        forecast = self._recent_forecast(scores)
-        history = self._weighted_history
-        if direction=='previous':
-            for index in range(self._cursor-1,-1,-1):
-                if self._weight(history[index],scores):
-                    self._cursor = index
-                    break
-        elif direction=='next':
-            for index in range(self._cursor+1,len(history)):
-                if self._weight(history[index],scores):
-                    self._cursor = index
-                    return
-            next_index = (forecast.pop(0) if forecast else
-                          self._draw(scores,history[-1] if history else None,
-                                     history[-2] if len(history)>1 else None))
-            if next_index is not None:
-                history.append(next_index)
-                if len(history)>_HISTORY_LIMIT:
-                    del history[0]
-                self._cursor = len(history)-1
-        if not history or not self._weight(history[self._cursor],scores):
-            forecast.clear()
-            next_index = self._draw(scores)
-            if next_index is not None:
-                history.append(next_index)
-                if len(history)>_HISTORY_LIMIT:
-                    del history[0]
-                self._cursor = len(history)-1
-
-    def _shuffled(self, round_number):
-        order = list(range(len(self._items)))
-        random.Random(self._seed + round_number).shuffle(order)
-        return order
-
-    def _round_order(self, round_number):
-        if len(self._items) <= 2:
-            return self._shuffled(0)
-        order = self._shuffled(round_number)
-        # The adjustment only touches the first two positions, so the final
-        # item of another round is reproducible without retaining its order.
-        if round_number and order[0] == self._shuffled(round_number - 1)[-1]:
-            order[0], order[1] = order[1], order[0]
-        return order
-
     def _choices(self):
-        if self._weighted_history is not None:
-            if not self._weighted_history:
-                return []
-            choices = self._items[self._weighted_history[self._cursor]]
-        else:
-            choices = self._items[self._order[self._index]]
-        scores = self._score_map()
-        return [item for item in choices if not scores or scores.get(self._descriptor(item).get('key')) != 0]
+        if self._cursor < 0:
+            return []
+        return self._group(self._history[self._cursor],self._scores())
 
     def step(self, direction):
-        if direction not in ('current', 'next', 'previous'):
+        if direction not in ('current','next','previous'):
             raise ValueError('随机播放切换方向无效')
-        count = len(self._items)
-        if self._weighted_history is not None or self._has_scores():
-            self._weighted_step(direction)
-            display_index = self._cursor
-            can_previous = self._cursor > 0
-        else:
-            if direction == 'next':
-                if self._index + 1 == count:
-                    self._round += 1
-                    self._order = self._round_order(self._round)
-                self._index = (self._index + 1) % count
-            elif direction == 'previous' and count > 1:
-                if self._index:
-                    self._index -= 1
-                elif self._round:
-                    self._round -= 1
-                    self._order = self._round_order(self._round)
-                    self._index = count - 1
-            display_index = self._index
-            can_previous = count > 1 and bool(self._index or self._round)
+        self._advance(direction)
+        display_index = self._cursor
+        can_previous = self._cursor > 0
+        count = sum(v != 0 for v in self._pool.values())
         if direction != 'current':
             self._revision = secrets.token_hex(16)
             self._played = None
@@ -269,7 +217,7 @@ class RandomFeed:
         item = self._played if self._played in choices else choices[0]
         fresh = self._ratings.describe(*self._args(item,self._descriptor(item).get('location_id')))
         return dict(revision=self._revision, title=item.title, library=item.library,
-                    index=display_index, count=max(count,display_index+1),
+                    index=display_index, count=count,
                     canPrevious=can_previous, rating=fresh['rating'])
 
     def _play_payload(self,item):
@@ -297,7 +245,7 @@ class RandomFeed:
             raise ValueError('请先播放要评分的视频')
         item = self._played
         data = self._ratings.set_score(*self._args(item,self._descriptor(item).get('location_id')),score)
-        self._history_start()
+        self._forecast.clear()
         if score==0:
             self._played = None
         return data

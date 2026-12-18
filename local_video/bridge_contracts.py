@@ -56,6 +56,7 @@ RANDOM_FEED_ACTIONS={
     'random_feed_rate':dict(revision=Field(str,required=True,max_length=64),score=JOB),
     'random_feed_restore':dict(id=ID),
     'video_close':dict(token=Field(str,required=True,max_length=64)),
+    'video_view':dict(token=ID,watched=Field(bool,required=True)),
     'video_volume':dict(volume=JOB),
     'random_feed_close':{},
 }
@@ -115,7 +116,9 @@ ACTIONS={
     'library_auto_flatten':dict(library_id=ID,enabled=Field(bool,required=True)),
     'open_profile':dict(handle=ID),'open_tweet':dict(job_id=JOB),
     'open_folder':dict(job_id=JOB),'open_media':dict(job_id=JOB),
+    'video_history_clear':{},
     'video_open':dict(id=JOB,source=Field(str,required=True,max_length=5),location_id=I),
+    'video_view':dict(token=ID,watched=Field(bool,required=True)),
     'video_volume':dict(volume=JOB),
     'video_close':dict(token=Field(str,required=True,max_length=64)),
     'random_feed_launch':dict(library_ids=Field(list,required=True,items=str,max_length=RANDOM_LIBRARY_LIMIT)),

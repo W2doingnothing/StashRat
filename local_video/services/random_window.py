@@ -132,6 +132,8 @@ class RandomFeedBridge:
             return {**ticket, **audio, 'private': self._privacy or bool(audio.get('private'))}
         if action == 'random_feed_preload':
             return self._preload(request['revision'])
+        if action == 'video_view':
+            return bool(self._token and request['token'] == self._token and self._feed.observe(request['watched']))
         if action == 'random_feed_rate':
             self._clear_warm()
             if request['score']==0:
