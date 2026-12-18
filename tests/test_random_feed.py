@@ -114,6 +114,42 @@ class RandomFeedTests(unittest.TestCase):
         self.assertTrue(self.service.call('video_history_clear')['ok'])
         self.assertFalse(self.store.watch.snapshot('desktop',feed._scope)[0])
 
+    def test_file_refresh_keeps_valid_preloads_without_rereading_the_catalog(self):
+        for index in range(32):
+            self.add_local('Clip '+str(index),self.first)
+        feed = RandomFeed(self.store,self.libraries,[self.first['id']])
+        warm = feed.upcoming()
+        missing = warm[0][0]
+        self.store.unavailable_media = frozenset({(missing.source,missing.id)})
+        self.store.files_revision += 1
+        queries = []
+        self.store.db.set_trace_callback(queries.append)
+        try:
+            item = feed.step('next')
+            feed.play(item['revision'],lambda p:{})
+        finally:
+            self.store.db.set_trace_callback(None)
+        self.assertLess(len(queries),32,'a file refresh must not cause per-video SQL on the next swipe')
+        self.assertEqual(item['title'],warm[1][0].title)
+        self.assertEqual(item['count'],31)
+        self.assertNotIn(missing,[group[0] for group in feed.upcoming()])
+
+    def test_external_zero_rating_skips_preloaded_item_and_restore_reenables_it(self):
+        for index in range(7):
+            self.add_local('Rated clip '+str(index),self.first)
+        feed = RandomFeed(self.store,self.libraries,[self.first['id']])
+        first, second = [group[0] for group in feed.upcoming()[:2]]
+        trash = self.root/'trash'
+        trash.mkdir()
+        ratings = self.store.video_ratings
+        ratings.configure(trash)
+        result = ratings.set_score(self.first['id'],None,first.id,None,0)
+        item = feed.step('next')
+        self.assertEqual(item['title'],second.title)
+        self.assertEqual(item['count'],6)
+        ratings.restore(result['trash_id'])
+        self.assertEqual(feed.step('current')['count'],7)
+
     def test_window_warms_only_approved_videos_reuses_and_revokes(self):
         from local_video.services.random_window import RandomFeedBridge
         for index in range(7):
@@ -134,6 +170,9 @@ class RandomFeedTests(unittest.TestCase):
         warmed = call('preload',revision=current['revision'])
         self.assertEqual(len(warmed),4)
         self.assertEqual(call('preload',revision='obsolete'),[])
+        call('rate',revision=current['revision'],score=4)
+        self.assertIsNotNone(playback.session(warmed[0]['token']))
+        self.assertEqual(call('preload',revision=current['revision']),warmed)
         new = call('step',direction='next')
         self.assertIsNone(playback.session(active['token']))
         next_ticket = call('play',revision=new['revision'])

@@ -105,6 +105,7 @@ class VideoRatings:
     def __init__(self, store, libraries, *, mutation_guard=nullcontext, reserved_root=None, notify=lambda: None):
         self.store, self.libraries, self.guard, self.reserved_root = store, libraries, mutation_guard, reserved_root
         self.authorization_guard = nullcontext
+        self.score_revision = 0
         self.db, self.lock, self.gate, self.notify = store.db, store.lock, RLock(), notify
         with self.lock, self.db:
             self.db.executescript("""CREATE TABLE IF NOT EXISTS video_ratings(
@@ -293,6 +294,7 @@ class VideoRatings:
 
     def _write_score(self,key,score):
         self.db.execute('INSERT OR REPLACE INTO video_ratings VALUES (?,?)',(key,score))
+        self.score_revision += 1
 
     def set_score(self, library, job, entry, location, score, *, content_id=None, authorize=None):
         if type(score) is not int or not 0 <= score <= 5:
@@ -427,6 +429,7 @@ class VideoRatings:
             self.db.execute('DELETE FROM video_trash WHERE id=?',(row['id'],))
             if row['old_score'] is None:
                 self.db.execute('DELETE FROM video_ratings WHERE key=?',(row['key'],))
+                self.score_revision += 1
             else:
                 self._write_score(row['key'],row['old_score'])
         self.libraries.invalidate_capacity(row['library'])

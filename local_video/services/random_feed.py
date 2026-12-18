@@ -89,7 +89,9 @@ class RandomFeed:
         self._identity_cache = {}
         self._played = None
         self._forecast = []
-        self._forecast_scores = None
+        self._score_revision = None
+        self._unavailable = frozenset()
+        self._pool = {}
         self._store = store
         self._scope = scope_key(library_ids)
         self._keys = [media_key(store, group[0].source, group[0].id) for group in self._items]
@@ -101,35 +103,46 @@ class RandomFeed:
         self._replay = False
         self._advance('current')
 
-    def _score_map(self):
-        with self._ratings.lock:
-            return {row['key']:row['score'] for row in self._ratings.db.execute('SELECT * FROM video_ratings')}
-
     @staticmethod
     def _args(item, location=None):
         return (item.library_id,item.id if item.source=='x' else None,
                 item.id if item.source=='local' else None,location)
 
-    def _descriptor(self,item):
-        if item not in self._identity_cache:
+    def _descriptor(self, item, *, refresh=False):
+        # A file event can change a location, but should not trigger a catalog-wide
+        # re-query. Refresh the actual candidates before issuing any ticket.
+        revision = getattr(self._store, 'files_revision', 0)
+        cached = self._identity_cache.get(item)
+        if cached is None or (refresh and cached[0] != revision):
             try:
-                self._identity_cache[item] = self._ratings.describe(*self._args(item))
+                descriptor = self._ratings.describe(*self._args(item))
             except ValueError:
-                self._identity_cache[item] = {}
-        return self._identity_cache[item]
+                descriptor = {}
+            self._identity_cache[item] = (revision, descriptor)
+            return descriptor
+        return cached[1]
 
     def _scores(self):
-        scores = self._score_map()
-        changed = getattr(self._store,'files_revision',0)
-        if (scores,changed) != self._forecast_scores:
-            self._identity_cache.clear()
-            self._forecast.clear()
-            self._forecast_scores = (scores,changed)
-            self._pool = {}
-            for key, group in zip(self._keys,self._items):
-                values = [scores.get(desc['key']) for item in group
-                          if (desc := self._descriptor(item)) and self._available(item)]
-                self._pool[key] = max(values,key=lambda v: UNRATED_WEIGHT if v is None else v,default=0)
+        with self._ratings.lock:
+            revision = self._ratings.score_revision
+            unavailable = getattr(self._store, 'unavailable_media', frozenset())
+            if revision == self._score_revision and unavailable == self._unavailable:
+                return self._score_cache
+            if revision != self._score_revision:
+                self._score_cache = {row['key']:row['score'] for row in
+                                     self._ratings.db.execute('SELECT key,score FROM video_ratings')}
+        scores = self._score_cache
+        previous = self._pool
+        pool = {}
+        for key, group in zip(self._keys, self._items):
+            values = [scores.get(desc['key']) for item in group
+                      if (item.source,item.id) not in unavailable and (desc := self._descriptor(item))]
+            pool[key] = max(values,key=lambda v: UNRATED_WEIGHT if v is None else v,default=0)
+        # Keep the already buffered order unless the candidate itself changed.
+        self._forecast = [key for key in self._forecast if pool[key] != 0 and pool[key] == previous[key]]
+        self._pool = pool
+        self._score_revision = revision
+        self._unavailable = unavailable
         return scores
 
     def _available(self,item):
@@ -181,7 +194,7 @@ class RandomFeed:
 
     def _group(self,index,scores):
         return [i for i in self._items[index] if self._available(i)
-                and (desc := self._descriptor(i)) and scores.get(desc['key']) != 0]
+                and (desc := self._descriptor(i,refresh=True)) and scores.get(desc['key']) != 0]
 
     def upcoming(self):
         scores = self._scores()
@@ -251,7 +264,6 @@ class RandomFeed:
             raise ValueError('请先播放要评分的视频')
         item = self._played
         data = self._ratings.set_score(*self._args(item,self._descriptor(item).get('location_id')),score)
-        self._forecast.clear()
         if score==0:
             self._played = None
         return data
