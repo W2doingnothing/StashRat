@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { fullscreenListeners } from "./player-lifecycle.mjs";
 
 const files = new URL("../../local_video/web/", import.meta.url);
 const app = createServer((request, response) => {
@@ -149,6 +150,7 @@ try {
   await page.goto(origin + "/?desktop=1");
   const recent = page.locator(".recent-resources .resource-preview");
   await recent.waitFor();
+  const initialListeners = await fullscreenListeners(page);
   assert.equal(scripts.some((name) => name.includes("/artplayer-")), false);
   await recent.click();
   assert.equal((await actionCalls("video_open")).length, 0);
@@ -156,6 +158,11 @@ try {
   await playing();
   assert.deepEqual((await actionCalls("video_open")).at(-1).payload, { source: "x", id: 12 });
   assert.ok(requests.some((request) => request.origin === origin && request.range));
+  const fullscreen = page.locator(".playback-stage .art-control-fullscreen");
+  await fullscreen.evaluate(button => button.click());
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains("art-fullscreen"));
+  await fullscreen.evaluate(button => button.click());
+  await page.waitForFunction(() => !document.fullscreenElement);
   await page.locator(".playback-stage video").evaluate((video) => {
     video.pause();
     video.dispatchEvent(new Event("canplay"));
@@ -163,6 +170,7 @@ try {
   assert.equal(await page.locator(".playback-stage video").evaluate((video) => video.paused), true);
   await close.click();
   await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await fullscreenListeners(page), initialListeners, "closing releases fullscreen listeners");
   await page.waitForFunction(() => window.__calls.some((entry) => entry.action === "video_close" && entry.payload.token === "clip-1"));
   await page.waitForFunction(() => document.activeElement === document.querySelector(".recent-resources .resource-preview"));
 
@@ -214,6 +222,7 @@ try {
   video = await openInMode(false);
   assert.equal(await video.evaluate((element) => element.volume), 0.5);
   await close.click();
+  assert.deepEqual(await fullscreenListeners(page), initialListeners, "repeated playback releases listeners");
   await page.goto(origin + "/?desktop=1&interface=studio");
   await page.getByRole("button", { name: "播放测试库", exact: true }).click();
   await localTile.click();
@@ -230,6 +239,7 @@ try {
   await systemPlayer.click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual((await actionCalls("local_media_open")).at(-1).payload, { id: 17 });
+  assert.deepEqual(await fullscreenListeners(page), initialListeners, "retry and external playback release listeners");
   assert.deepEqual(errors, []);
   console.log("PASS ArtPlayer decoding, overview/X/local clicks, private mute, persisted volume, fallback and ticket release");
 } finally {

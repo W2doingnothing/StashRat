@@ -17,6 +17,8 @@ StashRat is a Windows desktop app for downloading and organizing a local media c
 
 Sort by name, size, timestamps, duration, ratings or comic reading history. While StashRat is running, open Media Tools → File Status to review moved, missing or changed files. Reconnect offline drives before removing any records. A move outside the library may require manual relocation.
 
+Desktop playback releases fullscreen listeners when a video is replaced or closed. This also applies to retries and random playback without preloading. No setting is required.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

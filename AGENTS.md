@@ -17,6 +17,7 @@
 | 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
 | 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求、本地播放地址校验 `loopbackUrl`）；不要另外造同义的 `utils/` |
 | 局域网手机网页 | `frontend/public/lan/`：`share.js` 管理会话与列表，`video-feed.js` 管理队列与评分，`feed-buffer.js` 管理预加载，`feed-gestures.js` 处理手势与转场，`comic-reader.js` 处理阅读。新增模块同步 `lan_share.py` 的 `CORE_ASSETS` 和 `frontend/tests/lan-assets.mjs`，不引入桌面桥接 |
+| 桌面播放器 | `frontend/vite.config.ts` 将 Artplayer 5.4.0 的全屏监听纳入实例清理。升级时复核能否移除补丁，并通过 `frontend/tests/player-lifecycle.mjs` 在普通播放和刷视频回归中检查监听器是否释放。 |
 | 资源与分页 | `local_video/playback_io.py` 的 `playback_read` 和 `yield_to_playback` 协调同盘播放与下载写入。`local_video/resources.py` 管理资源分页、按页加载详情和共享可见性。调度只需判断有无待下载项时用 `Store.has_automatic_jobs` |
 | 后台任务协调 | Telegram 列表增量刷新见 `TelegramQueue.changes`，游标失效时返回全量快照。 `local_video/services/task_coordination.py` 统一检查任务冲突与迁移前暂停。查重和电报写入扫描分别通过 `DuplicateScan.scanning`、`TelegramService.scanning_into` 查看，按库保存下载断点用 `TelegramQueue.pause_for_storage`。定时触发见 `scheduler.py` |
 | Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
@@ -71,6 +72,13 @@
 - 只用临时目录、合成媒体和回环服务测试。行为变化先跑相关测试，再按上方命令执行 Windows 全套回归。连续迭代可各项定向验证、分项提交，在整批推送前对最终快照全量验证。交互变化另做真实浏览器或 WebView2 验收。纯文档核对链接、示例、版本事实和差异；配置变更另验配置行为。
 - 性能修改保留同机同数据基线，区分选片、地址返回和首帧，报告样本数、P50、P95、复用和失败。CI 优先断言正确性和工作量；绝对耗时单独在固定环境评估。数据库变更在副本验证旧库升级、中断恢复和回退，禁止用旧程序直接写入不兼容新库。
 - 用户可见改动更新 `CHANGELOG.md` 的“未发布”、使用说明和对应待办。按项目惯例每个常规用户可见修订递增补丁号；纯文档、测试及内部维护不单独升版。同步 Python、前端及锁文件根版本。中版本由用户指定。依赖变更同步锁文件、开源声明和许可证，记录用途和风险。
+
+### 开发完成后的用户说明
+
+- 每次开发完成，在最终回复中先简要介绍本次用户能直接感受到的变化。多项改动按使用场景合并，按交付版本的最终行为说明。
+- 每项用一两句话讲清从哪里进入、要点什么、操作后有什么效果。沿用界面上的实际名称。需要手动开启、涉及共享或删除、桌面端与 Web 端有差异时，点明关键条件。
+- 底层改动只简述对使用者的实际影响。没有新增操作就说明无需额外设置，未经实测的性能收益不得写成已验证的结果。
+- 版本、测试、CI、重启结果及已知限制按下方规范简要列在使用说明之后。
 
 ### 提交、推送和 CI
 

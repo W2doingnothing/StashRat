@@ -4,6 +4,7 @@ import { sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { fullscreenListeners } from "./player-lifecycle.mjs";
 
 const files = process.env.STASHRAT_TEST_WEB_ROOT
   ? pathToFileURL(process.env.STASHRAT_TEST_WEB_ROOT + sep)
@@ -148,6 +149,7 @@ try {
   assert.equal(await page.getByText("竖屏样本", { exact: true }).count(), 0);
   await page.keyboard.press("0");
   assert.deepEqual(await calls("random_feed_rate"), [], "hidden media cannot be rated by a shortcut");
+  const initialListeners = await fullscreenListeners(page);
   await reveal.click();
   await playing();
   assert.equal(await video.evaluate((element) => element.loop && getComputedStyle(element).objectFit === "contain"), true);
@@ -167,6 +169,7 @@ try {
     }
   });
   await reveal.waitFor();
+  assert.deepEqual(await fullscreenListeners(page), initialListeners, "switching away releases the cold player");
   assert.deepEqual((await calls("random_feed_step")).map((entry) => entry.payload.direction), ["current", "next"]);
   assert.equal(await video.count(), 0);
   await reveal.click();
@@ -293,6 +296,7 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.feedCalls.some(call=>call.action==="random_feed_close"));
   assert.ok(await page.evaluate(() => window.warmedVideoElements.every(video=>!video.hasAttribute("src"))));
+  assert.deepEqual(await fullscreenListeners(page), initialListeners, "closing after a warm handoff releases player listeners");
   assert.deepEqual(errors, []);
   console.log("PASS random feed privacy, navigation, decoder errors, rating persistence, recoverable trash and undo");
 } finally {
