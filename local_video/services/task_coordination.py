@@ -16,7 +16,7 @@ STORAGE_WRITES = frozenset({
     'start', 'x_likes_retry', 'organize', 'removal_start', 'removal_retry',
     'library_add', 'library_update', 'library_remove',
     'local_scan', 'local_library_scan', 'local_import_start', 'local_import_retry', 'local_file_manage',
-    'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
+    'metadata_apply', 'local_media_link', 'local_media_relocate', 'local_media_remove', 'local_comic_update',
     'duplicates_recycle', 'duplicates_batch_apply', 'duplicates_skip_ignore',
     'tg_enqueue', 'tg_control', 'tg_bulk_control', 'tg_move_pending', 'tg_scan', 'tg_backfill_resume',
 })

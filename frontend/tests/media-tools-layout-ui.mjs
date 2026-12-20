@@ -23,6 +23,8 @@ try {
         tasks: [], counts: { all: 0, completed: 0, pending: 0, ignored: 0 },
         total: 0, offset: 0, busy: false,
       });
+      if (action === "metadata_preview") return ok({token:"once",matched:3,missing:1,conflicts:0,changes:1,tags:1,groups:0,pages:0,scores:0});
+      if (action === "metadata_apply") return ok({changes:1});
       if (action === "file_status") return ok({revision:1,total:1,items:[
         {state:"missing",label:"test-only.mp4",library:"fixture",entry:3,location:4,removable:true}]});
       if (action === "poll") return ok({ events: [], busy: false });
@@ -41,6 +43,14 @@ try {
   await files.getByText("文件缺失").waitFor();
   await files.getByRole("button",{name:"重新定位"}).waitFor();
   await files.getByRole("button",{name:"移除失效记录"}).waitFor();
+  const backup = page.getByRole("region",{name:"整理清单"});
+  await backup.getByText("恢复预演").click();
+  await backup.getByText(/匹配 3.*缺失 1/).waitFor();
+  await backup.getByText("取消").click();
+  assert.equal(await backup.getByText("确认写入").count(),0);
+  await backup.getByText("恢复预演").click();
+  await backup.getByText("确认写入").click();
+  await backup.getByText("已写入 1 项改动").waitFor();
   const token = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")));
   const bounds = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

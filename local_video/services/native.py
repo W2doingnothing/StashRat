@@ -63,12 +63,18 @@ class NativeHost:
         return (result,) if isinstance(result,str) else tuple(result or ())
 
     def choose_cloud_backup(self, save):
+        return self._choose_json(save, '光鸭索引')
+
+    def choose_metadata(self, save):
+        return self._choose_json(save, '整理清单')
+
+    def _choose_json(self, save, label):
         if self.window is None:
             raise ValueError('备份文件选择器仅桌面版可用')
         import webview
-        options = {'save_filename': 'StashRat-光鸭索引.json'} if save else {'allow_multiple': False}
+        options = {'save_filename': f'StashRat-{label}.json'} if save else {'allow_multiple': False}
         result = self.window.create_file_dialog(webview.FileDialog.SAVE if save else webview.FileDialog.OPEN,
-                                               file_types=('光鸭索引 (*.json)',), **options)
+                                               file_types=(f'{label} (*.json)',), **options)
         if isinstance(result, str):
             return Path(result)
         return Path(result[0]) if result else None

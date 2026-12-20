@@ -117,6 +117,8 @@ ACTIONS={
     'open_profile':dict(handle=ID),'open_tweet':dict(job_id=JOB),
     'open_folder':dict(job_id=JOB),'open_media':dict(job_id=JOB),
     'file_forget':dict(id=JOB,location_id=JOB,library_id=ID),
+    'metadata_export':dict(library_id=ID,progress=B), 'metadata_preview':dict(library_id=ID,progress=B),
+    'metadata_apply':dict(library_id=ID,token=ID),
     'file_status':{}, 'file_recheck':{},
     'video_history_clear':{},
     'video_open':dict(id=JOB,source=Field(str,required=True,max_length=5),location_id=I),

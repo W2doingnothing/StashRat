@@ -25,6 +25,7 @@
 | 媒体排序 | `local_video/library_sort.py` 统一卡片排序规则，`sort_index.py` 后台补充文件时间和视频时长。`frontend/src/LibrarySort.tsx` 提供桌面排序选择。 |
 | 目录检索 | `frontend/src/LibrarySearch.tsx`、`local_video/library_search.py`；共享目录由 `ShareCatalog.directories` 校验，只显示库内相对目录 |
 | 视频观看记录与推荐 | `local_video/watch_history.py` 维护按用户隔离的观看记录和选库轮次。`draw` 只分配候选，前台首帧才能提交展示记录。 |
+| 整理清单 | `frontend/src/PortableBackup.tsx` 和 `local_video/services/portable.py`。桌面文件选择器、一次性预演、同一事务内补缺。 |
 | 评分与垃圾库 | `local_video/video_ratings.py`：两端共享持久评分，只有已登记且独占的文件才可移动；使用签名和目录身份验证回收、恢复 |
 | 测试和开发说明 | `tests/`（Python）、`frontend/tests/`（单元与浏览器回归）、`docs/` |
 

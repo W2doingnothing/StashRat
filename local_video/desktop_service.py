@@ -22,6 +22,7 @@ from .services.tools import MediaToolsService
 from .services.media import MediaService
 from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
+from .services.portable import Portable
 from .services.local_library import LocalLibraryService
 from .library_search import search_options
 from .library_sort import CardSort
@@ -86,6 +87,7 @@ class DesktopService:
             self._lan_share.catalog.remember_reading = lambda: self._settings["comic_remember_progress"]
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
+            self._portable = Portable(self._groups,self._store.video_ratings,self._libraries,self._native)
             self._sort_index = SortIndexer(self._store)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,
                                          self._groups)
@@ -193,6 +195,8 @@ class DesktopService:
             **{name: (lambda p, action=name: self._media.open(action, p))
                for name in ('open_profile', 'open_tweet', 'open_folder', 'open_media')},
             'file_forget': self._file_sync.forget,
+            'metadata_export': self._portable.export, 'metadata_preview': self._portable.preview,
+            'metadata_apply': self._portable.apply,
             'file_status': lambda p: self._file_sync.status(),
             'file_recheck': lambda p: self._file_sync.notify(),
             'video_history_clear': lambda p: self._store.watch.clear('desktop'),
