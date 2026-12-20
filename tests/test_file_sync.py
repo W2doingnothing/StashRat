@@ -169,6 +169,119 @@ class FileSyncTests(unittest.TestCase):
         self.assertEqual(result['done'],0)
         self.assertFalse(self.collection.excluded(self.library,self.entry))
 
+    def auto_config(self,action='enable',**kwargs):
+        result = self.service.call('file_auto_configure',dict(action=action,library_id=self.library,**kwargs))
+        self.assertTrue(result['ok'],result)
+        return result['data']
+
+    def picture(self,name,color='red'):
+        from PIL import Image
+        path = self.root/name
+        Image.new('RGB',(5,5),color).save(path)
+        return path
+
+    def registered(self,path):
+        return self.collection.one('SELECT * FROM local_locations WHERE path=?',(str(path),))
+
+    def test_auto_import_baseline_restart_slow_copy_and_duplicate(self):
+        existing = self.picture('old.png')
+        self.assertFalse(self.sync.status(dict(library_id=self.library))['auto']['enabled'])
+        self.auto_config()
+        self.sync.auto.tick(set(),True,100)
+        path = self.picture('new.png')
+        self.sync.auto.tick({path},False,101)
+        self.picture('new.png','blue')
+        self.sync.auto.tick(set(),False,110)
+        self.sync.auto.tick({path},False,115)
+        self.assertIsNone(self.registered(path))
+        self.sync.auto.tick(set(),False,121)
+        self.assertTrue(self.registered(path)['scanned'])
+        again = self.picture('duplicate.png','blue')
+        missed = self.picture('offline.png','green')
+        from local_video.services.auto_import import AutoImport
+        auto = AutoImport(self.sync)
+        auto.tick(set(),True,130)
+        auto.tick(set(),False,142)
+        self.assertIsNone(self.registered(existing))
+        self.assertIsNone(self.registered(again))
+        self.assertIsNotNone(self.registered(missed))
+        self.assertEqual(len(self.collection.rows('SELECT * FROM local_memberships')),3)
+
+    def test_auto_import_shared_consent_pause_and_disable(self):
+        from types import SimpleNamespace
+        self.addCleanup(setattr,self.service._lan_share,'_profile',self.service._lan_share._profile)
+        self.service._lan_share._profile = lambda:(None,SimpleNamespace(libraries={self.library:str(self.root)}))
+        self.auto_config()
+        auto = self.sync.auto
+        auto.tick(set(),True,100)
+        path = self.picture('new.png')
+        auto.tick({path},False,101)
+        auto.tick(set(),False,112)
+        self.assertIsNone(self.registered(path))
+        self.auto_config('sharing',share=True)
+        self.auto_config('pause')
+        auto.tick(set(),True,120)
+        self.assertIsNone(self.registered(path))
+        self.auto_config('resume')
+        auto.tick(set(),True,121)
+        auto.tick(set(),False,135)
+        self.assertTrue(self.registered(path))
+        another = self.picture('stop.png','yellow')
+        auto.tick({another},False,140)
+        self.auto_config('disable')
+        auto.tick(set(),True,160)
+        self.assertIsNone(self.registered(another))
+
+    def test_auto_import_folder_trash_skip_and_invalid(self):
+        folder = self.root/'watch'
+        folder.mkdir()
+        self.service._native.choose_folder = lambda:str(folder)
+        data = self.path.read_bytes()
+        self.trash_video()
+        self.auto_config(subfolder=True)
+        auto = self.sync.auto
+        auto.tick(set(),True,100)
+        copy = folder/'renamed.mp4'
+        copy.write_bytes(data)
+        outside = self.picture('elsewhere.png')
+        bad = folder/'bad.png'
+        bad.write_bytes(b'broken')
+        good = self.picture('watch/safe.png')
+        auto.tick({bad,good,copy,outside},False,101)
+        auto.tick(set(),False,115)
+        self.assertTrue(self.registered(good))
+        for path in [copy,bad,outside]:
+            self.assertIsNone(self.registered(path))
+        self.assertEqual(self.sync.status(dict(library_id=self.library))['auto']['failed'],1)
+        self.collection.exclude(self.library,self.registered(good)['entry'])
+        duplicate = self.picture('watch/again.png')
+        auto.tick({duplicate},False,120)
+        auto.tick(set(),False,135)
+        self.assertIsNone(self.registered(duplicate))
+
+    def test_auto_import_root_identity_and_conflicting_work(self):
+        self.auto_config()
+        auto = self.sync.auto
+        auto.tick(set(),True,1)
+        path = self.picture('offline.png')
+        auto.tick({path},False,2)
+        self.service._file_batches.state = dict(stage='applying')
+        auto.tick(set(),False,15)
+        self.assertIsNone(self.registered(path))
+        self.service._file_batches.state = {}
+        moved = self.root.with_name('unplugged')
+        self.root.rename(moved)
+        self.root.mkdir()
+        replacement = self.picture('offline.png','green')
+        auto.tick(set(),True,30)
+        auto.tick(set(),False,50)
+        self.assertIsNone(self.registered(replacement))
+        self.root.rename(self.root.with_name('replacement'))
+        moved.rename(self.root)
+        auto.tick(set(),True,60)
+        auto.tick(set(),False,75)
+        self.assertTrue(self.registered(path))
+
     def trash_video(self):
         trash = self.root.parent/'trash'
         trash.mkdir()

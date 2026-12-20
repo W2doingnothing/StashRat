@@ -203,6 +203,7 @@ class DesktopService:
             'similar_scan': self._similar.scan, 'similar_mark': self._similar.mark,
             'metadata_export': self._portable.export, 'metadata_preview': self._portable.preview,
             'metadata_apply': self._portable.apply,
+            'file_auto_configure': self._file_sync.auto.configure,
             'file_batch': self._file_batches.command,
             'file_batch_status': lambda p: dict(self._file_batches.state),
             'file_status': self._file_sync.status,

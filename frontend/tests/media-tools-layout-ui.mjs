@@ -40,7 +40,11 @@ try {
         if(p.action==="dismiss")window.task=null;
         return ok(true);
       }
-      if (action === "file_status") return ok({trash:2,revision:1,total:p.library_id?26:1,offset:p.offset||0,selection:[4,5],items:[
+      if (action === "file_auto_configure") {
+        window.auto={enabled:p.action!=="disable",paused:p.action==="pause",ready:true,shared:true,share:false,folder:"test"};
+        return ok(true);
+      }
+      if (action === "file_status") return ok({auto:window.auto||{enabled:false,shared:true},trash:2,revision:1,total:p.library_id?26:1,offset:p.offset||0,selection:[4,5],items:[
         {state:"missing",label:"test-only.mp4",library:"fixture",entry:3,location:p.offset?5:4,selectable:true,removable:true}]});
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
@@ -61,6 +65,14 @@ try {
   await files.getByRole("button",{name:"重新定位"}).waitFor();
   await files.getByRole("button",{name:"移除失效记录"}).waitFor();
   await files.getByLabel("文件状态媒体库").selectOption("fixture");
+  await files.getByText(/新文件自动入库 · 仅提醒/).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await files.getByText("监控整个媒体库").click();
+  await files.getByText("允许新内容自动共享").waitFor();
+  await files.getByText("暂停自动入库").click();
+  await files.getByText("继续自动入库").waitFor();
+  await files.getByText("关闭自动入库").click();
+  await files.getByText(/新文件自动入库 · 仅提醒/).click();
   await files.getByText("选择本页").click();
   await files.getByText("下一页").click();
   await files.getByLabel("选择记录 26").check();

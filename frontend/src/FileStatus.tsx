@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
+import { AutoImport, type AutoStatus } from "./AutoImport";
 import { FileBatchPanel } from "./FileBatchPanel";
 import { Button } from "./components/ui/button";
 import type { Library } from "./types";
@@ -11,7 +12,7 @@ const labels = {
   offline: "媒体库离线", root_changed: "目录身份变化", new: "待扫描",
 };
 type Item = {selectable?:boolean; source?:string; reason?:string; state: keyof typeof labels; label: string; library?:string; entry?:number; location?:number; removable?:boolean};
-type Status = {offset?:number; counts?:Record<string,number>; selection?:number[]; trash?:number; items:Item[]; total:number; revision:number};
+type Status = {auto?:AutoStatus; offset?:number; counts?:Record<string,number>; selection?:number[]; trash?:number; items:Item[]; total:number; revision:number};
 
 export function FileStatus({libraries,privacy,scan,openTrash}:{
   openTrash:()=>void; libraries: Library[]; privacy:boolean; scan:(library:Library)=>void
@@ -93,6 +94,8 @@ export function FileStatus({libraries,privacy,scan,openTrash}:{
         {!!selected.length && <Button size="sm" variant="outline" disabled={busy} onClick={()=>select([])}>取消选择（{selected.length}）</Button>}
       </> : <small>选择一个媒体库后可批量操作</small>}
     </div>
+    {scope && status?.auto && <AutoImport key={scope} library={scope} status={status.auto}
+      privacy={privacy} refresh={()=>reload(n=>n+1)}/>}
     <FileBatchPanel scope={scope} selected={selected} privacy={privacy}
       libraryName={id=>privacy?"当前任务":libraries.find(l=>l.id===id)?.name||"媒体库"}
       finished={()=>{select([]);reload(v=>v+1);}}/>

@@ -49,6 +49,8 @@ Use 批量重新定位 to search a chosen directory by content. Check the previe
 
 **Clean missing records** checks scanned files again at confirmation and skips possible matches. It only unlinks entries and adds them to the library scan exclusions. Review affected groups first. Undo restores unchanged links, group order and covers. No disk space is reclaimed. Folder comics and drive roots require individual review.
 
+In **Media tools → File status**, select a library and expand automatic import. Reminders are the default. Choose a folder or the whole library (drive roots need a subfolder), then wait for the baseline to finish. While running, including in the tray, the desktop registers new images and videos in place after at least 10 stable seconds. It checks again at startup. Use manual scan for existing files, comics and unsupported media. A shared library requires separate permission for automatic sharing. Pause keeps the baseline, disabling removes it without changing imported items.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.

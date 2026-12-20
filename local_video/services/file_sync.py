@@ -9,6 +9,7 @@ from pathlib import Path
 import threading
 import time
 
+from .auto_import import AutoImport
 from .directory_watch import DirectoryWatch
 from ..archive import original_path
 from ..images import is_alias
@@ -82,6 +83,8 @@ class FileSync:
                     job INTEGER PRIMARY KEY, path TEXT, signature TEXT, digest TEXT);
             """)
 
+        self.auto = AutoImport(self)
+
     def notify(self,path=None):
         with self.lock:
             if path is None or len(self.changes)>=MAX_EVENTS:
@@ -121,6 +124,8 @@ class FileSync:
             AND (?='' OR library=?)""",(lib or '',lib or ''))['n']
         result = dict(items=rows[offset:offset+limit],total=len(rows),offset=offset,counts=counts,
                       revision=self.store.files_revision,trash=trash)
+        if lib:
+            result['auto'] = self.auto.status(lib)
         if p.get('select') and lib:
             result['selection'] = [row['location'] for row in rows if row.get('selectable')]
         return result
@@ -170,6 +175,9 @@ class FileSync:
 
     def _subscribe(self,roots):
         requested = {p:True for p in roots.values() if p != Path(p.anchor)}
+        for folder in self.auto.watched():
+            if any(root==Path(root.anchor) and root in folder.parents for root in roots.values()):
+                requested[folder] = True
         for folder in self.external:
             if len(requested)>=MAX_WATCHES:
                 break
@@ -211,6 +219,7 @@ class FileSync:
                         self.full,self.changes = False,set()
                     if full or changes or self.retry:
                         self.check(None if full else changes | self.retry)
+                    self.auto.tick(changes,full)
                 except Paused:
                     break
                 except Exception:
