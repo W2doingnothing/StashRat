@@ -27,7 +27,7 @@ Share selected libraries with mobile browsers on the same LAN. Sharing is off by
 
 ## Install on Windows
 
-1. Download `StashRat-0.10.0-windows-x64.zip` from [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest).
+1. Download the asset ending in `-windows-x64.zip` from [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest).
 2. Extract the entire ZIP to a folder on your computer. Keep the runtime folder beside `StashRat.exe`.
 3. Open `StashRat.exe`. Install [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if Windows reports it missing.
 

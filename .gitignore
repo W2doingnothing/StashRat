@@ -45,6 +45,17 @@ logs/
 *.log
 lan-access.log.1
 instance.lock
+# Local UI state, automation and test diagnostics
+window-size.json
+random-window-geometry.json
+x-download-hold.json
+x-likes-automation.json
+desktop-smoke.json
+smoke-result.json
+*.sqlite-*
+*.log.[0-9]*
+*.pfx
+*.p12
 # Local-only material
 /audit/
 /.audit/

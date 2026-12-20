@@ -29,7 +29,7 @@ StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
 
 ## Windows 安装
 
-1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载 `StashRat-0.10.0-windows-x64.zip`。
+1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载该版本附件中以 `-windows-x64.zip` 结尾的程序包。
 2. 完整解压到本地文件夹，保留 `StashRat.exe` 旁边的运行目录。
 3. 双击 `StashRat.exe`。如果系统提示缺少 WebView2，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 

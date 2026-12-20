@@ -22,6 +22,8 @@ npm run test:ui --prefix frontend
 
 测试只用临时目录、合成视频和本机 HTTP 服务，不使用实际账号和下载队列。
 
+参考[同类产品对比、开发流程与 GitHub 托管审阅](docs/product-and-engineering-review.md)，提交前检查作者及提交者均使用预期的公开身份。
+
 ## 每次更新
 
 1. 用户可见修改写入 CHANGELOG.md 的“未发布”。
