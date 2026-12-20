@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Reconcile file notifications against registered locations; never move or erase user files."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import itertools
 import json
 import logging
@@ -95,14 +95,53 @@ class FileSync:
             self.worker.join(timeout=ROOT_CHECK_SECONDS)
         return not self.worker.is_alive()
 
-    def status(self):
+    def status(self,p=None):
+        p = p or {}
+        lib = p.get('library_id')
+        state = p.get('state')
+        roots = self._libraries()
         with self.lock:
             rows = list(self.issues.values())
-            rows.extend(dict(state='new',label=p.name,library=lib)
-                        for p,(lib,_,when) in self.pending.items()
+            rows.extend(dict(state='new',label=str(path.relative_to(roots[key])),library=key)
+                        for path,(key,_,when) in self.pending.items()
+                        if key in roots and roots[key] in path.parents
                         if time.monotonic()-when >= STABLE_SECONDS)
-        trash = self.collection.one("SELECT COUNT(*) n FROM video_trash WHERE phase!='expired'")['n']
-        return dict(items=rows[:STATUS_LIMIT],total=len(rows),revision=self.store.files_revision,trash=trash)
+        if lib:
+            rows = [row for row in rows if row.get('library')==lib]
+        counts = Counter(row['state'] for row in rows)
+        if state:
+            rows = [row for row in rows if row['state']==state]
+        rows.sort(key=lambda r:(r.get('library') or '',r['state'],r['label'],r.get('location',0)))
+        limit = min(STATUS_LIMIT,max(1,p.get('limit',STATUS_LIMIT)))
+        offset = min(max(0,p.get('offset',0)), max(0,len(rows)-1)//limit*limit)
+        trash = self.collection.one("""SELECT COUNT(*) n FROM video_trash WHERE phase!='expired'
+            AND (?='' OR library=?)""",(lib or '',lib or ''))['n']
+        result = dict(items=rows[offset:offset+limit],total=len(rows),offset=offset,counts=counts,
+                      revision=self.store.files_revision,trash=trash)
+        if p.get('select') and lib:
+            result['selection'] = [row['location'] for row in rows if row.get('selectable')]
+        return result
+
+    def local_issue(self,row,state):
+        entry = row['entry']
+        links = self.collection.rows("SELECT library FROM local_memberships WHERE entry=?",(entry,))
+        library = row['owner'] or (links[0]['library'] if len(links)==1 else None)
+        path,root = Path(row['path']),Path(row['root'])
+        telegram = self.collection.one('SELECT 1 FROM telegram_saved WHERE entry=?',(entry,))
+        source = 'Telegram' if telegram else '库内' if row['managed'] else '外部引用'
+        reason = ''
+        if state!='missing':
+            reason = '请单独核实' if state=='changed' else '等待核对'
+        elif telegram:
+            reason = '归档附件不能批量修改'
+        elif len(links)!=1 or links[0]['library']!=library or len(self.collection.location_rows(entry))!=1:
+            reason = '存在其他位置或库关联'
+        elif self.collection.one('SELECT 1 FROM duplicate_links WHERE source_path=? OR target_path=?',
+                                 (str(path),str(path))):
+            reason = '去重关联受保护'
+        return dict(state=state,label=str(path.relative_to(root)) if root in path.parents else path.name,
+                    library=library,entry=entry,location=row['id'],source=source,reason=reason,
+                    selectable=not reason,removable=bool(not reason and row['scanned'] and row['owner']))
 
     def forget(self,p):
         self.service._tasks.require_maintenance()
@@ -399,11 +438,7 @@ class FileSync:
                 continue
             state = self._local_state(row,targets,path in parents or path in touched)
             if state:
-                issues[key] = dict(state=state,label=path.name,library=row['owner'],entry=row['entry'],
-                                   location=row['id'],removable=bool(
-                                       row['scanned'] and row['owner'] and state=='missing'
-                                       and len(self.collection.location_rows(row['entry']))==1
-                                       and not self.collection.one('SELECT 1 FROM telegram_saved WHERE entry=?',(row['entry'],))))
+                issues[key] = self.local_issue(row,state)
             if not state and not path.exists():
                 for dest in targets.get(tuple(json.loads(row['sig']))[:2],()):
                     moved.add(path)
@@ -458,7 +493,7 @@ class FileSync:
             state = self._download(job,path)
             if state:
                 unavailable.add(key)
-                issues[key] = dict(state=state,label=path.name,library=lib)
+                issues[key] = dict(state=state,label=path.name,library=lib,source='X',reason='请通过下载归档核对')
             else:
                 unavailable.discard(key)
         pending = self.pending.copy()

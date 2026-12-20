@@ -29,6 +29,25 @@ class FileSyncTests(unittest.TestCase):
         self.collection.set_tags(self.entry,['tag'])
         self.sync.check()
 
+    def test_status_selection_spans_pages_and_is_scoped(self):
+        self.sync.issues = {('local',i):dict(state='missing',library=self.library,label=str(i),
+                             entry=i,location=i,selectable=True) for i in range(1,226)}
+        self.sync.issues['other'] = dict(library='other',state='offline',label='external')
+        request = dict(library_id=self.library,state='missing',limit=25,select=True)
+        page = self.service.call('file_status',request)
+        self.assertTrue(page['ok'],page.get('error'))
+        self.assertEqual(page['data']['total'],225)
+        self.assertEqual(len(page['data']['items']),25)
+        selected = page['data']['selection']
+        self.assertEqual(len(set(selected)),225)
+        self.sync.issues[('local',226)] = dict(state='missing',library=self.library,label='new',
+                                             location=226,selectable=True)
+        tail = self.service.call('file_status',dict(request,offset=225))['data']
+        self.assertEqual([item['location'] for item in tail['items']],[226])
+        self.assertNotIn(226,selected)
+        self.assertEqual(tail['counts']['missing'],226)
+        self.assertTrue(self.service.call('file_status',dict(offset=9999,limit=25))['data']['items'])
+
     def trash_video(self):
         trash = self.root.parent/'trash'
         trash.mkdir()

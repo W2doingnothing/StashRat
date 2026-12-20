@@ -201,7 +201,7 @@ class DesktopService:
             'similar_scan': self._similar.scan, 'similar_mark': self._similar.mark,
             'metadata_export': self._portable.export, 'metadata_preview': self._portable.preview,
             'metadata_apply': self._portable.apply,
-            'file_status': lambda p: self._file_sync.status(),
+            'file_status': self._file_sync.status,
             'file_recheck': lambda p: self._file_sync.notify(),
             'video_history_clear': lambda p: self._store.watch.clear('desktop'),
             'video_view': self._playback.observe,

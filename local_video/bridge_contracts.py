@@ -121,7 +121,7 @@ ACTIONS={
     'similar_scan':dict(library_id=ID), 'similar_mark':dict(library_id=ID,left=JOB,right=JOB,choice=ID),
     'metadata_export':dict(library_id=ID,progress=B), 'metadata_preview':dict(library_id=ID,progress=B),
     'metadata_apply':dict(library_id=ID,token=ID),
-    'file_status':{}, 'file_recheck':{},
+    'file_status':dict(library_id=S,state=S,offset=I,limit=I,select=B), 'file_recheck':{},
     'video_history_clear':{},
     'video_open':dict(id=JOB,source=Field(str,required=True,max_length=5),location_id=I),
     'video_view':dict(token=ID,watched=Field(bool,required=True)),
