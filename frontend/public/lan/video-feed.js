@@ -13,6 +13,51 @@ const WATCH_SECONDS = 3;
 const WATCH_FRACTION = 0.5;
 const MAX_SAMPLE_SECONDS = 1;
 
+// Inspect a bounded header after a playback error. Never fetch the whole clip.
+const PROBE_BYTES = 64 * 1024;
+const PROBE_TIMEOUT_MS = 4000;
+const VIDEO_FORMATS = new Map([
+  ['hvc1','HEVC'],['hev1','HEVC'],['avc1','H.264'],['avc3','H.264'],['av01','AV1'],['vp09','VP9'],
+]);
+function sampleDescription(buffer) {
+  const bytes=new Uint8Array(buffer),view=new DataView(buffer);
+  const descriptionBytes=24;
+  for(let i=0;i+descriptionBytes<=bytes.length;i++){
+    if(bytes[i+4]!==115 || view.getUint32(i+4)!==0x73747364)continue; // stsd
+    const size=view.getUint32(i),entry=view.getUint32(i+16);
+    if(size<descriptionBytes || i+size>bytes.length || !view.getUint32(i+12) || entry<8 || entry>size-16)continue;
+    const codec=VIDEO_FORMATS.get(String.fromCharCode(...bytes.subarray(i+20,i+24)));
+    if(codec)return codec;
+  }
+}
+export async function playbackIssue(code,item,request) {
+  if(code===2)return '网络中断，请检查连接后重试。';
+  const issue=code===3?'视频解码失败':'浏览器无法播放这条视频';
+  const fallback=issue+'。请尝试其他浏览器或在电脑端检查文件。';
+  if(!item?.url)return fallback;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),PROBE_TIMEOUT_MS);
+  try{
+    let start=0;
+    for(let part=0;part<2;part++){
+      const r=await request(item.url,{headers:{Range:'bytes='+start+'-'+(start+PROBE_BYTES-1)},signal:controller.signal});
+      if(r.status===401)return '共享会话已结束，请重新登录。';
+      if(r.status===403 || r.status===404)return '链接已失效或文件已移动，请重新打开媒体库。';
+      const length=Number(r.headers.get('Content-Length'));
+      if(r.status!==206 || length>PROBE_BYTES){await r.body?.cancel();break;}
+      const range=r.headers.get('Content-Range')||'';
+      const size=Number(range.split('/')[1]);
+      if(!Number.isSafeInteger(size)||size<=0){await r.body?.cancel();break;}
+      const codec=sampleDescription(await r.arrayBuffer());
+      if(codec)return issue+'。检测到 '+codec+'，请尝试支持该编码的浏览器或在电脑端播放。';
+      if(size<=PROBE_BYTES)break;
+      start=size-PROBE_BYTES;
+    }
+  }catch{ /* Keep the original error when the host cannot be reached. */ }
+  finally{clearTimeout(timer);}
+  return fallback;
+}
+
 export function trackViewing(video, item, request, active) {
   const report = (watched) => {
     if (watched ? item.watched : item.shown) return;
@@ -831,7 +876,13 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
           retryUsed = true;
           networkRetry = setTimeout(resume, NETWORK_RETRY_MS);
         }
-      } else feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+      } else {
+        const failedItem=playingItem;
+        feedStatus('浏览器无法播放这条视频。可以滑到下一条。');
+        void playbackIssue(media.error?.code,failedItem,request).then(reason=>{
+          if(active() && playingItem===failedItem && media.error)feedStatus(reason+' 可滑到下一条。');
+        });
+      }
     });
   }
   bindFeedVideo(video);

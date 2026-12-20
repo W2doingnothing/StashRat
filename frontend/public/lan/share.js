@@ -1,5 +1,5 @@
 import { createComicReader, readHistory } from './comic-reader.js';
-import { createVideoFeed, trackViewing } from './video-feed.js';
+import { createVideoFeed, trackViewing, playbackIssue } from './video-feed.js';
 import { releaseVideo } from './feed-buffer.js';
 
 const $ = id => document.getElementById(id);
@@ -229,7 +229,9 @@ function openMedia(item){
     $('media').append(hint,retry);
     // Native media errors do not include the HTTP status. Recheck the session
     // without fetching the media a second time or persisting its ticket.
-    void request('/api/rating-session').catch(()=>{});
+    if(item.kind==='video'){
+      void playbackIssue(media.error?.code,item,request).then(text=>{if(hint.isConnected)hint.textContent=text;});
+    }else void request('/api/rating-session').catch(()=>{});
   };
   media.addEventListener('error',failed,{once:true});
   clearPreview();
