@@ -154,6 +154,34 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(self.call('snapshot',{**args,'view':'sources','tags':['旅行']})['total'],1)
         self.assertEqual(self.call('snapshot',{**args,'view':'sources','untagged':True})['total'],0)
 
+    def test_library_cards_saved_fresh(self):
+        library = self.service._libraries.get()
+        lib = library['id']
+        root = Path(library['path'])
+        root.mkdir(parents=True,exist_ok=True)
+        store = self.service._store
+        ids = []
+        for i in range(5):
+            path = root/f'{i}.mp4'
+            path.write_bytes(bytes([i]))
+            ids.append(self.service._local.collection.add(dict(kind='video',title=str(i),extension='mp4',
+                bytes=1,pages=[]),sha256(bytes([i])).hexdigest(),path,root,lib,True))
+        options = dict(fresh=True,query='',tags=[],untagged=False)
+        self.call('library_filters',dict(library_id=lib,name='未看',value=options))
+        saved = self.call('library_filters',dict(library_id=lib))
+        args = dict(library_id=lib,limit=2,**saved[0]['value'])
+        self.assertEqual(5,self.call('library_cards',args)['total'])
+        with store.lock,store.db as db:
+            db.execute("INSERT INTO video_views VALUES ('desktop',?,0,1)",('hash:'+sha256(bytes([0])).hexdigest(),))
+            db.execute("INSERT INTO video_views VALUES ('other',?,0,1)",('hash:'+sha256(bytes([1])).hexdigest(),))
+            store.video_ratings._write_score(store.video_ratings._key('local',lib,ids[-1]),4)
+        first = self.call('library_cards',args)
+        self.assertEqual(3,first['total'])
+        self.assertEqual(3,self.call('local_library',args)['total'])
+        second = self.call('library_cards',dict(args,offset=2))
+        self.assertEqual(set(ids[1:-1]),{r['entry']['id'] for r in first['items']+second['items']})
+        self.assertEqual([],self.call('library_filters',dict(library_id=lib,name='未看',remove=True)))
+
     def test_library_cards_interleaves_archived_content_and_filters_before_paging(self):
         library = self.service._libraries.get()
         folder = Path(library['path'])

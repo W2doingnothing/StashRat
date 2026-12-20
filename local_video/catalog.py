@@ -300,7 +300,15 @@ class Catalog:
                 WHERE g.ignored=0 AND (""" + search + ') ORDER BY j.id', args).fetchall()
 
     def saved_cards_query(self, output, query, tags, untagged, *, sorting=None, library=None, **options):
+        fresh = options.pop('fresh',False)
         cte, search, args = self._page_query(query, output, tags, untagged, True, archive_order=True, sort_metric=sorting.social(library) if sorting else ('NULL',[]), **options)
+        if fresh:
+            search = f"({search})" + """ AND EXISTS(SELECT 1 FROM scoped s JOIN jobs j ON j.id=s.id
+                WHERE s.tweet_id=g.tweet_id AND s.media_type='video' AND NOT EXISTS(
+                  SELECT 1 FROM video_ratings WHERE key=json_array('x',?,s.tweet_id,s.media_id))
+                AND NOT EXISTS(SELECT 1 FROM video_views WHERE viewer='desktop' AND watched AND media=
+                  CASE WHEN COALESCE(j.sha256,'')='' THEN 'x:'||j.id ELSE 'hash:'||lower(j.sha256) END))"""
+            args.append(library)
         return cte + 'SELECT g.tweet_id,g.newest,g.ignored,g.added,g.metric FROM grouped g WHERE ' + search, args
 
     def _page_query(self, query, output, tags, untagged, saved_only, author_key='', source_key='', archive_order=False, *, sort_metric=None, field='all', folder='', recursive=True):

@@ -45,7 +45,7 @@ class LocalGroups:
 
     def page(self, library, query, tags, untagged, offset, limit, *, sorting=CardSort(), **options):
         with self.lock:
-            if sorting == CardSort() and not self.collection.one("""SELECT 1 FROM local_groups WHERE library=?
+            if not options.get('fresh') and sorting == CardSort() and not self.collection.one("""SELECT 1 FROM local_groups WHERE library=?
                                          UNION ALL SELECT 1 FROM telegram_saved WHERE library=? LIMIT 1""",
                                        (library, library)):
                 return self.collection.page(library,query,tags,untagged,offset,limit,**options)
@@ -69,7 +69,14 @@ class LocalGroups:
                 else:
                     words.append(word)
             query = ' '.join(words)
+        fresh = options.pop('fresh',False)
         suffix, params = self.collection.filters(query,tags,untagged,grouped=True,telegram=True,**options)
+        if fresh:
+            suffix += """ AND e.kind='video' AND NOT EXISTS(
+                SELECT 1 FROM video_views WHERE viewer='desktop' AND watched
+                AND media='hash:'||lower(e.digest)) AND NOT EXISTS(
+                SELECT 1 FROM video_ratings WHERE key=CASE WHEN mm.id IS NULL
+                THEN json_array('local',m.library,e.id) ELSE json_array('telegram',m.library,mm.id) END)"""
         added = 'COALESCE(saved.added_at,e.added)' if archive_order else 'e.added'
         saved_join = 'LEFT JOIN model_saved saved ON saved.media_id=mm.id' if archive_order else ''
         libraries = [library] if isinstance(library, str) else library

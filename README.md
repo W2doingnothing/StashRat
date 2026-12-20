@@ -23,6 +23,10 @@ Random playback favors unseen and unrated videos. Preloading does not count as w
 
 In Media Tools → 整理清单 choose a library and export a new JSON file. Keep it private. Tags and collection names may identify you. After importing the same local files on another drive, choose the target library, preview the file and confirm. Matching uses content digests, never paths. The 32 MiB manifest includes local tags, ordered groups with covers and positive scores. Enable comic progress explicitly on both sides. Missing or conflicting updates and changes to shared tags or reading positions are skipped. Existing scores are preserved. This excludes media bytes, downloaded X and Telegram records, account data, file locations, free text bodies, watch logs and trash.
 
+## Saved filters (development builds from 0.10.4)
+
+In a desktop library, combine a query, tags, folder, sorting and the optional 未看且未评分 checkbox. Use 保存筛选 to name the combination. Reapplying it evaluates current desktop viewing records and library ratings before pagination. A group qualifies if a member matches. Filters are private to the local database and library. Privacy mode hides the controls. Delete obsolete filters using 删除筛选.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.

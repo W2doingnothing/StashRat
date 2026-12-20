@@ -323,6 +323,12 @@ finally:
   await page.locator("#prev").click();
   await gallery.getByRole("button",{name:/Readable first page/}).waitFor();
   assert.deepEqual(cursors,[0,24,49,0,24]);
+  await page.locator("#search").fill("changed");
+  await Promise.all([
+    page.waitForResponse(r=>r.url().includes("q=changed") && r.url().includes("offset=24")),
+    page.locator("#next").click(),
+  ]);
+  assert.deepEqual(cursors.slice(-2),[0,24]);
   await page.unroute(browsePath,browseFixture);
   await page.getByRole("button",{name:"退出",exact:true}).click();
   await page.getByRole("heading",{name:"打开媒体库"}).waitFor();

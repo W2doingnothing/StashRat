@@ -132,6 +132,7 @@ class DesktopService:
             'snapshot': self._queries.snapshot,
             'library_set_sort': self._queries.library_set_sort,
             'library_directories': self._queries.library_directories,
+            'library_filters': self._queries.library_filters,
             'library_cards': self._queries.library_cards,
             'filters': self._tools.filters, 'filters_clear': self._tools.clear_filters,
             'removal_plan': self._tools.plan_removal, 'removal_start': self._tools.start_removal,

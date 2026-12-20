@@ -9,6 +9,7 @@ import { TelegramAccountSettings } from "./TelegramAccountSettings";
 import { AutomationSettings, DesktopSettings } from "./AutomationSettings";
 import { XAccounts } from "./XAccounts";
 import { XLikesStatus } from "./XLikesStatus";
+import { SavedFilters } from "./SavedFilters";
 import { DirectoryFilter, type LibraryFilter } from "./LibrarySearch";
 import { LocalImportDialog, LocalLibrary } from "./LocalLibrary";
 import { AutoFlattenSettings, LibraryMigration } from "./LibraryStorage";
@@ -822,7 +823,13 @@ function Workspace() {
                     filterLibrary({ ...libraryFilter, ...next });
                     void call("library_set_sort", { library_id: currentLibrary.id, ...next })
                       .catch(() => notify("排序已切换，偏好保存失败"));
-                  }}/>}
+                  }}>
+                  {!data.settings.privacy_mode && <SavedFilters library={currentLibrary.id}
+                    value={{...libraryFilter,query,tags:tagFilters,untagged}} notify={notify}
+                    apply={({query,tags,untagged,...next})=>{
+                      setQuery(query);setTagFilters(tags);setUntagged(untagged);filterLibrary(next);
+                    }}/>}
+                </DirectoryFilter>}
                 {(!studio || isCollection) && tagControls}
                 {(!studio || isCollection) && !(showLocalContent && (mixedCollection || localView)) && resultsToolbar}
                 <div

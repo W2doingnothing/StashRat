@@ -44,6 +44,11 @@ try {
     window.pywebview = { api: { async call(action, p = {}) {
       window.cardRequests.push({ action, p });
       if (action === "snapshot" || action === "bootstrap") return ok(snapshot);
+      if (action === "library_filters") {
+        if(p.remove)window.saved=[];
+        if(p.value)window.saved=[{name:p.name,value:p.value}];
+        return ok(window.saved||[]);
+      }
       if (action === "library_directories") return ok([
         {path:"F:/Fixture", count:2, direct:0}, {path:"F:/Fixture/Album", count:2, direct:2},
       ]);
@@ -119,6 +124,16 @@ try {
   const grid = page.locator(".collection-content-list");
   const cards = grid.locator(":scope > .library-media-card");
   await cards.nth(23).waitFor();
+  await page.getByText("未看且未评分",{exact:true}).click();
+  await page.waitForFunction(()=>window.cardRequests.some(r=>r.action==="library_cards"&&r.p.fresh));
+  await page.getByRole("button",{name:"保存筛选",exact:true}).click();
+  await page.getByPlaceholder("筛选名称").fill("视频待看");
+  await page.getByRole("button",{name:"保存条件"}).click();
+  await page.getByText("未看且未评分",{exact:true}).click();
+  await page.getByLabel("已存筛选").selectOption({label:"视频待看"});
+  await page.getByRole("checkbox",{name:"未看且未评分"}).waitFor();
+  assert.ok(await page.getByRole("checkbox",{name:"未看且未评分"}).isChecked());
+  await page.getByText("未看且未评分",{exact:true}).click();
   assert.equal(await grid.count(), 1);
   assert.equal(await page.getByRole("heading", { name: "本地导入", exact: true }).count(), 0);
   assert.deepEqual(await cards.evaluateAll((nodes) => nodes.slice(0, 3).map((n) => n.dataset.librarySource)),

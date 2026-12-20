@@ -4,7 +4,7 @@ import { call } from "./api";
 import "./library-search.css";
 import { initialOrder, LibrarySort, type Sorting } from "./LibrarySort";
 
-export type LibraryFilter = Sorting & { search_field: "all" | "name" | "path" | "body"; folder: string; recursive: boolean };
+export type LibraryFilter = Sorting & { fresh?:boolean; search_field: "all" | "name" | "path" | "body"; folder: string; recursive: boolean };
 export const defaultLibraryFilter: LibraryFilter = { ...initialOrder, search_field: "all", folder: "", recursive: true };
 type Directory = { path: string; count: number; direct: number };
 const key = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "").toLowerCase();
@@ -23,7 +23,8 @@ export const directoryName = (path: string, root = "") => {
   return file.slice(0, file.lastIndexOf("/")) || "/";
 };
 
-export function DirectoryFilter({ library, mixed, revision, filter, change, comic, sort }: {
+export function DirectoryFilter({ library, mixed, revision, filter, change, comic, sort, children }: {
+  children?: React.ReactNode;
   comic: boolean; sort: (next: Sorting) => void;
   library: string; mixed: boolean; revision: number; filter: LibraryFilter;
   change: (filter: LibraryFilter) => void;
@@ -99,6 +100,9 @@ export function DirectoryFilter({ library, mixed, revision, filter, change, comi
       </nav>}
       {(folder || open) && <label><input type="checkbox" checked={recursive}
         onChange={event => change({ ...filter, recursive: event.target.checked })}/>包含子目录</label>}
+      {!comic && <label><input type="checkbox" checked={!!filter.fresh}
+        onChange={e=>change({...filter,fresh:e.target.checked})}/>未看且未评分</label>}
+      {children}
       <LibrarySort comic={comic} current={filter} change={sort}/>
     </div>
     {open && <div className="directory-panel">

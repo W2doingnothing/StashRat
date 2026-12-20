@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Content read models, tags and author preferences. No native UI dependency."""
+import json
+from ..bridge_contracts import validate_request
 from .. import __version__
 from ..catalog import normalize_tag
 from ..library_sort import CardSort
@@ -147,6 +149,31 @@ class QueryService:
                 rows.extend(self.store.db.execute(f"""SELECT 'x',tweet_id,{X_PATH} FROM jobs
                     WHERE output=? AND state='completed'""", (library['path'],)))
         return directory_counts(rows, library['path'])
+
+    def library_filters(self,p):
+        library = self.libraries.manager.get(p['library_id'])['id']
+        name = p.get('name','').strip()
+        if ('value' in p or p.get('remove')) and not 1 <= len(name) <= 40:
+            raise ValueError('请输入 1–40 字的筛选名称')
+        with self.store.lock,self.store.db as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS library_filters(
+                library TEXT, name TEXT, value TEXT, PRIMARY KEY(library,name))""")
+            if p.get('remove'):
+                db.execute('DELETE FROM library_filters WHERE library=? AND name=?',(library,name))
+            elif 'value' in p:
+                value = p['value']
+                if value.keys() & {'library_id','offset','limit'}:
+                    raise ValueError('不能保存页码或媒体库')
+                validate_request('library_cards',dict(value,library_id=library))
+                search_options(value)
+                CardSort.parse(value)
+                for tag in value.get('tags',[]):
+                    normalize_tag(tag)
+                if db.execute('SELECT 1 FROM library_filters WHERE library=? AND name=?',(library,name)).fetchone():
+                    raise ValueError('此名称已使用')
+                db.execute('INSERT INTO library_filters VALUES(?,?,?)',(library,name,json.dumps(value)))
+            return [dict(name=k,value=json.loads(v)) for k,v in db.execute(
+                'SELECT name,value FROM library_filters WHERE library=? ORDER BY name',(library,))]
 
     def library_cards(self, p):
         library = self.libraries.manager.get(p['library_id'])

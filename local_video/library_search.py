@@ -29,7 +29,7 @@ def search_options(params):
     field = params.get('search_field', 'all')
     if field not in ('all', 'name', 'path', 'body'):
         raise ValueError('无效的检索范围')
-    return dict(field=field, folder=params.get('folder', ''), recursive=params.get('recursive', True))
+    return dict(field=field, fresh=params.get('fresh',False), folder=params.get('folder', ''), recursive=params.get('recursive', True))
 
 
 def words_for(query, field):
