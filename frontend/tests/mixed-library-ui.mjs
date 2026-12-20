@@ -130,6 +130,7 @@ try {
   await page.getByPlaceholder("筛选名称").fill("视频待看");
   await page.getByRole("button",{name:"保存条件"}).click();
   await page.getByText("未看且未评分",{exact:true}).click();
+  assert.equal(await page.getByLabel("已存筛选").inputValue(),"","edited conditions should permit reapplying the same filter");
   await page.getByLabel("已存筛选").selectOption({label:"视频待看"});
   await page.getByRole("checkbox",{name:"未看且未评分"}).waitFor();
   assert.ok(await page.getByRole("checkbox",{name:"未看且未评分"}).isChecked());

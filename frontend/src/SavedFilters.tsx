@@ -18,6 +18,12 @@ export function SavedFilters({library,value,apply,notify}:{
     }).catch(()=>{if(active)notify("读取筛选失败");}).finally(()=>{if(active)setBusy(false);});
     return ()=>{active=false;};
   },[library]);
+  useEffect(()=>{
+    const saved=items.find(item=>item.name===selected)?.value;
+    if(!saved)return;
+    const fields = Object.keys({...saved,...value}) as (keyof Value)[];
+    if(fields.some(key=>JSON.stringify(saved[key])!==JSON.stringify(value[key])))select("");
+  },[items,selected,value]);
   async function update(remove:boolean) {
     setBusy(true);
     try {

@@ -25,7 +25,7 @@ In Media Tools → 整理清单 choose a library and export a new JSON file. Kee
 
 ## Saved filters (development builds from 0.10.4)
 
-In a desktop library, combine a query, tags, folder, sorting and the optional 未看且未评分 checkbox. Use 保存筛选 to name the combination. Reapplying it evaluates current desktop viewing records and library ratings before pagination. A group qualifies if a member matches. Filters are private to the local database and library. Privacy mode hides the controls. Delete obsolete filters using 删除筛选.
+In a desktop library, combine a query, tags, folder, sorting and the optional 未看且未评分 checkbox. Use 保存筛选 to name the combination. Changing any condition clears the selection so the same filter can be applied again. Reapplying it evaluates current desktop viewing records and library ratings before pagination. A group qualifies if a member matches. Filters are private to the local database and library. Privacy mode hides the controls. Delete obsolete filters using 删除筛选.
 
 ## Account resume (development builds from 0.10.5)
 
