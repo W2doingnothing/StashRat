@@ -112,6 +112,63 @@ class FileSyncTests(unittest.TestCase):
         self.assertFalse(location['managed'])
         self.assertEqual(Path(location['path']).name,'b.mp4')
 
+    def test_cleanup_requires_consent_restores_group_and_survives_restart(self):
+        other = self.root/'kept.mp4'
+        other.write_bytes(b'another video')
+        c = self.collection
+        entry = c.add(dict(kind='video',title='kept',bytes=13,extension='mp4',pages=[]),
+                      fingerprint(other,'video',[]),other,self.root,self.library,True,True)
+        with c.lock,c.db:
+            gid = c.db.execute('INSERT INTO local_groups(library,title,cover) VALUES(?,?,?)',
+                               (self.library,'pair',self.entry)).lastrowid
+            self.service._groups.save_members(self.library,gid,[entry,self.entry])
+        self.path.unlink()
+        preview = self.plan('clean')
+        item = preview['items'][0]
+        self.assertEqual(item['group']['title'],'pair')
+        self.assertFalse(c.excluded(self.library,self.entry))
+        args = dict(token=preview['token'],choices={str(item['id']):0})
+        self.assertFalse(self.service.call('file_batch',dict(action='apply',**args))['ok'])
+        self.assertEqual(self.batch('apply',confirmed=True,**args)['done'],1)
+        self.assertTrue(c.excluded(self.library,self.entry))
+        self.assertEqual(self.service._groups.members(gid),[])
+        self.assertEqual(other.read_bytes(),b'another video')
+        self.service._file_batches.previous()
+        self.assertEqual(self.batch('undo',token=args['token'])['done'],1)
+        self.assertFalse(c.excluded(self.library,self.entry))
+        self.assertEqual(self.service._groups.members(gid),[entry,self.entry])
+        self.assertEqual(self.service._groups.group(self.library,gid)['cover'],self.entry)
+        self.sync.check()
+        self.assertTrue(self.sync.status()['items'][0]['removable'])
+
+    def test_cleanup_rechecks_returned_file_and_new_copy(self):
+        data = self.path.read_bytes()
+        self.path.unlink()
+        for target in [self.path,self.root/'copy.mp4']:
+            preview = self.plan('clean')
+            item = preview['items'][0]
+            self.assertTrue(item['choices'])
+            target.write_bytes(data)
+            result = self.batch('apply',confirmed=True,token=preview['token'],choices={str(item['id']):0})
+            self.assertEqual(result['done'],0)
+            self.assertTrue(result['items'][0]['reason'])
+            self.assertFalse(self.collection.excluded(self.library,self.entry))
+            self.assertEqual(target.read_bytes(),data)
+            target.unlink()
+
+    def test_cleanup_rechecks_rating_and_root(self):
+        loc = self.collection.location_rows(self.entry)[0]['id']
+        self.path.unlink()
+        preview = self.plan('clean')
+        self.service._video_ratings.set_score(self.library,None,self.entry,loc,3)
+        result = self.batch('apply',token=preview['token'],choices={str(loc):0},confirmed=True)
+        self.assertEqual(result['done'],0)
+        preview = self.plan('clean')
+        self.root.rename(self.root.with_name('offline'))
+        result = self.batch('apply',token=preview['token'],choices={str(loc):0},confirmed=True)
+        self.assertEqual(result['done'],0)
+        self.assertFalse(self.collection.excluded(self.library,self.entry))
+
     def trash_video(self):
         trash = self.root.parent/'trash'
         trash.mkdir()

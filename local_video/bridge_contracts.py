@@ -122,7 +122,7 @@ ACTIONS={
     'metadata_export':dict(library_id=ID,progress=B), 'metadata_preview':dict(library_id=ID,progress=B),
     'metadata_apply':dict(library_id=ID,token=ID),
     'file_batch':dict(action=ID,kind=S,library_id=S,locations=Field(list,items=int,max_length=25000),
-                      recursive=B,token=S,choices=Field(dict),external=B),
+                      recursive=B,token=S,choices=Field(dict),external=B,confirmed=B),
     'file_batch_status':{},
     'file_status':dict(library_id=S,state=S,offset=I,limit=I,select=B), 'file_recheck':{},
     'video_history_clear':{},

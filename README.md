@@ -47,6 +47,8 @@ In 文件状态, choose one library for bulk selection. Filter by status, select
 
 Use 批量重新定位 to search a chosen directory by content. Check the preview before applying. Multiple matches and external references require manual selection. Undo changes only the association and leaves files in place. Download archives and shared locations are protected.
 
+**Clean missing records** checks scanned files again at confirmation and skips possible matches. It only unlinks entries and adds them to the library scan exclusions. Review affected groups first. Undo restores unchanged links, group order and covers. No disk space is reclaimed. Folder comics and drive roots require individual review.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.

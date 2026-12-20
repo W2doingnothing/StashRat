@@ -32,7 +32,8 @@ try {
       if (action === "metadata_apply") return ok({changes:1});
       if (action === "file_batch_status") return ok(window.task);
       if (action === "file_batch") {
-        if(p.action==="preview")window.task={stage:"ready",kind:p.kind,library:"fixture",token:"plan",items:[
+        if(p.action==="preview")window.task={stage:"ready",kind:p.kind,library:"fixture",token:"plan",items:p.kind==="clean"?[
+          {id:4,label:"old.mp4",group:{id:1,title:"pair",size:2},choices:[{label:"移除本库关联"}]}]:[
           {id:4,label:"old.mp4",choices:[{label:"new.mp4"}]},
           {id:5,label:"other.mp4",choices:[{label:"one.mp4"},{label:"two.mp4"}]}]};
         if(p.action==="apply") window.task={...window.task,stage:"finished",done:Object.keys(p.choices).length,items:[],undo:true};
@@ -72,6 +73,15 @@ try {
   await files.getByText("确认定位（2）").click();
   await files.getByText(/成功 2 项/).waitFor();
   await files.getByText("撤销本批").waitFor();
+  await files.getByText("收起结果").click();
+  await files.getByText("选择本页").click();
+  await files.getByText("批量清理失效记录").click();
+  await files.getByText(/将解散 1 个/).waitFor();
+  page.once("dialog",dialog=>dialog.dismiss());
+  await files.getByText("确认清理（1）").click();
+  page.once("dialog",dialog=>dialog.accept());
+  await files.getByText("确认清理（1）").click();
+  await files.getByText(/成功 1 项/).waitFor();
   await files.getByText("收起结果").click();
   const backup = page.getByRole("region",{name:"整理清单"});
   await backup.getByText("恢复预演").click();

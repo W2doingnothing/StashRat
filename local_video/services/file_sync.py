@@ -39,10 +39,13 @@ def identity(path):
     return None
 
 
-def walk(root,stop):
+def walk(root,stop,*,strict=False):
+    def on_error(error):
+        if strict:
+            raise error
     if root == Path(root.anchor) or not identity(root):
         return
-    for folder,dirs,files in os.walk(root):
+    for folder,dirs,files in os.walk(root,onerror=on_error):
         if stop.is_set():
             return
         dirs[:] = [d for d in dirs if not d.startswith(('.', '$'))
@@ -151,13 +154,13 @@ class FileSync:
             issue = self.issues.get(('local',location))
         if not issue or not issue.get('removable') or issue['entry']!=entry or issue['library']!=library['id']:
             raise ValueError('文件状态已变化，请重新检查')
+        batches = self.service._file_batches
+        root = batches.root(library['id'])
         with self.store.lock:
-            rows = self.collection.location_rows(entry)
-            if (self.collection.trash_protected(location) or len(rows)!=1 or rows[0]['id']!=location or not rows[0]['scanned']
-                    or Path(rows[0]['root'])!=Path(library['path']) or not identity(Path(library['path']))
-                    or self.collection.state(rows[0])!='missing' or Path(rows[0]['path']).exists()
-                    or self.collection.one('SELECT 1 FROM telegram_saved WHERE entry=?',(entry,))):
+            row = batches.missing(library['id'],location)
+            if row['entry']!=entry:
                 raise ValueError('请重新核对文件位置')
+            batches.cleanup_details(library['id'],row,root)
             self.collection.exclude(library['id'],entry)
         return self.notify()
 

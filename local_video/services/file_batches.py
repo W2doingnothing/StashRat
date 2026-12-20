@@ -76,17 +76,18 @@ class FileBatches:
         self.app._tasks.require_maintenance()
         if action=='preview':
             kind = p.get('kind')
-            require(kind=='locate' and p.get('locations') and p.get('library_id'),'请选择待定位记录')
+            require(kind in ('locate','clean') and p.get('locations') and p.get('library_id'),'请选择待定位记录')
             library = self.app._libraries.get(p['library_id'])['id']
             root = self.root(library)
-            folder = self.app._native.choose_folder()
-            if not folder:
-                return False
-            folder = selected_path(folder)
-            require(folder.is_dir() and folder!=Path(folder.anchor),'请选择具体目录')
-            self.approved(folder,library)
-            self.folder = folder
-            self.folder_id = identity(folder)
+            if kind=='locate':
+                folder = self.app._native.choose_folder()
+                if not folder:
+                    return False
+                folder = selected_path(folder)
+                require(folder.is_dir() and folder!=Path(folder.anchor),'请选择具体目录')
+                self.approved(folder,library)
+                self.folder = folder
+                self.folder_id = identity(folder)
             self.root_id = identity(root)
             self.plan = {}
             self.state = dict(stage='scanning',kind=kind,library=library,token=uuid4().hex,
@@ -97,6 +98,7 @@ class FileBatches:
             library = self.state['library']
             if action=='apply':
                 require(self.state['stage']=='ready' and p.get('choices'),'请先选择要处理的记录')
+                require(self.state['kind']!='clean' or p.get('confirmed'),'请先确认清理范围')
                 work = []
                 for key,index in p['choices'].items():
                     require(key in self.plan and type(index) is int)
@@ -192,7 +194,10 @@ class FileBatches:
                 eligible[loc] = (row,self.c.entry(row['entry']),info)
             except (ValueError,OSError) as exc:
                 info['reason'] = str(exc) if isinstance(exc,ValueError) else '路径无法访问'
-        self.match(lib,eligible,p.get('recursive',True))
+        if p['kind']=='clean':
+            self.preview_clean(lib,eligible)
+        else:
+            self.match(lib,eligible,p.get('recursive',True))
         return results
 
     def match(self,lib,eligible,recursive):
@@ -258,13 +263,128 @@ class FileBatches:
             pages = item['pages']
         return fingerprint(path,'comic' if directory else 'media',pages,self.cancel)
 
+    def group_snapshot(self,lib,entry):
+        group = self.c.one("""SELECT g.* FROM local_groups g JOIN local_group_items i
+            ON g.id=i.group_id WHERE i.library=? AND i.entry=?""",(lib,entry))
+        if group:
+            return dict(group=group,members=self.app._groups.members(group['id']))
+
+    def cleanup_details(self,lib,row,root):
+        entry = row['entry']
+        require(row['managed'] and row['owner']==lib and row['scanned'] and Path(row['root'])==root
+                and root in Path(row['path']).parents,'只清理当前库扫描入库的记录')
+        require(not self.c.excluded(lib,entry))
+        require(not self.c.one("SELECT 1 FROM jobs WHERE local_path=? OR relocation_source=?",
+                               (row['path'],row['path'])),'下载归档受保护')
+        score = self.c.one('SELECT score FROM video_ratings WHERE key=?',
+                           (self.app._video_ratings._key('local',lib,entry),))
+        require(not score or score['score']!=0,'0 分视频受保护')
+        return dict(group=self.group_snapshot(lib,entry),score=score,digest=self.c.entry(entry)['digest'])
+
+    def copies(self,lib,rows):
+        # One pass per preview or confirmation, including files not yet reported by the watcher.
+        root = self.root(lib)
+        require(root!=Path(root.anchor),'盘符根目录请先单独核对')
+        sizes = defaultdict(set)
+        for row in rows:
+            e = self.c.entry(row['entry'])
+            require(not row['directory'],'目录漫画需单独核对')
+            sizes[e['bytes']].add(e['digest'])
+        found = set()
+        for path in walk(root,self.cancel,strict=True):
+            if self.cancel.is_set():
+                raise Paused()
+            if is_alias(path):
+                continue
+            stamp = file_signature(path)
+            if not path.is_file():
+                continue
+            if stamp[2] in sizes and selected_path(path)==path:
+                digest = self.digest(path,False)
+                require(stamp==file_signature(path),'核对期间文件发生变化')
+                if digest in sizes[stamp[2]]:
+                    found.add(digest)
+        return found
+
+    def preview_clean(self,lib,eligible):
+        root = self.root(lib)
+        plans = {}
+        for loc,(row,_,info) in eligible.items():
+            try:
+                require(not row['directory'],'目录漫画需单独核对')
+                plans[loc] = self.cleanup_details(lib,row,root)
+            except ValueError as exc:
+                info['reason'] = str(exc)
+        copies = self.copies(lib,[eligible[k][0] for k in plans]) if plans else set()
+        for loc,choice in plans.items():
+            row,_,info = eligible[loc]
+            if choice['digest'] in copies:
+                info['reason'] = '库内仍有匹配内容，请先重新定位'
+                continue
+            group = choice['group']
+            if group:
+                info['group'] = dict(id=group['group']['id'],title=group['group']['title'],size=len(group['members']))
+            info['choices'] = [dict(label='移除本库关联')]
+            self.plan[str(loc)] = row,[choice]
+
+    def clean(self,lib,row,choice,changed):
+        entry = row['entry']
+        with self.app._lock:
+            self.app._tasks.require_maintenance()
+            root = self.root(lib)
+            require(identity(root)==self.root_id)
+            with self.lock,self.db:
+                require(self.missing(lib,row['id'])==row)
+                current = self.cleanup_details(lib,row,root)
+                group = choice['group']
+                gid = group['group']['id'] if group else None
+                expected = changed.get(gid,group)
+                require(current==dict(choice,group=expected),'评分或集合已变化')
+                remaining = None
+                if expected:
+                    members = [e for e in expected['members'] if e!=entry]
+                    self.app._groups.retain(expected['group'],members)
+                    remaining = self.group_snapshot(lib,members[0])
+                self.db.execute('INSERT INTO local_scan_exclusions VALUES(?,?)',(lib,entry))
+                self.db.execute('DELETE FROM local_memberships WHERE library=? AND entry=?',(lib,entry))
+                self.journal(lib,dict(before=row,after=row,root=self.root_id,group=expected,remaining=remaining))
+            if gid:
+                changed[gid] = remaining
+
+    def restore_clean(self,lib,saved):
+        entry = saved['before']['entry']
+        require(self.c.excluded(lib,entry) and not self.c.one(
+            'SELECT 1 FROM local_memberships WHERE entry=?',(entry,)))
+        self.db.execute('DELETE FROM local_scan_exclusions WHERE library=? AND entry=?',(lib,entry))
+        self.db.execute('INSERT INTO local_memberships VALUES(?,?)',(lib,entry))
+        if not saved['group']:
+            return
+        group,members = saved['group']['group'],saved['group']['members']
+        for member in members:
+            if member!=entry:
+                require(self.c.one('SELECT 1 FROM local_memberships WHERE library=? AND entry=?',(lib,member)))
+                require(self.group_snapshot(lib,member)==saved['remaining'])
+        if saved['remaining']:
+            self.db.execute('UPDATE local_groups SET cover=:cover WHERE id=:id',group)
+        else:
+            self.db.execute("""INSERT INTO local_groups(id,library,title,cover,body)
+                               VALUES(:id,:library,:title,:cover,:body)""",group)
+        self.app._groups.save_members(lib,group['id'],members)
+
     def apply(self,lib,work):
-        errors = []
+        errors,changed = [],{}
+        cleaning = self.state['kind']=='clean'
+        copies = self.copies(lib,[row for row,_ in work]) if cleaning else set()
         for row,choice in work:
             if self.cancel.is_set():
                 raise Paused()
             loc = row['id']
             try:
+                if cleaning:
+                    require(choice['digest'] not in copies,'库内仍有匹配内容，请先重新定位')
+                    self.clean(lib,row,choice,changed)
+                    self.state['done'] += 1
+                    continue
                 target = choice['path']
                 require(identity(self.folder)==self.folder_id and selected_path(target)==target)
                 require(self.digest(target,row['directory'])==choice['digest'],'候选内容已变化')
@@ -288,6 +408,14 @@ class FileBatches:
                                    reason=str(exc) if isinstance(exc,ValueError) else '访问失败，请重新检查'))
         return errors
 
+    def restore_location(self,lib,row):
+        require(self.sync.local_issue(row,'missing')['selectable'])
+        require(self.c.one('SELECT 1 FROM local_memberships WHERE library=? AND entry=?',(lib,row['entry'])))
+        require(absent(Path(row['path'])) and not self.claimed(Path(row['path'])))
+        self.db.execute("""UPDATE local_locations SET path=:path,path_key=:path_key,
+            root=:root,directory=:directory,managed=:managed,owner=:owner,sig=:sig,
+            scanned=:scanned WHERE id=:id AND entry=:entry""",row)
+
     def journal(self,lib,record):
         self.db.execute('INSERT INTO file_undo(token,kind,library,record) VALUES(?,?,?,?)',
                         (self.state['token'],self.state['kind'],lib,json.dumps(record)))
@@ -306,12 +434,10 @@ class FileBatches:
                     require(list(identity(self.root(lib)))==saved['root'])
                     with self.lock,self.db:
                         require(not self.c.trash_protected(loc) and self.location(loc)==saved['after'])
-                        require(self.sync.local_issue(row,'missing')['selectable'])
-                        require(self.c.one('SELECT 1 FROM local_memberships WHERE library=? AND entry=?',(lib,row['entry'])))
-                        require(absent(Path(row['path'])) and not self.claimed(Path(row['path'])))
-                        self.db.execute("""UPDATE local_locations SET path=:path,path_key=:path_key,
-                            root=:root,directory=:directory,managed=:managed,owner=:owner,sig=:sig,
-                            scanned=:scanned WHERE id=:id AND entry=:entry""",row)
+                        if log['kind']=='clean':
+                            self.restore_clean(lib,saved)
+                        else:
+                            self.restore_location(lib,row)
                         self.db.execute('DELETE FROM file_undo WHERE seq=?',(log['seq'],))
                 self.state['done'] += 1
             except (ValueError,OSError,sqlite3.Error):
