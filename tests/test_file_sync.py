@@ -48,6 +48,70 @@ class FileSyncTests(unittest.TestCase):
         self.assertEqual(tail['counts']['missing'],226)
         self.assertTrue(self.service.call('file_status',dict(offset=9999,limit=25))['data']['items'])
 
+    def batch(self, action, **args):
+        result = self.service.call('file_batch',dict(action=action,**args))
+        self.assertTrue(result['ok'],result)
+        batches = self.service._file_batches
+        if batches.worker:
+            batches.worker.join(10)
+            self.assertFalse(batches.worker.is_alive())
+        return self.service.call('file_batch_status')['data']
+
+    def plan(self, kind='locate'):
+        self.sync.check()
+        loc = self.collection.location_rows(self.entry)[0]['id']
+        return self.batch('preview',kind=kind,library_id=self.library,locations=[loc])
+
+    def test_batch_location_matches_digest_and_revalidates(self):
+        folder = self.root/'folder'
+        folder.mkdir()
+        self.service._native.choose_folder = lambda: str(folder)
+        data = self.path.read_bytes()
+        self.path.unlink()
+        (folder/self.path.name).write_bytes(b'fake-content')
+        target = folder/'renamed.mp4'
+        target.write_bytes(data)
+        # A new file on Windows may reuse the removed file ID. Simulate a new volume.
+        with self.collection.db as db:
+            db.execute("UPDATE local_locations SET sig='[1,2,3,4]' WHERE entry=?",(self.entry,))
+        plan = self.plan()
+        self.assertEqual(plan['stage'],'ready',plan)
+        row, = plan['items']
+        self.assertEqual([c['label'] for c in row['choices']],['renamed.mp4'])
+        self.assertIsNone(self.collection.get_location(self.entry))
+        chosen = {str(row['id']):0}
+        target.write_bytes(b'fake-content')
+        failed = self.batch('apply',token=plan['token'],choices=chosen)
+        self.assertEqual(failed['done'],0)
+        target.write_bytes(data)
+        plan = self.plan()
+        result = self.batch('apply',token=plan['token'],choices=chosen)
+        self.assertEqual(result['done'],1,result)
+        self.assertEqual(Path(self.collection.get_location(self.entry)['path']),target)
+        self.assertFalse(self.service.call('file_batch',dict(action='apply',token=plan['token'],choices=chosen))['ok'])
+        restored = self.batch('undo',token=result['token'])
+        self.assertEqual(restored['done'],1,restored)
+        self.assertEqual(Path(self.collection.location_rows(self.entry)[0]['path']),self.path)
+        self.assertEqual(target.read_bytes(),data)
+
+    def test_batch_multiple_external_choices_require_consent(self):
+        folder=self.root.parent/'outside'
+        folder.mkdir()
+        self.service._native.choose_folder=lambda:str(folder)
+        for name in ('a.mp4','b.mp4'):
+            (folder/name).write_bytes(self.path.read_bytes())
+        self.path.unlink()
+        plan=self.plan()
+        row,=plan['items']
+        self.assertEqual(len(row['choices']),2)
+        options=dict(token=plan['token'],choices={str(row['id']):1})
+        self.assertFalse(self.service.call('file_batch',dict(action='apply',**options))['ok'])
+        result=self.batch('apply',external=True,**options)
+        self.assertEqual(result['done'],1,result)
+        location=self.collection.get_location(self.entry)
+        self.assertFalse(location['managed'])
+        self.assertEqual(Path(location['path']).name,'b.mp4')
+
     def trash_video(self):
         trash = self.root.parent/'trash'
         trash.mkdir()

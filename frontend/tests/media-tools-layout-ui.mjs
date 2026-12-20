@@ -30,6 +30,15 @@ try {
       if (action === "similar_mark") return ok(true);
       if (action === "metadata_preview") return ok({token:"once",matched:3,missing:1,conflicts:0,changes:1,tags:1,groups:0,pages:0,scores:0});
       if (action === "metadata_apply") return ok({changes:1});
+      if (action === "file_batch_status") return ok(window.task);
+      if (action === "file_batch") {
+        if(p.action==="preview")window.task={stage:"ready",kind:p.kind,library:"fixture",token:"plan",items:[
+          {id:4,label:"old.mp4",choices:[{label:"new.mp4"}]},
+          {id:5,label:"other.mp4",choices:[{label:"one.mp4"},{label:"two.mp4"}]}]};
+        if(p.action==="apply") window.task={...window.task,stage:"finished",done:Object.keys(p.choices).length,items:[],undo:true};
+        if(p.action==="dismiss")window.task=null;
+        return ok(true);
+      }
       if (action === "file_status") return ok({trash:2,revision:1,total:p.library_id?26:1,offset:p.offset||0,selection:[4,5],items:[
         {state:"missing",label:"test-only.mp4",library:"fixture",entry:3,location:p.offset?5:4,selectable:true,removable:true}]});
       if (action === "poll") return ok({ events: [], busy: false });
@@ -57,6 +66,13 @@ try {
   await files.getByText("取消选择（2）").click();
   await files.getByText("选择全部可处理项").click();
   await files.getByText("取消选择（2）").waitFor();
+  await files.getByText("批量重新定位").click();
+  await files.getByText("确认定位（1）").waitFor();
+  await files.getByLabel("候选 2").selectOption("1");
+  await files.getByText("确认定位（2）").click();
+  await files.getByText(/成功 2 项/).waitFor();
+  await files.getByText("撤销本批").waitFor();
+  await files.getByText("收起结果").click();
   const backup = page.getByRole("region",{name:"整理清单"});
   await backup.getByText("恢复预演").click();
   await backup.getByText(/匹配 3.*缺失 1/).waitFor();

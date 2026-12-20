@@ -22,6 +22,7 @@
 | Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
 | 去重后的桌面媒体引用 | `local_video/duplicate_links.py`；仅在明确读取媒体时解析，不得用于原文件删除或跨库局域网授权 |
 | 0 分位置保护 | `LocalCollection.trash_protected` 校验登记位置，`VideoRatings` 管理回收与恢复。文件状态、扫描和手动操作都要避开垃圾库。 |
+| 文件批处理 | `FileBatchPanel.tsx` 和 `services/file_batches.py` 管理只读预览、执行、取消和撤销。仅处理后端核实的位置和用户选定目录。 |
 | 文件同步 | `local_video/services/directory_watch.py` 接收 Windows 目录变化，`file_sync.py` 核对已登记位置、内容和共享范围，提交后更新索引及两个客户端。 |
 | 媒体排序 | `local_video/library_sort.py` 统一卡片排序规则，`sort_index.py` 后台补充文件时间和视频时长。`frontend/src/LibrarySort.tsx` 提供桌面排序选择。 |
 | 直放诊断 | `frontend/public/lan/video-feed.js` 的 `playbackIssue`，失败后才按区间读取容器声明，不能将编码提示当作解码能力证明。 |

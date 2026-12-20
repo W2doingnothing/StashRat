@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
+import { FileBatchPanel } from "./FileBatchPanel";
 import { Button } from "./components/ui/button";
 import type { Library } from "./types";
 
@@ -92,6 +93,9 @@ export function FileStatus({libraries,privacy,scan,openTrash}:{
         {!!selected.length && <Button size="sm" variant="outline" disabled={busy} onClick={()=>select([])}>取消选择（{selected.length}）</Button>}
       </> : <small>选择一个媒体库后可批量操作</small>}
     </div>
+    <FileBatchPanel scope={scope} selected={selected} privacy={privacy}
+      libraryName={id=>privacy?"当前任务":libraries.find(l=>l.id===id)?.name||"媒体库"}
+      finished={()=>{select([]);reload(v=>v+1);}}/>
     <p role="status">{!status?"正在读取文件状态…":status.total
       ? "共 "+status.total+" 项待检查"
       :state?"当前筛选没有结果":"暂无待处理的文件"}</p>

@@ -29,6 +29,7 @@ from .library_search import search_options
 from .library_sort import CardSort
 from .sort_index import SortIndexer
 from .services.file_sync import FileSync
+from .services.file_batches import FileBatches
 from .services.playback import PlaybackService
 from .services.lan_share import LanShare, ShareCatalog
 from .services.random_feed import RandomFeed
@@ -118,6 +119,7 @@ class DesktopService:
                                            self._downloads.likes_status, self._likes_scanned,
                                            self._data/'x-likes-automation.json', profiles=self._settings_service.x_accounts)
             self._file_sync = FileSync(self)
+            self._file_batches = FileBatches(self)
             self._handlers = self._build_handlers()
             if set(self._handlers) != set(ACTIONS):
                 raise RuntimeError('桌面接口注册不完整')
@@ -201,6 +203,8 @@ class DesktopService:
             'similar_scan': self._similar.scan, 'similar_mark': self._similar.mark,
             'metadata_export': self._portable.export, 'metadata_preview': self._portable.preview,
             'metadata_apply': self._portable.apply,
+            'file_batch': self._file_batches.command,
+            'file_batch_status': lambda p: dict(self._file_batches.state),
             'file_status': self._file_sync.status,
             'file_recheck': lambda p: self._file_sync.notify(),
             'video_history_clear': lambda p: self._store.watch.clear('desktop'),
@@ -559,6 +563,7 @@ class DesktopService:
 
     def _close(self):
         if self._closed: return True
+        if not self._file_batches.close(): return False
         if not self._file_sync.close(): return False
         if not self._scheduler.close(): return False
         if not self._local.close(): return False

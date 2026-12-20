@@ -45,6 +45,8 @@ Open Media Tools → 文件状态. Items being recycled or retained for 30 days 
 
 In 文件状态, choose one library for bulk selection. Filter by status, select a page or all matching eligible items. Later arrivals are excluded from that selection. Clear the selection or switch filters to start over.
 
+Use 批量重新定位 to search a chosen directory by content. Check the preview before applying. Multiple matches and external references require manual selection. Undo changes only the association and leaves files in place. Download archives and shared locations are protected.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.
