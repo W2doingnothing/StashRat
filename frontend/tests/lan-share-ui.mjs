@@ -99,6 +99,7 @@ class Catalog:
 
 share=LanShare(Catalog(), addresses=lambda:['127.0.0.1'])
 try:
+    share.save_rating_account({'username':'second','password':'other','permission':'view'})
     share.save_rating_account({'username':'reader','password':'r34d','permission':'view'})
     print(share.start({'address':'127.0.0.1','port':0,'library_ids':['archive','shared']})['url'])
     sys.stdin.read()
@@ -346,6 +347,17 @@ finally:
   await page.unroute(browsePath,browseFixture);
   await page.getByRole("button",{name:"退出",exact:true}).click();
   await page.getByRole("heading",{name:"打开媒体库"}).waitFor();
+  for (const [username,password,position] of [["second","other","1 / 2"],["reader","r34d","2 / 2"]]) {
+    await page.locator("#username").fill(username);
+    await page.locator("#password").fill(password);
+    await page.locator("#login button").click();
+    await cards.first().click();
+    await book.click();
+    await page.waitForFunction(expected=>document.querySelector("#comic-count").textContent===expected,position);
+    await page.locator("#comic-close").click();
+    await page.getByRole("button",{name:"退出",exact:true}).click();
+    await page.locator("#username").waitFor();
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(overviewRequests, []);
   console.log("PASS LAN browser on mobile dimensions: auth, overview, fullscreen aspect and swipe, comic taps and resume, scoped search, video Range, logout");
