@@ -957,7 +957,7 @@ class ShareServer(ThreadingHTTPServer):
         with self.lock:
             while len(self.sessions) >= 16:
                 self.sessions.popitem(last=False)
-            self.sessions[token] = (now + HOURS, peer, OrderedDict(), account, SessionHistory())
+            self.sessions[token] = (now + HOURS, peer, OrderedDict(), account, SessionHistory(), {})
         return token, 204
 
     def _session(self, token, peer):
@@ -1126,6 +1126,8 @@ class ShareHandler(BaseHTTPRequestHandler):
         grants,permission = self.server.authorization(token, peer)
         if grants is None:
             return self.reply(401)
+        if 'undo' in payload:
+            return self.undo_rating(token, peer, payload)
         ticket = payload.get('ticket')
         writing = 'score' in payload
         if permission == 'guest':
@@ -1178,7 +1180,44 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self.reply(403)
         if not current or current.get('rating') == 0 and score != 0:
             return self.reply(404)
-        return self.json_reply(200, {'rating':current.get('rating')})
+        result = {'rating':current.get('rating')}
+        if score == 0 and current.get('trash_id'):
+            with self.server.lock:
+                session = self.server._session(token, peer)
+                if not session or session[3].permission != 'trash':
+                    return self.reply(403)
+                undo = secrets.token_hex(24)
+                session[5].clear()
+                session[5][undo] = (library, root, current['trash_id'])
+                result['undo'] = undo
+        return self._session_json(grants, result)
+
+    def undo_rating(self, token, peer, payload):
+        undo = payload['undo']
+        if len(payload) != 1 or not isinstance(undo,str) or not re.fullmatch('[a-f0-9]{48}',undo):
+            return self.reply(400)
+        with self.server.lock:
+            session = self.server._session(token,peer)
+            action = session[5].get(undo) if session and session[3].permission == 'trash' else None
+        if not action:
+            return self.reply(403)
+        library, root, identifier = action
+        catalog = self.server.catalog
+        def authorized():
+            with self.server.lock:
+                active = self.server._session(token,peer)
+                valid = (active is session and active[3].permission == 'trash'
+                         and active[5].get(undo) == action and self.server.selected.get(library) == root)
+            return valid and catalog.manager.get(library)['path'] == root
+        try:
+            catalog.store.video_ratings.restore(identifier, authorize=authorized)
+        except PermissionError:
+            return self.reply(403)
+        except (ValueError,KeyError,OSError):
+            return self.reply(409)
+        with self.server.lock:
+            session[5].pop(undo,None)
+        return self.reply(204)
 
     def do_HEAD(self):
         self.do_GET()

@@ -318,6 +318,8 @@ class VideoRatings:
                 key = identity['key']
                 saved = self.db.execute('SELECT id,phase FROM video_trash WHERE key=?',(key,)).fetchone()
                 if saved:
+                    if authorize is not None:
+                        raise ValueError('视频已被其他操作移入垃圾库')
                     if saved['phase'] in ('moving','restoring'):
                         raise ValueError('垃圾库操作尚未完成，请稍后重试')
                     return dict(key=key,rating=0,trash_id=saved['id'])
@@ -388,8 +390,10 @@ class VideoRatings:
                             ((record[0],) for record in jobs))
         self._write_score(key,0)
 
-    def restore(self,identifier):
+    def restore(self,identifier, *, authorize=None):
         with self.guard(), self.gate:
+            if authorize is not None and not authorize():
+                raise PermissionError('恢复权限已变化')
             with self.lock:
                 row = self.db.execute("SELECT * FROM video_trash WHERE id=? AND phase='active'",(identifier,)).fetchone()
             if not row:
@@ -407,6 +411,8 @@ class VideoRatings:
                 stamp = file_signature(_file(source,trash))
                 if _digest(source,stamp) != row['digest']:
                     raise ValueError('垃圾库文件已变化，无法恢复')
+                if authorize is not None and not authorize():
+                    raise PermissionError('恢复权限已变化')
                 with self.lock,self.db:
                     self.db.execute("UPDATE video_trash SET phase='restoring' WHERE id=?",(identifier,))
                 try:

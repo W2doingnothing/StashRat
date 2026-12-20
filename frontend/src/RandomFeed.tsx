@@ -420,7 +420,8 @@ export default function RandomFeed() {
             player.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        void rate(Number(event.key));
+        if (event.key === "0") setConfirmTrash(true);
+        else { setConfirmTrash(false); void rate(Number(event.key)); }
         return;
       }
       if (event.key === " " && event.target instanceof HTMLElement && event.target.closest("button")) return;
@@ -527,13 +528,14 @@ export default function RandomFeed() {
               <Button key={score} type="button" size="sm" variant="outline"
                 aria-label={score === 0 ? "0 分：移入垃圾库" : `${score} 分`}
                 aria-pressed={item.rating === score} disabled={ratingPending}
-                title={score === 0 ? "按 0 直接移入垃圾库（可恢复）" : `评分 ${score}（按 ${score}）`}
-                onClick={() => score === 0 ? setConfirmTrash(true) : controls.current?.rate(score)}>
+                title={score === 0 ? "按 0 打开确认，可撤销" : `评分 ${score}（按 ${score}）`}
+                onClick={() => { setConfirmTrash(score === 0); if (score) controls.current?.rate(score); }}>
                 {score}
               </Button>
             ))}
             {confirmTrash && !ratingPending && (
               <div className="random-feed-rating-confirm" role="group" aria-label="确认移入垃圾库">
+                <span>确认后立即隐藏并移入垃圾库。共用或外部文件保留原位，可在电脑端 30 天内恢复。</span>
                 <Button type="button" size="sm" onClick={() => controls.current?.rate(0)}>移入垃圾库</Button>
                 <Button type="button" size="sm" variant="outline" onClick={() => setConfirmTrash(false)}>取消</Button>
               </div>

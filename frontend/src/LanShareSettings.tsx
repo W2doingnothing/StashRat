@@ -139,7 +139,7 @@ function RatingAccounts({ onClose }: { onClose: () => void }) {
           <label className="grid gap-2">权限<select value={permission} onChange={event => setPermission(event.target.value as RatingPermission)}>
             {Object.entries(permissionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          {permission === "trash" && <p>打 0 分后，切换视频时会把符合条件的视频移入桌面的垃圾库。</p>}
+          {permission === "trash" && <p>确认 0 分后，符合条件的视频会立即移入电脑垃圾库。</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={!canSave} onClick={() => void mutate(false)}>保存账号</Button>
             {editing && <Button type="button" variant="outline" onClick={() => {

@@ -233,7 +233,13 @@ try {
     await page.getByRole("button", { name:"移入垃圾库", exact:true }).click();
   };
   await page.evaluate(() => { window.failFixtureTrash = true; });
+  const beforeZero = (await calls("random_feed_rate")).length;
   await page.keyboard.press("0");
+  await page.getByRole("group",{name:"确认移入垃圾库"}).waitFor();
+  await page.getByRole("button",{name:"取消",exact:true}).click();
+  assert.equal((await calls("random_feed_rate")).length,beforeZero);
+  await page.keyboard.press("0");
+  await page.getByRole("button",{name:"移入垃圾库",exact:true}).click();
   await page.getByRole("alert").filter({hasText:"文件仍在使用"}).waitFor();
   await playing();
   assert.equal(await five.getAttribute("aria-pressed"), "true", "a failed move must reopen the same rated video");

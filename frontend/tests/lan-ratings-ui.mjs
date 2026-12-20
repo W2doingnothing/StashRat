@@ -42,13 +42,14 @@ try {
         .map(([id,rating])=>({id,title:id,kind:"video",url:"/media/"+id,...(["rate","trash"].includes(permission)?{rating}:{})}))}});
     }
     if(pathname==="/api/rating"){
-      const {ticket,score}=route.request().postDataJSON();
+      const {ticket,score,undo}=route.request().postDataJSON();
+      if(undo==="last"){catalog.set("one",5);return route.fulfill({json:{restored:true}});}
       if(score!==undefined){
         attempts.push({ticket,score});
         if(!["rate","trash"].includes(permission)||score===0&&permission!=="trash")return route.fulfill({status:403});
         if(score===0){resolveZeroRequest();await zeroBarrier;zeroCommitted=true;}
         catalog.set(ticket,score);
-        return route.fulfill({json:{rating:score}});
+        return route.fulfill({json:{rating:score,undo:score===0?'last':undefined}});
       }
       const rating=catalog.get(ticket);
       return route.fulfill({json:{permission,excluded:rating===0,...(["rate","trash"].includes(permission)?{rating}:{})}});
@@ -88,10 +89,11 @@ try {
   await page.locator("#feed-prev").tap(); // The skipped video has been removed from history too.
   await page.locator('#feed-ratings [data-score="5"][aria-pressed="true"]').waitFor();
   await page.locator('#feed-ratings [data-score="0"]').tap();
-  await page.locator('#feed-ratings [data-score="0"][aria-pressed="true"]').waitFor();
-  assert.equal(await page.locator("#feed-video").getAttribute("src"),"/media/one");
-  assert.equal(attempts.length,1,"zero must not submit until leaving the video");
-  await page.locator("#feed-next").tap();
+  await page.locator("#trash-cancel").tap();
+  assert.equal(attempts.length,1);
+  await page.locator('#feed-ratings [data-score="0"]').tap();
+  assert.equal(attempts.length,1);
+  await page.locator("#trash-confirm").tap();
   try {
     await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
     assert.equal(zeroCommitted,false,"the next clip must start before the trash request completes");
@@ -99,6 +101,9 @@ try {
   await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
   await expectZeroRequest();
   assert.deepEqual(attempts,[{ticket:"one",score:5},{ticket:"one",score:0}]);
+  await page.locator("#feed-undo").tap();
+  await page.locator("#feed-undo").waitFor({state:"hidden"});
+  assert.equal(catalog.get("one"),5);
   permission='view';
   await page.locator('#feed-ratings [data-score="4"]').tap();
   await page.locator("#feed-ratings").waitFor({state:"hidden"});
@@ -117,7 +122,7 @@ try {
   await page.locator("#password").fill("fixture-pass");
   await page.locator("#login button").tap();
   await page.locator("#feed.guest-feed.clean").waitFor();
-  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/three");
+  await page.waitForFunction(()=>document.querySelector("#feed-video").getAttribute("src")==="/media/one");
   const guestMute=page.locator("#feed-mute");
   assert.equal(await guestMute.isVisible(),true,"guests can unmute without leaving clean mode");
   assert.equal(await page.locator("#feed-video").evaluate(video=>video.muted),true);

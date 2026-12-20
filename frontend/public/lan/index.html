@@ -75,8 +75,15 @@
   <p id="feed-sound-hint" class="stage-status" role="status" hidden>轻点恢复声音</p>
   <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
+  <dialog id="trash-prompt" aria-labelledby="trash-heading">
+    <h2 id="trash-heading">确认评为 0 分？</h2>
+    <p>确认后立即隐藏并切换视频。独占文件会移入电脑垃圾库，共用或外部文件保留原位。可撤销最近一次操作，或在电脑端 30 天内恢复。</p>
+    <button id="trash-cancel" class="quiet" autofocus>取消</button>
+    <button id="trash-confirm">移入垃圾库</button>
+  </dialog>
+  <button id="feed-undo" class="glass" hidden>撤销移入垃圾库</button>
   <div id="feed-ratings" role="group" aria-label="视频评分" hidden>
-    <button type="button" class="glass" data-score="0" aria-label="0 分，切换后移入电脑垃圾库" aria-pressed="false">0</button>
+    <button type="button" class="glass" data-score="0" aria-label="0 分，确认移入电脑垃圾库" aria-pressed="false">0</button>
     <button type="button" class="glass" data-score="1" aria-label="1 分" aria-pressed="false">1</button>
     <button type="button" class="glass" data-score="2" aria-label="2 分" aria-pressed="false">2</button>
     <button type="button" class="glass" data-score="3" aria-label="3 分" aria-pressed="false">3</button>

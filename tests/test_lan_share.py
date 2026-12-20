@@ -529,7 +529,9 @@ class LanShareTest(unittest.TestCase):
                     original = request(selected['url'])[2]
                     other = request(sibling['url'])[2]
                     ticket = selected['url'].split('/')[-1]
-                    self.assertEqual(request('/api/rating',{'ticket':ticket,'score':0})[0],200)
+                    code,_,body = request('/api/rating',{'ticket':ticket,'score':0})
+                    self.assertEqual(code,200)
+                    undo = json.loads(body)['undo']
                     self.assertFalse(paths[original].exists())
                     self.assertEqual(paths[other].read_bytes(),other)
                     self.assertEqual([item.read_bytes() for item in trash.iterdir()],[original])
@@ -538,6 +540,14 @@ class LanShareTest(unittest.TestCase):
                     self.assertTrue(json.loads(request('/api/rating',{'ticket':ticket})[2])['excluded'])
                     live, = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards']
                     self.assertEqual([item['id'] for item in live['media']],[sibling['id']])
+                    owner = auth.pop('Cookie')
+                    _,headers,_ = request('/api/login',{'username':'owner','password':'owner-password'})
+                    auth['Cookie'] = headers['Set-Cookie'].split(';')[0]
+                    self.assertEqual(request('/api/rating',{'undo':undo})[0],403)
+                    auth['Cookie'] = owner
+                    self.assertEqual(request('/api/rating',{'undo':undo})[0],204)
+                    self.assertEqual(paths[original].read_bytes(),original)
+                    self.assertEqual(request('/api/rating',{'undo':undo})[0],403)
                 finally:
                     share.stop()
             finally:

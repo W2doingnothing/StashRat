@@ -67,7 +67,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
   let ratingPermission = 'view',
     ratingChecks = false,
     ratingRevision = 0,
-    deferredTrash;
+    trashCandidate, undo;
   const boundVideos = new WeakSet();
   let playingItem, resumeItem, recovering, networkRetry, suspended;
   let userPaused = false;
@@ -201,7 +201,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     if (!busyFeed && !gestures.moving) void stepFeed(1);
   }
   async function refreshRating(item) {
-    if (!ratingChecks || guestMode || deferredTrash?.item.id === item.id || pendingRatings.has(item.id))
+    if (!ratingChecks || guestMode || pendingRatings.has(item.id))
       return false;
     const generation = feedGeneration,
       revision = ratingRevision;
@@ -243,28 +243,57 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     gestures.clearTaps();
     const score = Number(button.dataset.score);
     if (score === 0 && ratingPermission !== 'trash') return;
-    const previous = deferredTrash?.item.id === item.id ? deferredTrash.previous : item.rating;
-    deferredTrash = undefined;
-    ratingRevision++;
-    updateQueuedRating(item, score);
     if (score === 0) {
-      deferredTrash = { item, previous };
-      syncVideo();
+      if ([...pendingRatings.values()].some(op => op.score === 0)) {
+        feedStatus('上一条还在处理，请稍后再试。');
+        return;
+      }
+      trashCandidate = item;
+      $('trash-prompt').showModal();
       return;
     }
+    const previous = item.rating;
+    ratingRevision++;
+    updateQueuedRating(item, score);
     void saveVideoRating(item, score, previous, feedGeneration);
   };
   function updateQueuedRating(item, score) {
     item.rating = score;
     for (const entry of playlist) if (entry.id === item.id) entry.rating = score;
   }
-  function commitDeferredTrash(item, generation) {
-    if (!item || deferredTrash?.item.id !== item.id) return;
-    const { previous } = deferredTrash;
-    deferredTrash = undefined;
-    buffer.clear((entry) => entry.id === item.id);
-    void saveVideoRating(item, 0, previous, generation);
-  }
+  $('trash-cancel').onclick = () => $('trash-prompt').close();
+  $('trash-confirm').onclick = () => {
+    $('trash-prompt').close();
+    const item = trashCandidate;
+    trashCandidate = undefined;
+    if (!item || item !== playlist[current] || busyFeed || ratingPermission !== 'trash' || pendingRatings.has(item.id)) return;
+    const previous = item.rating;
+    ratingRevision++;
+    updateQueuedRating(item, 0);
+    untrack?.();
+    playingItem = undefined;
+    cancelRecovery();
+    releaseVideo(video);
+    void saveVideoRating(item, 0, previous, feedGeneration);
+    discardRatedVideo(item);
+  };
+  $('feed-undo').onclick = async () => {
+    const token = undo, generation = feedGeneration;
+    if (!token || ratingPermission !== 'trash') return;
+    $('feed-undo').disabled = true;
+    try {
+      const reply = await postRating('/api/rating', {undo:token});
+      if (generation !== feedGeneration || token !== undo) return;
+      if (!reply.ok) throw Error();
+      undo = undefined;
+      $('feed-undo').hidden = true;
+      feedStatus('已恢复，重新进入随机播放可再次抽取。');
+    } catch {
+      if (generation === feedGeneration) feedStatus('撤销失败，请检查权限或在电脑垃圾库恢复。');
+    } finally {
+      if (generation === feedGeneration) $('feed-undo').disabled = false;
+    }
+  };
   async function saveVideoRating(item, score, previous, generation) {
     const operation = { score };
     pendingRatings.set(item.id, operation);
@@ -278,7 +307,13 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       if (!r.ok)
         throw Error(score === 0 ? '没能移入垃圾库，请检查电脑端的垃圾库设置。' : '这条视频暂时无法评分。');
       const data = await r.json();
-      if (generation === feedGeneration) updateQueuedRating(item, data.rating);
+      if (generation === feedGeneration) {
+        updateQueuedRating(item, data.rating);
+        if (score === 0 && data.undo) {
+          undo = data.undo;
+          $('feed-undo').hidden = false;
+        }
+      }
     } catch (e) {
       if (generation === feedGeneration) {
         updateQueuedRating(item, previous);
@@ -406,7 +441,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
         const data = await response.json();
         if (signal.aborted) return 'retry';
         if (data.excluded) return 'removed';
-        if (Object.hasOwn(data, 'rating') && !pendingRatings.has(item.id) && deferredTrash?.item.id !== item.id)
+        if (Object.hasOwn(data, 'rating') && !pendingRatings.has(item.id))
           item.rating = data.rating;
         setRatingPermission(data.permission);
       }
@@ -422,8 +457,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       const previous = video;
       // Keep the outgoing element mounted: detaching it can discard its decoder.
       if (playingItem && !previous.error && !document.hidden &&
-          (playingItem === playlist[current - 1] || playingItem === playlist[current + 1]) &&
-          deferredTrash?.item !== playingItem) {
+          (playingItem === playlist[current - 1] || playingItem === playlist[current + 1])) {
         buffer.retain(playingItem, previous);
       } else {
         releaseVideo(previous);
@@ -518,7 +552,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
         if (typeof data.permission === 'string') setRatingPermission(data.permission);
         const urls = new Set(playlist.map((item) => item.url));
         const incoming = data.items.filter(
-          (item) => item.kind === 'video' && item.url && !urls.has(item.url) && urls.add(item.url),
+          (item) => item.kind === 'video' && pendingRatings.get(item.id)?.score !== 0 && item.url && !urls.has(item.url) && urls.add(item.url),
         );
         for (const item of incoming) item.single = data.single === true;
         playlist.push(...incoming);
@@ -569,15 +603,13 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     const initial = current < 0;
     const valid = () => feed.open && generation === feedGeneration && (initial || stepAbort === controller);
     const advance = (target) => {
-      const fresh = current < 0,
-        previous = playlist[current];
+      const fresh = current < 0;
       current = target;
       if (current > FEED_RECENT_LIMIT) {
         playlist.splice(0, current - FEED_RECENT_LIMIT);
         current = FEED_RECENT_LIMIT;
       }
       void playCurrent(fresh, !fresh);
-      if (previous?.id !== playlist[current]?.id) commitDeferredTrash(previous, generation);
     };
     busyFeed = true;
     if (!initial) {
@@ -723,7 +755,10 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     seen.clear();
     ratingChecks = false;
     feedStatus('');
-    deferredTrash = undefined;
+    trashCandidate = undo = undefined;
+    $('trash-prompt').close();
+    $('feed-undo').hidden = true;
+    $('feed-undo').disabled = false;
     cancelRecovery();
     playingItem = undefined;
     feedGeneration++;

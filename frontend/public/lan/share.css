@@ -260,6 +260,8 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
 .message-source { color: var(--muted); font-size: var(--message-source-size); }
 
 /* Rating controls are separate from the gesture stage. */
+#feed-undo { position:absolute; top:16%; inset-inline-start:var(--lan-shell-gap); z-index:var(--lan-feed-controls-layer); }
+#feed.clean #feed-undo { display:none; }
 #feed-ratings {
   position:absolute; inset-inline-end:max(var(--lan-shell-gap),env(safe-area-inset-right));
   inset-block-start:50%; transform:translateY(-50%); z-index:var(--lan-feed-controls-layer);
