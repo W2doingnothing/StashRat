@@ -23,6 +23,7 @@ from .services.media import MediaService
 from .services.runtime import WorkerRuntime
 from .services.native import NativeHost
 from .services.portable import Portable
+from .services.similar import SimilarReview
 from .services.local_library import LocalLibraryService
 from .library_search import search_options
 from .library_sort import CardSort
@@ -87,6 +88,7 @@ class DesktopService:
             self._lan_share.catalog.remember_reading = lambda: self._settings["comic_remember_progress"]
             self._duplicates = DuplicateScan(self._store, self._libraries, self._native)
             self._groups = LocalGroups(self._local.collection)
+            self._similar = SimilarReview(self._local.collection,self._libraries,self._runtime.cancel)
             self._portable = Portable(self._groups,self._store.video_ratings,self._libraries,self._native)
             self._sort_index = SortIndexer(self._store)
             self._queries = QueryService(self._store, self._settings_service, self._library_service, self._runtime,
@@ -196,6 +198,7 @@ class DesktopService:
             **{name: (lambda p, action=name: self._media.open(action, p))
                for name in ('open_profile', 'open_tweet', 'open_folder', 'open_media')},
             'file_forget': self._file_sync.forget,
+            'similar_scan': self._similar.scan, 'similar_mark': self._similar.mark,
             'metadata_export': self._portable.export, 'metadata_preview': self._portable.preview,
             'metadata_apply': self._portable.apply,
             'file_status': lambda p: self._file_sync.status(),
@@ -263,7 +266,7 @@ class DesktopService:
             if action in ('bootstrap', 'snapshot', 'library_cards', 'library_directories', 'resources', 'resource_overview', 'library_refresh',
                           'preview', 'avatar', 'cover',
                           'overview_random', 'overview_downloads', 'saved_image',
-                          'local_media_preview', 'local_comic_page', 'duplicates_preview', 'library_migration_plan',
+                          'similar_scan', 'local_media_preview', 'local_comic_page', 'duplicates_preview', 'library_migration_plan',
                           'library_migration_status') or (
                               isinstance(action, str) and action.startswith('tg_') and action not in STORAGE_WRITES):
                 data = self._dispatch(action, payload)

@@ -1,3 +1,4 @@
+import { SimilarReview } from "./SimilarReview";
 import { PortableBackup } from "./PortableBackup";
 import { FileStatus } from "./FileStatus";
 import { useSettingsDrafts } from "./settingsDrafts";
@@ -1042,6 +1043,7 @@ function Workspace() {
                         void action("video_history_clear", {}, "已清除桌面观看记录");
                     }}>清除桌面观看记录</Button>
                 </section>
+                {desktop && !data.settings.privacy_mode && <SimilarReview libraries={data.libraries} />}
                 {desktop && <PortableBackup libraries={data.libraries} privacy={!!data.settings.privacy_mode} />}
                 {desktop && <FileStatus libraries={data.libraries} privacy={!!data.settings.privacy_mode} scan={setLocalScan} />}
               </div>

@@ -118,6 +118,7 @@ ACTIONS={
     'open_profile':dict(handle=ID),'open_tweet':dict(job_id=JOB),
     'open_folder':dict(job_id=JOB),'open_media':dict(job_id=JOB),
     'file_forget':dict(id=JOB,location_id=JOB,library_id=ID),
+    'similar_scan':dict(library_id=ID), 'similar_mark':dict(library_id=ID,left=JOB,right=JOB,choice=ID),
     'metadata_export':dict(library_id=ID,progress=B), 'metadata_preview':dict(library_id=ID,progress=B),
     'metadata_apply':dict(library_id=ID,token=ID),
     'file_status':{}, 'file_recheck':{},

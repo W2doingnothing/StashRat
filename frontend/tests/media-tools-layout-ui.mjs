@@ -23,6 +23,11 @@ try {
         tasks: [], counts: { all: 0, completed: 0, pending: 0, ignored: 0 },
         total: 0, offset: 0, busy: false,
       });
+      if (action === "similar_scan") {
+        const pic = {title:"test",width:100,height:80,tags:["sample"],source:"引用",refs:1,size:40};
+        return ok({scanned:2,skipped:0,total:1,pairs:[[{...pic,id:1},{...pic,id:2}]]});
+      }
+      if (action === "similar_mark") return ok(true);
       if (action === "metadata_preview") return ok({token:"once",matched:3,missing:1,conflicts:0,changes:1,tags:1,groups:0,pages:0,scores:0});
       if (action === "metadata_apply") return ok({changes:1});
       if (action === "file_status") return ok({revision:1,total:1,items:[
@@ -51,6 +56,10 @@ try {
   await backup.getByText("恢复预演").click();
   await backup.getByText("确认写入").click();
   await backup.getByText("已写入 1 项改动").waitFor();
+  await page.getByRole("button",{name:"扫描相似图片"}).click();
+  await page.getByText("标为不同版本").click();
+  await page.getByText("撤销标记").click();
+  await page.getByText("不再提示这对").waitFor();
   const token = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-4")));
   const bounds = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

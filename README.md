@@ -31,6 +31,10 @@ In a desktop library, combine a query, tags, folder, sorting and the optional �
 
 In a shared video preview or comic, open 账号进度 to compare positions. Save the current position or explicitly load the account position. See [LAN sharing](docs/lan-sharing.md).
 
+## Similar image review (development builds from 0.10.6)
+
+In Media Tools choose a library and start 扫描相似图片. The opt-in trial compares up to 120 recent local still images using brightness differences, average color and aspect ratio. It shows up to 30 pairs. Compare the previews, dimensions, tags and library counts. Mark versions, ignore a pair or skip it for this session. Either mark hides the pair from later scans. Undo the most recent mark before leaving. No original is moved or deleted. Similar layouts may be false positives and large crops may be missed. The tool is hidden in privacy mode.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.
