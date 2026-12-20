@@ -200,6 +200,12 @@ finally:
   assert.equal(await page.locator("#media p").count(),0);
   await page.waitForFunction(() => document.querySelector("#media video")?.currentTime > 0);
   assert.ok(await page.locator("#media video").evaluate(el=>el.controls));
+  await page.locator("#media video").evaluate(video=>{
+    // Releasing the decoder resets its error along with the source.
+    Object.defineProperty(video,"error",{get:()=>video.hasAttribute("src")?{code:3}:null});
+    video.dispatchEvent(new Event("error"));
+  });
+  await page.locator("#media p").filter({hasText:"视频解码失败"}).waitFor({timeout:6000});
   await page.getByRole("button",{name:"关闭预览"}).tap();
 
   const book = recent.getByRole("button",{name:/Fixture book/});

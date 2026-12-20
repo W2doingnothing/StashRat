@@ -219,6 +219,7 @@ function openMedia(item){
   else media.alt=item.title;
   const failed=()=>{
     if(media.parentNode!==$('media'))return;
+    const errorCode=media.error?.code;
     const hint=document.createElement('p');
     hint.setAttribute('role','status');
     hint.textContent=item.kind==='video'?'视频无法播放。文件可能已移动，或浏览器不支持该格式。':'图片暂不可用。';
@@ -227,10 +228,9 @@ function openMedia(item){
     retry.type='button';retry.textContent='重新加载';
     retry.onclick=()=>openMedia(item);
     $('media').append(hint,retry);
-    // Native media errors do not include the HTTP status. Recheck the session
-    // without fetching the media a second time or persisting its ticket.
+    // Releasing a video resets its error. Use the captured code for diagnostics.
     if(item.kind==='video'){
-      void playbackIssue(media.error?.code,item,request).then(text=>{if(hint.isConnected)hint.textContent=text;});
+      void playbackIssue(errorCode,item,request).then(text=>{if(hint.isConnected)hint.textContent=text;});
     }else void request('/api/rating-session').catch(()=>{});
   };
   media.addEventListener('error',failed,{once:true});

@@ -37,7 +37,7 @@ In Media Tools choose a library and start 扫描相似图片. The opt-in trial c
 
 ## Direct playback troubleshooting (development builds from 0.10.7)
 
-If playback fails in a shared browser, check the network and reopen expired links. For format and decode errors the app checks up to 64 KiB at each end of the authorized file for common MP4 codec declarations. These are hints. A damaged file or a browser without the required decoder may still fail. Try another browser or desktop playback.
+If playback fails in a shared browser, check the network and reopen expired links. From 0.10.8 video previews retain the original decoder error during cleanup. For format and decode errors the app checks up to 64 KiB at each end of the authorized file for common MP4 codec declarations. These are hints. A damaged file or a browser without the required decoder may still fail. Try another browser or desktop playback.
 
 ## Duplicate files and LAN sharing
 
