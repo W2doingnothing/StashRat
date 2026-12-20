@@ -70,7 +70,7 @@ class DesktopService:
             self._video_ratings.reserved_root = self._data
             self._video_ratings.guard = self._rating_storage
             self._video_ratings.authorization_guard = lambda: self._lock
-            self._video_ratings.notify = lambda: self._runtime.emit({'type':'changed'})
+            self._video_ratings.notify = self._trash_changed
             self._library_service = LibraryService(self._libraries, self._store, self._settings_service,
                                                    self._native, self._runtime, self._data, self._home)
             self._local = LocalLibraryService(self._data, self._store, self._libraries, self._native, self._runtime)
@@ -168,7 +168,7 @@ class DesktopService:
             'video_trash_choose': self._choose_video_trash,
             'video_trash_cover': self._video_trash_cover,
             'video_trash_preview': lambda p: self._local.trash_preview(p['id'], self._video_ratings),
-            'video_trash_restore': lambda p: self._video_ratings.restore(p['id']),
+            'video_trash_restore': lambda p: self._video_ratings.restore(p['id'],relink=p.get('relink',False)),
             'lan_rating_accounts': lambda p: self._lan_share.rating_accounts(),
             'lan_rating_account_save': lambda p: self._lan_share.save_rating_account(p),
             'lan_rating_account_delete': lambda p: self._lan_share.delete_rating_account(p),
@@ -296,6 +296,10 @@ class DesktopService:
                 raise ValueError('窗口正在关闭')
             self._tasks.require_maintenance()
             yield
+
+    def _trash_changed(self):
+        self._runtime.emit({'type':'changed'})
+        self._file_sync.notify()
 
     def _desktop_cover(self, request):
         if request['id'] != '__video_trash__':

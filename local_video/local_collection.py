@@ -176,6 +176,9 @@ class LocalCollection:
             """, (entry, str(path), path_key(path), str(root), directory, int(owner is not None), owner, signature,
                   int(scanned)))
 
+    def trash_protected(self, location):
+        return bool(self.one('SELECT 1 FROM video_trash WHERE location_id=? LIMIT 1',(location,)))
+
     def location_rows(self, entry):
         return self.rows('SELECT * FROM local_locations WHERE entry=? ORDER BY managed DESC,id', (entry,))
 

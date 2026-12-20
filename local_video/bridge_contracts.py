@@ -95,7 +95,7 @@ ACTIONS={
     'lan_rating_account_save':dict(username=Field(str,required=True,max_length=32),
         password=Field(str,max_length=128), permission=Field(str,required=True,max_length=8)),
     'lan_rating_account_delete':dict(username=Field(str,required=True,max_length=32)),
-    'video_trash_status':{}, 'video_trash_choose':{}, 'video_trash_restore':dict(id=ID),
+    'video_trash_status':{}, 'video_trash_choose':{}, 'video_trash_restore':dict(id=ID,relink=B),
     'video_trash_cover':dict(kind=ID,value=S,emoji=S), 'video_trash_preview':dict(id=ID),
     'lan_share_start':dict(address=ID, port=JOB, library_ids=IDS,
                            password=Field(str,max_length=128), https=B),

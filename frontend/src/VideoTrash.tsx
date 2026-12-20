@@ -14,6 +14,8 @@ type TrashItem = {
   trashed_at: number;
   expires_at: number;
   shared: boolean;
+  excluded?: boolean;
+  warning?: string;
 };
 type TrashStatus = { configured: boolean; path: string; items: TrashItem[]; emoji?: string; cover?: Library["cover"] };
 
@@ -59,10 +61,10 @@ export function useVideoTrash(enabled: boolean) {
       setBusy(false);
     }
   }
-  async function restore(id: string) {
+  async function restore(id: string, relink=false) {
     setBusy(true);
     setError("");
-    try { setStatus(trashStatus(await call<TrashStatus>("video_trash_restore", { id }))); }
+    try { setStatus(trashStatus(await call<TrashStatus>("video_trash_restore", relink ? {id,relink} : {id}))); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "无法恢复视频。"); }
     finally { setBusy(false); }
   }
@@ -140,8 +142,12 @@ export function VideoTrash({ trash, onSettings, privacy }: { trash: Trash; onSet
               <div className="grid min-w-0 flex-1 gap-2">
                 <strong className="break-all">{privacy ? "已移入垃圾库的视频" : item.title}</strong>
                 {expiry(item.expires_at) && <small>保留至 {expiry(item.expires_at)}</small>}
+                {item.warning && <small>{item.warning}</small>}
+                {item.excluded && <small>此项在扫描跳过名单中，普通恢复将保留跳过设置。</small>}
                 {item.shared && <small>仍有其他引用，原文件未移走。</small>}
               </div>
+              {item.excluded && <Button size="sm" variant="outline" disabled={trash.busy}
+                onClick={()=>{if(window.confirm("恢复并取消跳过，将此视频重新加入原库？若该库已共享，其他账号可能看到它。"))void trash.restore(item.id,true);}}>恢复并重新关联</Button>}
               <Button size="sm" variant="outline" disabled={trash.busy}
                 onClick={() => void trash.restore(item.id)} aria-label={privacy ? "恢复视频" : `恢复 ${item.title}`}>恢复</Button>
             </li>

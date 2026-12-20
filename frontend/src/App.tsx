@@ -1045,7 +1045,7 @@ function Workspace() {
                 </section>
                 {desktop && !data.settings.privacy_mode && <SimilarReview libraries={data.libraries} />}
                 {desktop && <PortableBackup libraries={data.libraries} privacy={!!data.settings.privacy_mode} />}
-                {desktop && <FileStatus libraries={data.libraries} privacy={!!data.settings.privacy_mode} scan={setLocalScan} />}
+                {desktop && <FileStatus openTrash={()=>navigate("video-trash")} libraries={data.libraries} privacy={!!data.settings.privacy_mode} scan={setLocalScan} />}
               </div>
             )}
             {page === "organize" && toolOpen === "duplicates" && (

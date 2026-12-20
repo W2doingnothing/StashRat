@@ -9,10 +9,10 @@ const labels = {
   offline: "媒体库离线", root_changed: "目录身份变化", new: "待扫描",
 };
 type Item = {state: keyof typeof labels; label: string; library?:string; entry?:number; location?:number; removable?:boolean};
-type Status = {items:Item[]; total:number; revision:number};
+type Status = {trash?:number; items:Item[]; total:number; revision:number};
 
-export function FileStatus({libraries,privacy,scan}:{
-  libraries: Library[]; privacy:boolean; scan:(library:Library)=>void
+export function FileStatus({libraries,privacy,scan,openTrash}:{
+  openTrash:()=>void; libraries: Library[]; privacy:boolean; scan:(library:Library)=>void
 }) {
   const [status,setStatus] = useState<Status>();
   const [message,setMessage] = useState("");
@@ -59,6 +59,9 @@ export function FileStatus({libraries,privacy,scan}:{
     <p role="status">{!status?"正在读取文件状态…":status.total
       ? "共 "+status.total+" 项待检查"+(status.total>status.items.length?"，显示前 "+status.items.length+" 项":"")
       :"暂无待处理的文件"}</p>
+    {!!status?.trash && <details><summary>垃圾库保留中或处理中（{status.trash}）</summary>
+      <p>已排除在缺失记录之外。到期时间与恢复选项见垃圾库。</p>
+      <Button size="sm" variant="outline" onClick={openTrash}>前往垃圾库</Button></details>}
     {message && <p role="alert">{message}</p>}
     {status?.items.map((item,i)=>{
       const library=libraries.find(l=>l.id===item.library);

@@ -101,7 +101,8 @@ class FileSync:
             rows.extend(dict(state='new',label=p.name,library=lib)
                         for p,(lib,_,when) in self.pending.items()
                         if time.monotonic()-when >= STABLE_SECONDS)
-            return dict(items=rows[:STATUS_LIMIT],total=len(rows),revision=self.store.files_revision)
+        trash = self.collection.one("SELECT COUNT(*) n FROM video_trash WHERE phase!='expired'")['n']
+        return dict(items=rows[:STATUS_LIMIT],total=len(rows),revision=self.store.files_revision,trash=trash)
 
     def forget(self,p):
         self.service._tasks.require_maintenance()
@@ -113,7 +114,7 @@ class FileSync:
             raise ValueError('文件状态已变化，请重新检查')
         with self.store.lock:
             rows = self.collection.location_rows(entry)
-            if (len(rows)!=1 or rows[0]['id']!=location or not rows[0]['scanned']
+            if (self.collection.trash_protected(location) or len(rows)!=1 or rows[0]['id']!=location or not rows[0]['scanned']
                     or Path(rows[0]['root'])!=Path(library['path']) or not identity(Path(library['path']))
                     or self.collection.state(rows[0])!='missing' or Path(rows[0]['path']).exists()
                     or self.collection.one('SELECT 1 FROM telegram_saved WHERE entry=?',(entry,))):
@@ -226,7 +227,7 @@ class FileSync:
                 return False
             with self.store.lock,self.store.db:
                 live = self.collection.one('SELECT * FROM local_locations WHERE id=?',(row['id'],))
-                if not live or any(live[k]!=row[k] for k in live):
+                if not live or self.collection.trash_protected(row['id']) or any(live[k]!=row[k] for k in live):
                     return False
                 if self.collection.one('SELECT 1 FROM local_locations WHERE path_key=? AND id<>?',
                                        (path_key(target),row['id'])):
@@ -367,8 +368,12 @@ class FileSync:
         parents = {parent for p in touched for parent in p.parents}
         def affected(path):
             return full or path in touched or path in parents or any(p in touched for p in path.parents)
-        affected_rows = [r for r in rows if affected(Path(r['path'])) or
-                         (r['managed'] and ('local',r['id']) in issues)]
+        protected = {r['location_id'] for r in self.collection.rows(
+            'SELECT location_id FROM video_trash WHERE location_id IS NOT NULL')}
+        for loc in protected:
+            issues.pop(('local',loc),None)
+        affected_rows = [r for r in rows if r['id'] not in protected and (affected(Path(r['path'])) or
+                         (r['managed'] and ('local',r['id']) in issues))]
         jobs = self.collection.rows("""SELECT id,output,local_path,media_type,author,tweet_id,media_id,
                 quality,extension,bytes,sha256,relocation_source FROM jobs WHERE state='completed'""")
         if full:
@@ -471,6 +476,8 @@ class FileSync:
                     self.retry.add(p)
             except (ValueError,OSError):
                 pending.pop(p,None)
+        for row in self.collection.rows("SELECT src FROM video_trash WHERE src<>''"):
+            known.add(Path(row['src']))
         for p in known:
             pending.pop(p,None)
         changed = (issues!=self.issues or unavailable!=self.store.unavailable_media or pending!=self.pending

@@ -125,6 +125,11 @@ class LocalLibraryService:
                 paths.add(path)
                 if row['sha256']:
                     digests.add(row['sha256'])
+        for row in self.collection.rows("""SELECT t.src,t.digest,e.digest AS original FROM video_trash t
+                LEFT JOIN local_entries e ON e.id=t.entry_id WHERE t.src_root=?""",(str(output or root),)):
+            if row['src']:
+                paths.add(Path(row['src']))
+            digests.update(d for d in (row['digest'],row['original']) if d)
         return paths, digests
 
     def validate_scan_target(self, job, library):
@@ -461,11 +466,14 @@ class LocalLibraryService:
                                   (p['location_id'], entry['id']))
         if not row:
             raise ValueError('找不到需要重新定位的文件')
+        if self.collection.trash_protected(row['id']):
+            raise ValueError('请先在垃圾库恢复该视频')
         picked = self.native.choose_local_import('comic' if entry['kind']=='comic' else 'media',
                                                  'folder' if row['directory'] else 'files', single=True)
         if not picked:
             return False
         path = selected_path(picked[0])
+        self.collection.store.video_ratings.check_library_root(path)
         matched = next(iter(scan([path],'comic' if entry['kind']=='comic' else 'media', True)), None)
         if not matched or matched['kind'] != entry['kind']:
             raise ValueError('选中的文件不是同类媒体')
@@ -473,7 +481,11 @@ class LocalLibraryService:
         if fingerprint(path,entry['kind'],pages,self.runtime.cancel) != entry['digest']:
             raise ValueError('选中文件内容不同，原收藏保持不变')
         with self.collection.lock, self.collection.db:
+            if self.collection.trash_protected(row['id']):
+                raise ValueError('请先在垃圾库恢复该视频')
             current = self.collection.one('SELECT * FROM local_locations WHERE path_key=?', (path_key(path),))
+            if current and self.collection.trash_protected(current['id']):
+                raise ValueError('目标位置受垃圾库保护')
             if current and current['entry'] != entry['id']:
                 raise ValueError('目标位置已关联到其他媒体')
             if current and current['id'] != row['id']:

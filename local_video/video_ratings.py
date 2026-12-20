@@ -122,6 +122,7 @@ class VideoRatings:
                     src TEXT NOT NULL, src_root TEXT NOT NULL, dest TEXT NOT NULL, signature TEXT NOT NULL,
                     digest TEXT NOT NULL, old_score INTEGER, jobs TEXT NOT NULL,
                     trashed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS video_trash_location ON video_trash(location_id);
                 CREATE INDEX IF NOT EXISTS video_trash_library ON video_trash(library,source,entry_id,media_id,phase);
                 CREATE INDEX IF NOT EXISTS video_trash_telegram_media ON video_trash(library,media_id,phase)
                     WHERE source='telegram';""")
@@ -265,10 +266,26 @@ class VideoRatings:
     def status(self):
         with self.lock:
             root = self.db.execute('SELECT path FROM video_trash_root').fetchone()
-            rows = self.db.execute("""SELECT id,title,library AS library_id,trashed_at,expires_at,dest=''
+            rows = self.db.execute("""SELECT id,title,library AS library_id,trashed_at,expires_at,src,dest,entry_id,
+                source,dest=''
                 AS shared FROM video_trash WHERE phase='active' ORDER BY trashed_at DESC,id DESC""").fetchall()
-        return dict(configured=root is not None,path=root['path'] if root else '',
-                    items=[{**dict(row),'shared':bool(row['shared'])} for row in rows], **self.appearance())
+            skipped = set()
+            if any(r['source']=='local' for r in rows):
+                skipped = {tuple(r) for r in self.db.execute('SELECT library,entry FROM local_scan_exclusions')}
+        items = []
+        for row in rows:
+            item = {k:row[k] for k in ('id','title','library_id','trashed_at','expires_at')}
+            item['shared'] = bool(row['shared'])
+            item['excluded'] = row['source']=='local' and (row['library_id'],row['entry_id']) in skipped
+            if row['dest']:
+                if not Path(row['dest']).is_file():
+                    item['warning'] = '垃圾库离线或文件不可用，请核对磁盘后刷新'
+                elif Path(row['src']).exists():
+                    item['warning'] = '恢复位置已被占用，请先移开冲突文件'
+                elif row['expires_at'] <= time.time():
+                    item['warning'] = '已到期，等待系统回收站处理或重试'
+            items.append(item)
+        return dict(configured=root is not None,path=root['path'] if root else '',items=items, **self.appearance())
 
     def thumbnail_source(self, identifier):
         """Resolve an active trash record only; never accept a path from the caller."""
@@ -390,7 +407,7 @@ class VideoRatings:
                             ((record[0],) for record in jobs))
         self._write_score(key,0)
 
-    def restore(self,identifier, *, authorize=None):
+    def restore(self,identifier, *, authorize=None, relink=False):
         with self.guard(), self.gate:
             if authorize is not None and not authorize():
                 raise PermissionError('恢复权限已变化')
@@ -398,6 +415,10 @@ class VideoRatings:
                 row = self.db.execute("SELECT * FROM video_trash WHERE id=? AND phase='active'",(identifier,)).fetchone()
             if not row:
                 raise ValueError('找不到可恢复的文件')
+            if relink:
+                if authorize or row['source']!='local' or not row['entry_id']:
+                    raise ValueError('此记录无法重新关联')
+                self.libraries.get(row['library'])
             if row['dest']:
                 trash = self._root()
                 origin_root = Path(self.libraries.get(row['library'])['path'])
@@ -422,11 +443,15 @@ class VideoRatings:
                         with self.lock,self.db:
                             self.db.execute("UPDATE video_trash SET phase='active' WHERE id=?",(identifier,))
                     raise
-            self._finish_restore(row)
+            self._finish_restore(row,relink=relink)
             return self.status()
 
-    def _finish_restore(self,row):
+    def _finish_restore(self,row,*,relink=False):
         with self.lock,self.db:
+            if relink:
+                key = row['library'],row['entry_id']
+                if self.db.execute('DELETE FROM local_scan_exclusions WHERE library=? AND entry=?',key).rowcount:
+                    self.db.execute('INSERT OR IGNORE INTO local_memberships VALUES(?,?)',key)
             if row['dest'] and row['location_id']:
                 self.db.execute('UPDATE local_locations SET sig=? WHERE id=? AND path=?',
                                 (json.dumps(file_signature(Path(row['src']))),row['location_id'],row['src']))

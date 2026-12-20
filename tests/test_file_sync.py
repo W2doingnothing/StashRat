@@ -29,6 +29,41 @@ class FileSyncTests(unittest.TestCase):
         self.collection.set_tags(self.entry,['tag'])
         self.sync.check()
 
+    def trash_video(self):
+        trash = self.root.parent/'trash'
+        trash.mkdir()
+        rating = self.service._video_ratings
+        rating.configure(trash)
+        location = self.collection.location_rows(self.entry)[0]['id']
+        rating.set_score(self.library,None,self.entry,location,4)
+        result = rating.set_score(self.library,None,self.entry,location,0)
+        self.sync.check()
+        return result['trash_id'],location
+
+    def test_trash_cannot_be_forgotten_or_relinked(self):
+        identifier,loc = self.trash_video()
+        self.assertFalse(self.path.exists())
+        self.assertNotIn('missing',[item['state'] for item in self.sync.status()['items']])
+        self.assertEqual(self.sync.status()['trash'],1)
+        params = dict(id=self.entry,location_id=loc)
+        self.assertFalse(self.service.call('file_forget',dict(params,library_id=self.library))['ok'])
+        self.service._native.choose_local_import = lambda *a,**k: self.fail('protected')
+        self.assertFalse(self.service.call('local_media_relocate',params)['ok'])
+        self.assertTrue(self.collection.trash_protected(loc))
+        self.service._video_ratings.restore(identifier)
+        self.sync.check()
+        self.assertEqual(self.service.call('library_cards',dict(library_id=self.library))['data']['total'],1)
+        self.assertEqual(self.service._video_ratings.describe(self.library,None,self.entry,loc)['rating'],4)
+
+    def test_trash_old_exclusion_needs_explicit_relink(self):
+        identifier,_ = self.trash_video()
+        self.collection.exclude(self.library,self.entry)
+        self.assertTrue(self.service._video_ratings.status()['items'][0]['excluded'])
+        self.assertTrue(self.service.call('video_trash_restore',dict(id=identifier,relink=True))['ok'])
+        self.assertFalse(self.collection.excluded(self.library,self.entry))
+        self.sync.check()
+        self.assertEqual(self.service.call('library_cards',dict(library_id=self.library))['data']['total'],1)
+
     def test_external_rename_delete_restore_and_same_size_replacement(self):
         feed = RandomFeed(self.service._store,self.service._libraries,[self.library])
         current = feed.step('current')

@@ -39,6 +39,10 @@ In Media Tools choose a library and start 扫描相似图片. The opt-in trial c
 
 If playback fails in a shared browser, check the network and reopen expired links. From 0.10.8 video previews retain the original decoder error during cleanup. For format and decode errors the app checks up to 64 KiB at each end of the authorized file for common MP4 codec declarations. These are hints. A damaged file or a browser without the required decoder may still fail. Try another browser or desktop playback.
 
+## File status (development builds from 0.10.10)
+
+Open Media Tools → 文件状态. Items being recycled or retained for 30 days are protected from relocation and cleanup. Open 垃圾库 to check expiry, resolve conflicts and restore. If a scanned item was previously removed, explicitly choose whether to associate it with the original library again.
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.

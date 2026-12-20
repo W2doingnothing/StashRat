@@ -30,7 +30,7 @@ try {
       if (action === "similar_mark") return ok(true);
       if (action === "metadata_preview") return ok({token:"once",matched:3,missing:1,conflicts:0,changes:1,tags:1,groups:0,pages:0,scores:0});
       if (action === "metadata_apply") return ok({changes:1});
-      if (action === "file_status") return ok({revision:1,total:1,items:[
+      if (action === "file_status") return ok({trash:2,revision:1,total:1,items:[
         {state:"missing",label:"test-only.mp4",library:"fixture",entry:3,location:4,removable:true}]});
       if (action === "poll") return ok({ events: [], busy: false });
       if (action === "filters") return ok({ items: [], total: 0, all_total: 0, offset: 0 });
@@ -46,6 +46,8 @@ try {
   await preview.waitFor();
   const files = page.getByRole("region",{name:"文件状态"});
   await files.getByText("文件缺失").waitFor();
+  await files.getByText(/垃圾库保留中.*2/).click();
+  await files.getByRole("button",{name:"前往垃圾库"}).waitFor();
   await files.getByRole("button",{name:"重新定位"}).waitFor();
   await files.getByRole("button",{name:"移除失效记录"}).waitFor();
   const backup = page.getByRole("region",{name:"整理清单"});
