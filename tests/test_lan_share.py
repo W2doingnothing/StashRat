@@ -507,6 +507,7 @@ class LanShareTest(unittest.TestCase):
                             reply = conn.getresponse()
                             return reply.status,dict(reply.getheaders()),reply.read()
                     share.save_rating_account({'username':'owner','password':'owner-password','permission':'trash'})
+                    share.save_rating_account({'username':'separate','password':'other-password','permission':'view'})
                     status,headers,_ = request('/api/login',{'username':'owner','password':'owner-password'})
                     self.assertEqual(status,204)
                     auth['Cookie'] = headers['Set-Cookie'].split(';')[0]
@@ -524,6 +525,24 @@ class LanShareTest(unittest.TestCase):
                     old_cards = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards']
                     card, = old_cards
                     self.assertEqual(len(card['media']),2)
+                    resume = {'ticket':card['media'][0]['url'].split('/')[-1]}
+                    status,_,body = request('/api/resume',resume)
+                    self.assertEqual(status,200)
+                    self.assertIsNone(json.loads(body)['position'])
+                    save = dict(resume,position=14,revision='')
+                    self.assertEqual(request('/api/resume',save)[0],200)
+                    self.assertEqual(request('/api/resume',save)[0],409)
+                    self.assertEqual(json.loads(request('/api/resume',resume)[2])['position'],14)
+                    owner_cookie = auth.pop('Cookie')
+                    _,headers,_ = request('/api/login',{'username':'separate','password':'other-password'})
+                    auth['Cookie'] = headers['Set-Cookie'].split(';')[0]
+                    self.assertEqual(request('/api/resume',resume)[0],404)
+                    other = json.loads(request('/api/items?library=fixture&view=cards')[2])['cards'][0]['media'][0]
+                    other_resume = {'ticket':other['url'].split('/')[-1]}
+                    self.assertIsNone(json.loads(request('/api/resume',other_resume)[2])['position'])
+                    auth['Cookie'] = owner_cookie
+                    self.assertEqual(request('/api/view',{'clear':True})[0],204)
+                    self.assertIsNone(json.loads(request('/api/resume',resume)[2])['position'])
                     selected,sibling = items
                     self.assertEqual((selected['source'], selected['author']), (card['source'], card['author']))
                     original = request(selected['url'])[2]

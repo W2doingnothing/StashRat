@@ -54,6 +54,9 @@ class WatchHistory:
         self.db, self.lock = store.db, store.lock
         with self.lock:
             self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS lan_resume(
+                    viewer TEXT, library TEXT, kind TEXT, media TEXT, position INTEGER, revision TEXT,
+                    PRIMARY KEY(viewer,library,kind,media));
                 CREATE TABLE IF NOT EXISTS video_views(
                     viewer TEXT, media TEXT, shown REAL, watched INTEGER, PRIMARY KEY(viewer,media));
                 CREATE INDEX IF NOT EXISTS views_recent ON video_views(viewer,shown DESC);
@@ -65,7 +68,7 @@ class WatchHistory:
 
     def clear(self, viewer):
         with self.lock, self.db:
-            for table in ('video_views','video_rounds','video_draws'):
+            for table in ('video_views','video_rounds','video_draws','lan_resume'):
                 self.db.execute(f'DELETE FROM {table} WHERE viewer=?', (viewer,))
         return True
 

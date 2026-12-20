@@ -133,6 +133,7 @@ const LOGOUT_TIMEOUT_MS=5000, RECONNECT_TIMEOUT_MS=8000;
 const LOCAL_LOCK='stashrat.lan.signed-out';
 function locked(){
   sessionGeneration++;
+  closeResume();
   if(panel.open)panel.close();
   resetFolder();
   cancelReconnect();
@@ -164,7 +165,48 @@ async function request(url, options){
   }
   return r;
 }
+let resumeGeneration=0;
+function closeResume(){
+  resumeGeneration++;
+  $('resume').close();
+  $('resume-state').textContent='';
+  $('resume-load').onclick=$('resume-save').onclick=null;
+}
+$('resume-close').onclick=closeResume;
+$('resume').oncancel=closeResume;
+async function sync(item,position,apply){
+  const current=++resumeGeneration;
+  const state=$('resume-state'),load=$('resume-load'),save=$('resume-save');
+  const label=n=>item.kind==='comic'?'第 '+(n+1)+' 页':n+' 秒';
+  const post=async payload=>{
+    const r=await request('/api/resume',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ticket:item.url.split('/').at(-1),...payload})});
+    if(r.status===409)throw Error('其他设备已更新进度，请关闭后重新比较。');
+    if(!r.ok)throw Error('此内容暂不可同步。');
+    return r.json();
+  };
+  load.hidden=save.hidden=true;
+  state.textContent='正在读取账号进度…';
+  $('resume').showModal();
+  try{
+    const remote=await post({});
+    if(current!==resumeGeneration)return;
+    state.textContent='本机 '+label(position)+'，账号 '+(remote.position===null?'尚未保存':label(remote.position));
+    load.hidden=remote.position===null;
+    load.onclick=()=>{apply(remote.position);closeResume();};
+    save.hidden=false;
+    save.onclick=async()=>{
+      load.hidden=save.hidden=true;
+      try{
+        await post({position,revision:remote.revision});
+        if(current===resumeGeneration)state.textContent='已保存到当前账号';
+      }catch(e){if(current===resumeGeneration)state.textContent=formatError(e);}
+    };
+  }catch(e){if(current===resumeGeneration)state.textContent=formatError(e);}
+}
 function clearPreview(){
+  $('video-resume').hidden=true;
+  $('video-resume').onclick=null;
   const panel=$('media');
   if(panel.firstElementChild)releaseVideo(panel.firstElementChild);
   panel.replaceChildren();
@@ -191,6 +233,18 @@ function openMedia(item){
   };
   media.addEventListener('error',failed,{once:true});
   clearPreview();
+  if(item.kind==='video'){
+    media.addEventListener('loadedmetadata',()=>{
+      if(media.parentNode!==$('media'))return;
+      $('video-resume').hidden=false;
+      $('video-resume').onclick=()=>{
+        media.pause();
+        void sync(item,Math.floor(media.currentTime),seconds=>{
+          if(media.parentNode===$('media'))media.currentTime=Math.min(seconds,media.duration);
+        });
+      };
+    },{once:true});
+  }
   media.src=item.url; $('media').replaceChildren(media);
   if(!viewer.open)viewer.showModal();
   // Keep native controls available when the device requires a second tap.
@@ -369,7 +423,7 @@ $('login').onsubmit=async e=>{
   finally{b.disabled=false;}
 };
 $('clear-views').onclick=async()=>{
-  if(!confirm('清除当前账号的观看记录和随机播放进度？评分和文件会保留。'))return;
+  if(!confirm('清除当前账号的观看记录、随机播放进度以及已同步的视频和漫画位置？评分和文件会保留。'))return;
   try{
     const r=await request('/api/view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clear:true})});
     message(r.ok?'已清除观看记录。':'暂时无法清除观看记录。');
@@ -402,7 +456,7 @@ viewer.addEventListener('close',()=>{if(!viewer.open)clearPreview();});
 
 const overview=$('overview');
 let signedIn=false;
-const reader=createComicReader({$,request,formatError,library:readingScope});
+const reader=createComicReader({$,request,formatError,sync,library:readingScope});
 $('comic').addEventListener('close',()=>{
   if(signedIn&&!gallery.hidden&&sorting?.sort==='read'){resetPagination();void load();}
 });

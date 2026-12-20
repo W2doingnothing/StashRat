@@ -23,6 +23,7 @@
 | 去重后的桌面媒体引用 | `local_video/duplicate_links.py`；仅在明确读取媒体时解析，不得用于原文件删除或跨库局域网授权 |
 | 文件同步 | `local_video/services/directory_watch.py` 接收 Windows 目录变化，`file_sync.py` 核对已登记位置、内容和共享范围，提交后更新索引及两个客户端。 |
 | 媒体排序 | `local_video/library_sort.py` 统一卡片排序规则，`sort_index.py` 后台补充文件时间和视频时长。`frontend/src/LibrarySort.tsx` 提供桌面排序选择。 |
+| 账号续看 | `ShareHandler.post_resume` 和 `frontend/public/lan/share.js`，按当前账号、库和媒体授权，显式保存并校验修订值。 |
 | 保存筛选 | `frontend/src/SavedFilters.tsx` 调用 `QueryService.library_filters`。动态条件在 SQL 分页前计算。 |
 | 目录检索 | `frontend/src/LibrarySearch.tsx`、`local_video/library_search.py`；共享目录由 `ShareCatalog.directories` 校验，只显示库内相对目录 |
 | 视频观看记录与推荐 | `local_video/watch_history.py` 维护按用户隔离的观看记录和选库轮次。`draw` 只分配候选，前台首帧才能提交展示记录。 |

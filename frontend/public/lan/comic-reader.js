@@ -9,7 +9,7 @@ export function readHistory(library) {
   try { return JSON.parse(localStorage.getItem(historyKey(library))) || {}; }
   catch { return {}; }
 }
-export function createComicReader({ $, request, formatError, library = () => '' }) {
+export function createComicReader({ $, request, formatError, sync, library = () => '' }) {
   const comic = $('comic'),
     comicStage = $('comic-stage');
   const comicZones = comic.querySelector('.comic-zones');
@@ -79,6 +79,8 @@ export function createComicReader({ $, request, formatError, library = () => '' 
   }
   async function openComic(item) {
     const generation = ++comicGeneration;
+    $('comic-resume').hidden=true;
+    $('comic-resume').onclick=null;
     book = null;
     comicPage = 0;
     comicStage.replaceChildren();
@@ -97,6 +99,15 @@ export function createComicReader({ $, request, formatError, library = () => '' 
       if (!comic.open || generation !== comicGeneration) return;
       if (!data.pages.length) throw Error('找不到可读的漫画页面。');
       book = data;
+      if (sync && data.remember !== false) {
+        $('comic-resume').hidden=false;
+        $('comic-resume').onclick=()=>sync(item,comicPage,page=>{
+          if (comic.open && generation===comicGeneration && page < book.pages.length) {
+            comicPage=page;
+            renderComic();
+          }
+        });
+      }
       comicPage = data.remember === false ? 0 : Math.min(savedPage(data.id), data.pages.length - 1);
       renderComic();
     } catch (e) {

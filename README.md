@@ -27,6 +27,10 @@ In Media Tools → 整理清单 choose a library and export a new JSON file. Kee
 
 In a desktop library, combine a query, tags, folder, sorting and the optional 未看且未评分 checkbox. Use 保存筛选 to name the combination. Reapplying it evaluates current desktop viewing records and library ratings before pagination. A group qualifies if a member matches. Filters are private to the local database and library. Privacy mode hides the controls. Delete obsolete filters using 删除筛选.
 
+## Account resume (development builds from 0.10.5)
+
+In a shared video preview or comic, open 账号进度 to compare positions. Save the current position or explicitly load the account position. See [LAN sharing](docs/lan-sharing.md).
+
 ## Duplicate files and LAN sharing
 
 In Media Tools → Duplicate Files, select one or more libraries and start a scan. You can pause, resume, or cancel it. Results match identical content only, distinguish separate disk copies from shared references, and show items that were skipped. Scanning does not change any files. In single and batch reviews, select copies to **keep**. Keep at least one copy per group and review the list before confirming.

@@ -58,7 +58,13 @@
   <div class="viewer-head"><h2 id="sort-title">排序方式</h2><button id="sort-close" class="quiet">关闭</button></div>
   <div id="sort-fields"></div><div id="sort-direction"></div>
 </dialog>
-<dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
+<dialog id="resume" aria-labelledby="resume-title">
+  <div class="viewer-head"><h2 id="resume-title">账号进度</h2><button id="resume-close" class="quiet">关闭</button></div>
+  <p id="resume-state" role="status"></p>
+  <button id="resume-load" hidden>使用账号进度</button>
+  <button id="resume-save" hidden>将本机进度保存到账号</button>
+</dialog>
+<dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-head"><h2 id="viewer-title"></h2><button id="video-resume" class="quiet" hidden>账号进度</button><button id="close" class="quiet" aria-label="关闭预览">关闭</button></div><div id="media"></div></dialog>
 <dialog id="feed" class="immersive" aria-label="随机视频播放器">
   <button id="feed-stage" aria-label="播放或暂停" aria-describedby="feed-caption">
     <span id="feed-current" class="feed-frame">
@@ -96,7 +102,7 @@
 <dialog id="comic" class="immersive" aria-label="漫画阅读器">
   <div id="comic-stage"></div>
   <div class="comic-zones"><button id="comic-prev" aria-label="上一页"></button><button id="comic-toggle" aria-label="显示或隐藏工具栏"></button><button id="comic-next" aria-label="下一页"></button></div>
-  <div id="comic-tools"><div class="immersive-top"><button id="comic-close" class="glass">关闭漫画</button><h2 id="comic-title"></h2></div><div class="immersive-bottom"><p id="comic-count" role="status"></p></div></div>
+  <div id="comic-tools"><div class="immersive-top"><button id="comic-close" class="glass">关闭漫画</button><h2 id="comic-title"></h2><button id="comic-resume" class="glass" hidden>账号进度</button></div><div class="immersive-bottom"><p id="comic-count" role="status"></p></div></div>
   <div class="stage-status comic-message"><p id="comic-notice" role="status"></p><button id="comic-retry" class="glass" hidden>重试此页</button></div>
 </dialog>
 <dialog id="install-help" aria-labelledby="install-title">

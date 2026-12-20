@@ -1060,7 +1060,7 @@ class ShareHandler(BaseHTTPRequestHandler):
         if self.path == '/api/logout':
             self.server.forget(self._token())
             return self.reply(204, extra={'Set-Cookie': self._session_cookie('', expire=True)})
-        if self.path not in ('/api/login', RATING_POST_ROUTE, '/api/view'):
+        if self.path not in ('/api/login', RATING_POST_ROUTE, '/api/view', '/api/resume'):
             return self.reply(404)
         try:
             size = int(self.headers.get('Content-Length','0'))
@@ -1069,6 +1069,8 @@ class ShareHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == '/api/resume':
+                return self.post_resume(payload)
             if self.path == '/api/view':
                 return self.post_view(payload)
             if self.path != '/api/login':
@@ -1086,6 +1088,59 @@ class ShareHandler(BaseHTTPRequestHandler):
             return self.reply(status)
         self.server.forget(self._token())
         self.reply(204, extra={'Set-Cookie': self._session_cookie(token)})
+
+    def post_resume(self,payload):
+        token,peer = self._token(),self.client_address[0]
+        grants,permission = self.server.authorization(token,peer)
+        if grants is None:
+            return self.reply(401)
+        catalog = self.server.catalog
+        if permission=='guest' or not getattr(catalog,'store',None):
+            return self.reply(403)
+        viewer = self.server.viewer(token,peer)
+        ticket = payload.get('ticket')
+        if not isinstance(ticket,str):
+            return self.reply(400)
+        with self.server.lock:
+            grant = grants.get(ticket)
+        if not grant:
+            return self.reply(404)
+        library,access = grant
+        root = self.server.selected.get(library)
+        if (access.kind not in ('comic','video') or access.feed or not root
+                or not self.grant_visible(library,access,root)):
+            return self.reply(404)
+        if access.kind=='comic':
+            if not catalog.remember_reading():
+                return self.reply(403)
+            pages = catalog.comic_manifest(library,access,root)
+            if not pages:
+                return self.reply(404)
+            limit = len(pages)
+        else:
+            if not self._visible_video(library,access):
+                return self.reply(404)
+            limit = 2**31
+        position = payload.get('position')
+        write = set(payload)=={'ticket','position','revision'}
+        if (write and (type(position) is not int or not 0 <= position < limit
+                       or type(payload['revision']) is not str)) or (not write and set(payload)!={'ticket'}):
+            return self.reply(400)
+        key = (viewer,library,access.kind,access.public_id)
+        store = catalog.store
+        with store.lock,store.db as db:
+            if not viewer or not self.session_active(grants) or grants.get(ticket)!=grant:
+                return self.reply(401)
+            current,revision = db.execute("""SELECT position,revision FROM lan_resume
+                WHERE viewer=? AND library=? AND kind=? AND media=?""",key).fetchone() or (None,'')
+            if write and payload['revision']==revision:
+                current,revision = position,secrets.token_hex(16)
+                db.execute("INSERT OR REPLACE INTO lan_resume VALUES(?,?,?,?,?,?)",(*key,current,revision))
+            elif write:
+                revision = None
+        if revision is None:
+            return self.reply(409)
+        return self._session_json(grants,dict(position=current,revision=revision))
 
     def post_view(self, payload):
         token, peer = self._token(), self.client_address[0]

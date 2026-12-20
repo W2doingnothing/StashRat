@@ -216,11 +216,25 @@ finally:
   await page.locator("#comic-toggle").tap();
   assert.equal(await page.locator("#comic-tools").isVisible(),false);
   await page.locator("#comic-toggle").tap();
+  let remotePage=0;
+  await page.route("**/api/resume",route=>{
+    const payload=route.request().postDataJSON();
+    if("position" in payload)remotePage=payload.position;
+    return route.fulfill({json:{position:remotePage,revision:"version"}});
+  });
+  await page.locator("#comic-resume").click();
+  await page.getByText("将本机进度保存到账号").click();
+  await page.getByText("已保存到当前账号").waitFor();
+  assert.equal(remotePage,1);
+  await page.locator("#resume-close").click();
   await page.locator("#comic-close").click();
   await book.click();
   await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="2 / 2");
   await page.locator("#comic-prev").tap();
   await page.waitForFunction(()=>document.querySelector("#comic-count").textContent==="1 / 2");
+  await page.locator("#comic-resume").click();
+  await page.getByText("使用账号进度").click();
+  assert.equal(await page.locator("#comic-count").textContent(),"2 / 2");
   await page.locator("#comic-close").click();
   await page.getByRole("button",{name:"返回媒体库",exact:true}).click();
   await page.locator("#open-feed").click();
