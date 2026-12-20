@@ -42,6 +42,7 @@
 ### 常用命令
 
 - 依赖：`npm ci --prefix frontend`，以及 `python -m pip install -r requirements-local-video.txt`。
+- 大库切片：先构建前端，将 `PYTHON` 指向已安装项目依赖的解释器，运行 `node frontend/tests/benchmark-feed.mjs 100`。输出字段、对照结果见[开发安排](docs/development-roadmap.md)。
 - 前端：`npm test --prefix frontend`、`npm run build --prefix frontend`、`npm run test:ui --prefix frontend`。
 - 后端：`python -m unittest discover -s tests -v`；也可用 `-p test_lan_share.py` 仅复查共享。
 - 仅使用合成媒体、临时目录及本机回环服务；发布流程见 `CONTRIBUTING.md`。
