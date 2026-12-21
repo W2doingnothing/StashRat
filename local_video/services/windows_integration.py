@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Windows per-user startup and native notification-area controls."""
 import ctypes
 import os

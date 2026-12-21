@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Library-scoped, ordered groups of existing local collection entries."""
 from collections import OrderedDict
 from uuid import uuid4

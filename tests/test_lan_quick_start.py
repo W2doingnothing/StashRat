@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Persistence and desktop-only quick start for LAN sharing."""
 import http.client
 import json

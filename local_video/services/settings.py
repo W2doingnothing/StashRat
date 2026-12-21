@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Settings and user-scoped credentials; public state never contains secrets."""
 import json
 import re

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Windows directory notifications, with an explicit rescan on dropped events."""
 import ctypes
 import os

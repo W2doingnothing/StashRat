@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Media library lifecycle and receipt-preserving path repair."""
 from pathlib import Path
 import json

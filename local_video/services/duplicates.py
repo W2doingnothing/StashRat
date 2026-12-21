@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Full-file duplicate inventory and guarded recycling over catalogued libraries."""
 from base64 import b64encode
 from collections import Counter, OrderedDict, defaultdict

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Briefly favor a pending media read over new writes on the same volume."""
 from collections import Counter
 from contextlib import contextmanager

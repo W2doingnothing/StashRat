@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 W2doingnothing
 """Bounded range downloads with durable checkpoints and verified promotion."""
 from concurrent.futures import ThreadPoolExecutor, as_completed

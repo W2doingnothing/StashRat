@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Deterministic directory planning for cloud library uploads."""
 from collections import Counter, defaultdict
 from hashlib import sha256

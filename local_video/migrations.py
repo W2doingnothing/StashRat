@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Atomic-published SQLite snapshots, including uncheckpointed WAL content."""
 import os
 from pathlib import Path

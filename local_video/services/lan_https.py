@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Opt-in server TLS. Trust exports contain only the public root certificate."""
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address

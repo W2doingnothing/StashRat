@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Local organization only. A preview is a single-use, in-memory write plan."""
 import json
 import re

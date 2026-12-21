@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Durable redirects for files recycled after exact deduplication."""
 from contextlib import contextmanager
 import json

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Small shared emoji grammar; no text, multiple symbols or control characters."""
 def validate_emoji(value):
     if not isinstance(value,str):raise ValueError('请选择一个 emoji 标识')

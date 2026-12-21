@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Low-priority facts for indexed media. Never crawl folders or decode video."""
 import json
 import math

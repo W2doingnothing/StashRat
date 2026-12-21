@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Persistent independent library quotas with process-wide peak-space leases."""
 from dataclasses import asdict, dataclass
 import json

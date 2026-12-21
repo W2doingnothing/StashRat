@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Private per-viewer observations. A reservation is never a view."""
 import hashlib
 import heapq

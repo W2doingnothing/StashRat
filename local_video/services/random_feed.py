@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """A shuffle session over saved video records from selected libraries."""
 from dataclasses import dataclass
 from ..watch_history import DESKTOP, RECENT_LIMIT, draw, media_key, scope_key

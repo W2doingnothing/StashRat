@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Opt-in, reference-only intake on the existing reconciliation worker."""
 from contextlib import contextmanager
 import json

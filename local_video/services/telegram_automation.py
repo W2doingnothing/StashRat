@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Coordinate startup and interval triggers for durable Telegram incremental scans."""
 import re
 from time import time

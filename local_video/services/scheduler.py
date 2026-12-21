@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Local-time download windows for the running desktop process."""
 from datetime import datetime, timedelta
 import json

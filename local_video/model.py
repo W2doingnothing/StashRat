@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Namespaced media relationships with transactionally synchronized X compatibility."""
 from pathlib import Path
 import time

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Fetch integrity-checked npm runtime sources and preserve their license files."""
 import base64
 import hashlib

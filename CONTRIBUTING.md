@@ -2,12 +2,6 @@
 
 提交问题只附脱敏的错误、版本和复现步骤，不提交 Cookie、代理密码、队列、下载 JSON 或视频。
 
-## 授权与分发
-
-项目自有内容采用 [MITNC-1.0](LICENSE)，使用自定义 SPDX 标识 `LicenseRef-MITNC-1.0`。提交贡献时请确认有权按此许可授权。保留第三方版权声明和原始许可，见[第三方声明](THIRD_PARTY_NOTICES.md)。许可证文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)，仅替换版权人信息。历史版本以对应提交或发行包所附的许可为准。
-
-当前 `local_video/discovery.py` 和 `local_video/__main__.py` 在进程内导入 `gallery_dl`。若组合分发受 [GPLv2 第 2、6 条](https://spdx.org/licenses/GPL-2.0-only.html)约束，则不能对整体再施加 MITNC-1.0 的排除条款。公开分发含此依赖的组合包前，应先解决兼容性问题，例如取得额外授权或改用许可兼容的实现。仅随包附上两份许可并不能解决这一问题。
-
 ## 分支
 
 `main` 保留稳定发布代码，日常开发使用 `develop`。需要隔离任务时从 develop 创建功能分支，完成后合回 develop。合并 main 和发布版本另行确认。开发前检查工作区和当前分支，完整约定见 AGENTS.md。

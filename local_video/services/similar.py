@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Bounded, on-demand visual comparisons. No paths are accepted from the UI."""
 from itertools import combinations
 from pathlib import Path

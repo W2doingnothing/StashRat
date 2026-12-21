@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Reconcile file notifications against registered locations; never move or erase user files."""
 from collections import Counter, defaultdict
 import itertools

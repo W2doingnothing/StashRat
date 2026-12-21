@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Shared video scores and a verified, recoverable garbage library."""
 from contextlib import nullcontext
 import errno

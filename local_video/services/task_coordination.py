@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Shared admission rules for the desktop bridge, scheduled work and LAN ratings.
 
 The caller holds the desktop command lock for admission and worker launch.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Get a thumbnail from the Windows Shell using its registered providers."""
 import ctypes as c
 from ctypes import wintypes as w

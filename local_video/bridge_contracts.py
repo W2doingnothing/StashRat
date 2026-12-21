@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Fixed bridge command shapes. No reflection, coercion, or unknown fields."""
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict

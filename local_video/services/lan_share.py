@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: GPL-2.0-only
 """Isolated, opt-in media sharing. This server never imports the desktop bridge."""
 from collections import OrderedDict
 from dataclasses import dataclass, replace

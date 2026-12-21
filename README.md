@@ -4,12 +4,6 @@
 
 StashRat is a Windows desktop app for downloading and organizing a local media collection.
 
-## License
-
-StashRat's own code, documentation and original icons in this revision are available under [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE), a source-available license. Commercial use is permitted subject to the notice requirements and the Anthropic-related exclusions in Section 2. Previously distributed versions retain their original terms.
-
-[Third-party components](THIRD_PARTY_NOTICES.md) retain their own licenses. StashRat imports GPL-2.0-only `gallery-dl` directly. See the [distribution notes](CONTRIBUTING.md) before distributing a combined build.
-
 ## Features
 
 - Download images and videos from X likes or post links, and from Telegram channels, message links, or Saved Messages. Telegram supports incremental scanning.
