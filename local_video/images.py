@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Restricted raster decoding and verified image promotion."""
 import os
 import stat

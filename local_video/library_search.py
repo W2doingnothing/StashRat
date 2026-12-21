@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Library search operates on indexed paths only. No path is opened here."""
 import posixpath
 

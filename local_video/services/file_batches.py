@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Desktop-only preview, bounded filesystem access and reversible metadata edits."""
 from collections import defaultdict
 import json

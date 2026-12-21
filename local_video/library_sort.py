@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Allowlisted card ordering shared by the desktop and LAN rosters."""
 from dataclasses import dataclass
 import hashlib

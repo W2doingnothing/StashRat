@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Existing desktop worker/event lifecycle, independent of the window."""
 import queue
 import threading

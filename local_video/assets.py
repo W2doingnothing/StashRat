@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Bounded native raster assets; no arbitrary file paths exposed by the bridge."""
 import base64
 import hashlib

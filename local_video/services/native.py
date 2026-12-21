@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Explicit native operations; never exposed as a JavaScript API object."""
 import os
 from pathlib import Path

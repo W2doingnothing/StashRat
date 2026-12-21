@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright (C) 2026 W2doingnothing
 from multiprocessing import freeze_support
 

@@ -4,6 +4,12 @@
 
 StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
 
+## 许可证
+
+本次修订中的 StashRat 自有代码、文档和原创图标采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 源码可见许可。许可允许商用，须保留规定的声明，并遵守第 2 节对 Anthropic 等主体及相关用途的限制。此前已分发的版本仍按各自原有条款授权。
+
+[第三方组件](THIRD_PARTY_NOTICES.md)保留各自的许可证。项目直接导入 GPL-2.0-only 的 `gallery-dl`，分发组合包前请阅读[发布说明](CONTRIBUTING.md)。
+
 ## 功能
 
 - 从 X 点赞和推文链接，以及 Telegram 频道、消息链接和「我的收藏」下载图片与视频。Telegram 支持增量扫描。

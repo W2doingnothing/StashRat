@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright (C) 2026 W2doingnothing
 """Card dashboard and navigation; all worker orchestration remains in App."""
 from pathlib import Path

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Main-thread thumbnail subscriptions and media detail windows."""
 import itertools
 import os

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Publish verified Telegram downloads through the shared media catalog."""
 import json
 from pathlib import Path

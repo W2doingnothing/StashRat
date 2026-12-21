@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Tweet-level cards backed by independent media jobs."""
 import tkinter as tk
 from tkinter import ttk

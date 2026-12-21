@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Reactivate the Windows desktop window for an already locked profile."""
 import ctypes
 from ctypes import wintypes

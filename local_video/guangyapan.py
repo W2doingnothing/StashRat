@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """X2LT client for the installed Guangyapan public command-line protocol."""
 import json
 import os

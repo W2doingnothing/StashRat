@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Download commands use existing Runner and capture per-run configuration."""
 from pathlib import Path
 

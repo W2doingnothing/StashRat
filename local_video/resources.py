@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Saved-media projection: stable identity/order, no media filesystem scans."""
 import json
 import time

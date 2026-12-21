@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Recoverable UI operation state, independent of the lossy event queue."""
 import threading
 import uuid

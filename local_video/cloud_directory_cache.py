@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Account-scoped directory pages and optional breadth-first prefetch for one app run."""
 from collections import OrderedDict, deque
 from concurrent.futures import Future

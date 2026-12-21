@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Desktop Guangyapan library, transfers and durable location tracking."""
 from datetime import datetime
 from collections import OrderedDict

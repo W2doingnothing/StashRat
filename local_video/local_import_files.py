@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Bounded local media inspection and comic reads without archive extraction."""
 from contextlib import contextmanager
 from hashlib import sha256

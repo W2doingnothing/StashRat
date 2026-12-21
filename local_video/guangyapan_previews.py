@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Read-only developer API and durable raster cache for Guangyapan media."""
 from collections import OrderedDict
 import hashlib

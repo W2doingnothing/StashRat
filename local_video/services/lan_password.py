@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Persist the local LAN config and verifier atomically, never the access password."""
 from dataclasses import dataclass
 import hashlib

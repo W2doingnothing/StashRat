@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Media organization and removal orchestration share the existing worker runtime."""
 from pathlib import Path
 import threading

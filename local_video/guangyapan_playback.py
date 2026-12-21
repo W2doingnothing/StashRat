@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Official Guangyapan OpenAPI OAuth and video-on-demand client."""
 import base64
 from hashlib import sha256

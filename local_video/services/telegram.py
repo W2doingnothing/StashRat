@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Desktop Telegram commands and bounded, temporary scan previews."""
 import re
 from base64 import b64encode

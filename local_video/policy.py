@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright (C) 2026 W2doingnothing
 """Narrow URL boundaries for platform discovery and native video media."""
 import re

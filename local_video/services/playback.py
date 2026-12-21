@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Ticketed loopback streaming for registered local files."""
 from collections import OrderedDict
 from dataclasses import dataclass, field

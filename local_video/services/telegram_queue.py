@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Persistent Telegram media downloads with verified, resumable staging."""
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, field

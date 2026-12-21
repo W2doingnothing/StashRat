@@ -1,6 +1,8 @@
 # 第三方组件与对应源码
 
-X2LT 自有代码与几何 XL 图标由 W2doingnothing 于 2026 年发布，采用 GPL-2.0-only。第三方代码未改许可证，版权与具体授权以 third-party-licenses 中的原文为准。
+StashRat（原 X2LT）自有代码、文档和原创图标由 W2doingnothing 按 [MITNC-1.0](LICENSE) 授权。该许可中的限制不适用于第三方组件。第三方版权与具体授权以 [third-party-licenses](third-party-licenses/) 中的原文为准。
+
+当前 X 提取功能直接导入 [gallery-dl](https://github.com/mikf/gallery-dl)。其 [GPL-2.0-only 许可](third-party-licenses/gallery-dl-LICENSE)第 2、6 条涉及组合作品的授权和附加限制。分发组合包前需单独核对兼容性，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## Python 组件
 
@@ -47,7 +49,7 @@ pywebview 分发的 Microsoft WebView2 SDK 1.0.3856.49 绑定 DLL 许可单独�
 
 Windows 包带有 CPython 3.14.11 x64、Tcl/Tk 9.0.5 和 Python 发行版所附本机依赖。Python-LICENSE.txt 包含 Python 许可及 OpenSSL、libffi 等随附组件声明；Tcl/Tk 许可证另附。
 
-Python 包还包含 Microsoft Distributable Code（Visual C++/Universal CRT 运行库），该部分按 Python-LICENSE.txt 中的再分发条件提供，仅适用于 Microsoft 平台。不要移除、修改这些组件的版权/商标声明，不得将它们用于恶意、欺骗性或非法软件，也不得暗示 Microsoft 为本项目背书。这些限制适用于相应 Microsoft 组件，不改变 X2LT 自有源码的 GPL 许可。
+Python 包还包含 Microsoft Distributable Code（Visual C++/Universal CRT 运行库），该部分按 Python-LICENSE.txt 中的再分发条件提供，仅适用于 Microsoft 平台。不要移除、修改这些组件的版权/商标声明，不得将它们用于恶意、欺骗性或非法软件，也不得暗示 Microsoft 为本项目背书。这些限制适用于相应 Microsoft 组件，不改变 StashRat 自有源码的 MITNC-1.0 许可。
 
 解释器对应源码：[CPython v3.14.11](https://github.com/python/cpython/tree/v3.14.11)；[Tcl 9.0.5](https://github.com/tcltk/tcl/tree/core-9-0-5)；[Tk 9.0.5](https://github.com/tcltk/tk/tree/core-9-0-5)。运行库未作本地修改。
 

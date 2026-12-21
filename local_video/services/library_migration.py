@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Copy, verify and rebind a library before removing its original files."""
 from hashlib import sha256
 import json

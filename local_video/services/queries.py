@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Content read models, tags and author preferences. No native UI dependency."""
 import json
 from ..bridge_contracts import validate_request

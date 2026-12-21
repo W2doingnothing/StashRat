@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Composition root and guarded desktop bridge; business logic lives in services."""
 from pathlib import Path
 import threading
