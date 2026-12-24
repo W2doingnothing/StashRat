@@ -19,6 +19,8 @@ Sort by name, size, timestamps, duration, ratings or comic reading history. Whil
 
 Desktop playback releases fullscreen listeners when a video is replaced or closed. This also applies to retries and random playback without preloading. No setting is required.
 
+In desktop random playback, hover over the thicker progress bar to expand it. Drag to see the target time and duration.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

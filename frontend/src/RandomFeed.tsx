@@ -241,6 +241,14 @@ export default function RandomFeed() {
           moreVideoAttr: { crossOrigin: "anonymous", preload: "auto", loop: item.count > 1 },
         });
         player = instance;
+        instance.on("setBar", (type, ratio, event) => {
+          if (type !== "hover" || !(event instanceof MouseEvent) || !(event.buttons & 1)) return;
+          const tip = container.querySelector<HTMLElement>(".art-progress-tip");
+          if (!tip || !Number.isFinite(instance.duration)) return;
+          const format = ArtPlayer.utils.secondToTime;
+          tip.textContent = format(ratio * instance.duration) + " / " + format(instance.duration);
+          tip.style.left = Math.max(0, Math.min(tip.offsetLeft, container.clientWidth - tip.offsetWidth)) + "px";
+        });
         const detach = configurePlaybackAudio(instance.video, audio);
         const untrack = trackViewing(instance.video, () => isCurrent(id), watched => {
           void call("video_view", {token: result.token, watched}).catch(() => {});
