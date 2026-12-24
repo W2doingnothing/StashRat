@@ -105,6 +105,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
   function showPosition(time, duration) {
     const ratio = Number.isFinite(duration) && duration > 0 && Number.isFinite(time)
       ? Math.max(0, Math.min(1, time / duration)) : 0;
+    seek.style.setProperty('--played', ratio * 100 + '%');
     seek.value = String(Math.round(ratio * seek.max));
     $('feed-clean-progress').style.setProperty('--position', String(ratio));
   }
@@ -639,7 +640,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       }
     }
     if (busyFeed || target < 0) return;
-    gestures.clearTaps();
+    gestures.cancelInput();
     delete feed.dataset.buffering;
     feedStatus('');
     const generation = feedGeneration;
@@ -914,10 +915,6 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     if (document.hidden) suspend();
   });
   window.addEventListener('pagehide', suspend);
-  seek.oninput = () => {
-    if (Number.isFinite(video.duration) && video.seekable.length)
-      video.currentTime = (Number(seek.value) * video.duration) / seek.max;
-  };
 
   function updateControls() {
     for (const action of ['feed-prev', 'feed-next']) {

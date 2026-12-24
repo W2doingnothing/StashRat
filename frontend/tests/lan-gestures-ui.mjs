@@ -115,6 +115,26 @@ try {
   const cdp=await page.context().newCDPSession(page);
   const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
   const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);
+  const bar = page.locator("#feed-seek");
+  assert.equal((await bar.boundingBox()).height,44);
+  await page.setViewportSize({width:820,height:1180});
+  assert.equal((await bar.boundingBox()).height,48);
+  await page.setViewportSize({width:390,height:844});
+  const box=await bar.boundingBox();
+  await finger("touchStart",100,box.y+4);
+  await finger("touchMove",285,box.y+4);
+  await page.locator("#feed-gesture-feedback").waitFor();
+  assert.equal(await time(),0,"drag only previews until release");
+  await finger("touchEnd");
+  assert.ok(await time()>80);
+  const afterDrag=await time();
+  await finger("touchStart",190,box.y+10);
+  await finger("touchMove",290,box.y-80);
+  assert.match(await page.locator("#feed-gesture-feedback").textContent(),/精调/);
+  assert.ok(Number(await bar.inputValue())<600,"moving up reduces sensitivity");
+  await finger("touchCancel");
+  assert.equal(await time(),afterDrag);
+  await feedVideo.evaluate(v=>{v.currentTime=0;});
   await finger("touchStart",65,380);
   await finger("touchMove",101,398); // early horizontal intent
   await waitAxis("seek");

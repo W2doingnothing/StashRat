@@ -1,3 +1,5 @@
+const FINE_SEEK_RISE_PX = 56;
+const FINE_SEEK_SCALE = 0.2;
 const FEED_TAP_WINDOW_MS = 280;
 const FEED_TAP_SEEK_SECONDS = 5;
 const FEED_TAP_BACK_ZONE_RATIO = 1 / 3;
@@ -91,6 +93,58 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     const m = Math.floor(whole / 60);
     return m < 60 ? m + ':' + s : Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + s;
   }
+  let scrub;
+  function previewBar(e) {
+    const duration = maxSeek();
+    if (!duration) return;
+    const fine = scrub.y - e.clientY >= FINE_SEEK_RISE_PX;
+    const dx = (e.clientX - scrub.x) / scrub.width;
+    scrub.x = e.clientX;
+    scrub.ratio = Math.max(0, Math.min(1, scrub.ratio + dx * (fine ? FINE_SEEK_SCALE : 1)));
+    const target = scrub.ratio * duration;
+    player.showPosition(target, duration);
+    fingerFeedback.textContent = (fine ? '精调 · ' : '') + clockTime(target) + ' / ' + clockTime(duration);
+    fingerFeedback.hidden = false;
+  }
+  function endBar(e) {
+    if (!scrub || (e && scrub.id !== e.pointerId)) return;
+    if (e?.type === 'pointerup' && maxSeek() && !player.busy) {
+      previewBar(e);
+      player.video.currentTime = scrub.ratio * maxSeek();
+    }
+    scrub = undefined;
+    delete seek.dataset.dragging;
+    fingerFeedback.hidden = true;
+    player.syncVideo();
+  }
+  // Native range touch handling can overwrite the precision preview after pointermove.
+  seek.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  seek.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0 || finger || moving || player.busy || !maxSeek()) return;
+    e.preventDefault();
+    clearFeedTaps();
+    seek.setPointerCapture(e.pointerId);
+    const box = seek.getBoundingClientRect();
+    scrub = { id: e.pointerId, x: box.left, y: e.clientY, width: box.width, ratio: 0 };
+    seek.dataset.dragging = '';
+    previewBar(e);
+  });
+  seek.addEventListener('pointermove', (e) => {
+    if (scrub?.id === e.pointerId) previewBar(e);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) seek.addEventListener(type, endBar);
+  seek.oninput = () => {
+    if (!scrub && !player.busy && maxSeek()) {
+      player.video.currentTime = Number(seek.value) * maxSeek() / seek.max;
+      player.syncVideo();
+    }
+  };
+  function cancelInput() {
+    clearFeedTaps();
+    endBar();
+  }
+  window.addEventListener('blur', cancelInput);
+
   function clearCoverFade() {
     if (!coverFade) return;
     coverFade.cancel();
@@ -284,7 +338,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     player.syncVideo();
   }
   feedStage.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || !e.isPrimary || moving || (player.busy && !player.switching) || finger) return;
+    if (scrub || e.pointerType === 'mouse' || !e.isPrimary || moving || (player.busy && !player.switching) || finger) return;
     ignoreClickUntil = 0;
     finger = {
       id: e.pointerId,
@@ -323,7 +377,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
 
   function reset() {
     generation++;
-    clearFeedTaps();
+    cancelInput();
     ignoreClickUntil = 0;
     lastWheel = -Infinity;
     moving = false;
@@ -343,13 +397,14 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       return Boolean(dragOffset);
     },
     get seeking() {
-      return finger?.axis === 'seek';
+      return !!scrub || finger?.axis === 'seek';
     },
     refreshPreview() {
       if (dragDirection) showNeighbor(dragDirection);
     },
     slide: slideFeed,
     clearDrag,
+    cancelInput,
     clearTaps: clearFeedTaps,
     reset,
   };

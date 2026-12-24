@@ -21,6 +21,8 @@ Desktop playback releases fullscreen listeners when a video is replaced or close
 
 In desktop random playback, hover over the thicker progress bar to expand it. Drag to see the target time and duration.
 
+On phones and tablets, drag the enlarged slider in random playback. Move your finger up for fine adjustments, then release to seek.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)
