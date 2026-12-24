@@ -139,6 +139,14 @@ try {
   await finger("touchCancel");
   assert.equal(await speed(),1.25);
   await feedVideo.evaluate(v=>{v.playbackRate=1;});
+  await page.locator("#feed-help").tap();
+  const help=page.getByRole("dialog",{name:"播放手势"});
+  await help.waitFor();
+  assert.match(await help.textContent(),/精调/);
+  await help.getByRole("button",{name:"知道了"}).tap();
+  await page.setViewportSize({width:320,height:568});
+  assert.ok((await page.locator("#feed-clean-toggle").boundingBox()).x<320);
+  await page.setViewportSize({width:390,height:844});
   const bar = page.locator("#feed-seek");
   assert.equal((await bar.boundingBox()).height,44);
   await page.setViewportSize({width:820,height:1180});

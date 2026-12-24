@@ -779,6 +779,13 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
   }
   $('open-feed').onclick = () => openFeed();
   $('guest-open-feed').onclick = () => openFeed(true);
+  const help = $('feed-help-panel');
+  $('feed-help').onclick = () => {
+    if (guestMode) return;
+    gestures.cancelInput();
+    help.showModal();
+  };
+  $('feed-help-close').onclick = () => help.close();
   $('feed-close').onclick = () => feed.close();
   function setCleanFeed(clean) {
     clean = guestMode || clean;
@@ -810,6 +817,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     ratingChecks = false;
     feedStatus('');
     trashCandidate = undo = undefined;
+    help.close();
     $('trash-prompt').close();
     $('feed-undo').hidden = true;
     $('feed-undo').disabled = false;

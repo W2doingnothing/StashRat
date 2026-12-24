@@ -1,9 +1,10 @@
 import { createFeedControls } from "./feedControls";
 import { trackViewing } from "./trackViewing";
-import { ArrowDown, ArrowUp, Eye, Maximize, Shuffle, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, Keyboard, Maximize, Shuffle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
 import { call, loopbackUrl } from "./api";
+import { Modal } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { configurePlaybackAudio, waitForVolumeWrite, type PlaybackAudio } from "./playbackAudio";
 import "./random-feed.css";
@@ -56,6 +57,7 @@ export default function RandomFeed() {
   const host = useRef<HTMLDivElement>(null);
   const controls = useRef<Controls | null>(null);
   const [view, setView] = useState<View>({ state: "loading" });
+  const [help, setHelp] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [ratingPending, setRatingPending] = useState(false);
   const [ratingError, setRatingError] = useState("");
@@ -406,12 +408,13 @@ export default function RandomFeed() {
       else void surface.requestFullscreen().catch(() => {});
     }
 
+    const showingHelp = () => !!surface.querySelector('[role="dialog"]');
     let wheelTime = -Infinity;
     let wheelDelta = 0;
     let wheelUsed = false;
     let wheelZone = "";
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
+      if (showingHelp() || event.ctrlKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
       if (event.target.closest(".random-feed-rating, .art-contextmenus")) return;
       const delta = event.deltaY || (event.shiftKey ? event.deltaX : 0);
       if (!delta || (!event.shiftKey && Math.abs(event.deltaX) > Math.abs(delta))) return;
@@ -444,7 +447,7 @@ export default function RandomFeed() {
       if (event.button !== MOUSE_BACK && event.button !== MOUSE_FORWARD) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.type === "mouseup") navigate(event.button === MOUSE_BACK ? "previous" : "next");
+      if (!showingHelp() && event.type === "mouseup") navigate(event.button === MOUSE_BACK ? "previous" : "next");
     };
     const sideEvents = ["mousedown", "mouseup", "auxclick"] as const;
 
@@ -452,6 +455,16 @@ export default function RandomFeed() {
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       if (event.target instanceof HTMLElement &&
           (event.target.isContentEditable || event.target.closest("input, textarea, select"))) return;
+      if (event.key.toLowerCase() === "h") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          input.reset();
+          setHelp(value => !value);
+        }
+        return;
+      }
+      if (showingHelp()) return;
       if (/^[0-5]$/.test(event.key)) {
         if (event.shiftKey || event.repeat || !player ||
             player.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
@@ -527,6 +540,10 @@ export default function RandomFeed() {
       <header className="random-feed-header">
         <h1><Shuffle size={20} aria-hidden="true" />随机播放</h1>
         <div className="random-feed-actions">
+          <Button type="button" variant="ghost" size="sm" aria-label="播放操作" title="播放操作 (H)"
+            aria-haspopup="dialog" onClick={() => setHelp(true)}>
+            <Keyboard size={18} aria-hidden="true" />
+          </Button>
           <Button type="button" variant="ghost" size="sm" aria-label="全屏" title="全屏 (F)" onClick={() => controls.current?.fullscreen()}>
             <Maximize size={17} aria-hidden="true" />
           </Button>
@@ -536,6 +553,19 @@ export default function RandomFeed() {
         </div>
       </header>
       <div className="random-feed-stage" ref={stage}>
+        <Modal open={help} onClose={() => setHelp(false)} title="播放操作" container={stage.current}>
+          <dl className="random-feed-shortcuts">
+            <dt>W / S · ↑ / ↓</dt><dd>上一条 / 下一条，也可滚动画面或按鼠标侧键</dd>
+            <dt>A / D · ← / →</dt><dd>后退 / 前进 5 秒，按住连续跳转，加 Shift 跳 15 秒</dd>
+            <dt>左键横拖</dt><dd>预览时间，松手跳转。进度条上滚轮跳转 5 秒</dd>
+            <dt>长按右键</dt><dd>临时 2 倍速，松开恢复</dd>
+            <dt>空格 / 单击</dt><dd>播放或暂停，R 从头播放</dd>
+            <dt>M</dt><dd>切换静音。音量区滚轮或 Shift + 滚轮调节音量</dd>
+            <dt>1–5 / 0</dt><dd>评分 / 打开移入垃圾库确认</dd>
+            <dt>F / 双击</dt><dd>切换全屏，Esc 退出全屏或关闭播放</dd>
+            <dt>H</dt><dd>打开或关闭此帮助</dd>
+          </dl>
+        </Modal>
         <div className="random-feed-player" ref={host} />
         <div className="random-feed-feedback" ref={feedback} hidden />
         {view.state !== "playing" && (

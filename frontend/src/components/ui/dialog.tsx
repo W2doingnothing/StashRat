@@ -8,6 +8,7 @@ export function Modal({
   children,
   drawer = false,
   contentRef,
+  container,
   onEscapeKeyDown,
   onCloseAutoFocus,
 }: {
@@ -16,6 +17,7 @@ export function Modal({
   title: string;
   children: ReactNode;
   drawer?: boolean;
+  container?: HTMLElement | null;
   contentRef?: Ref<HTMLDivElement>;
   onCloseAutoFocus?: ComponentProps<typeof Dialog.Content>["onCloseAutoFocus"];
   onEscapeKeyDown?: ComponentProps<typeof Dialog.Content>["onEscapeKeyDown"];
@@ -27,7 +29,7 @@ export function Modal({
         if (!value) onClose();
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal container={container}>
         <Dialog.Overlay
           className={drawer ? "drawer-backdrop" : "modal-backdrop"}
         />

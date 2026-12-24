@@ -76,11 +76,24 @@
       <span class="feed-caption"><span id="feed-neighbor-title"></span><span id="feed-neighbor-source"></span></span>
     </span>
   </button>
-  <div class="immersive-top"><button id="feed-close" class="glass">返回首页</button><span class="feed-tools"><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
+  <div class="immersive-top"><button id="feed-close" class="glass">返回首页</button><span class="feed-tools"><button id="feed-help" class="glass" aria-haspopup="dialog">手势</button><button id="feed-mute" class="glass" aria-pressed="true">取消静音</button><button id="feed-clean-toggle" class="glass" aria-pressed="false">清屏</button></span></div>
   <div id="feed-clean-progress" aria-hidden="true"><span></span></div>
   <p id="feed-sound-hint" class="stage-status" role="status" hidden>轻点恢复声音</p>
   <p id="feed-gesture-feedback" class="stage-status" hidden></p>
   <p id="feed-notice" class="stage-status" role="status"></p>
+  <dialog id="feed-help-panel" aria-labelledby="feed-help-title">
+    <h2 id="feed-help-title">播放手势</h2>
+    <dl>
+      <dt>轻点</dt><dd>播放或暂停，提示时先恢复声音</dd>
+      <dt>上滑 / 下滑</dt><dd>下一条 / 上一条</dd>
+      <dt>左右拖动</dt><dd>预览时间，松手跳转</dd>
+      <dt>按住进度条</dt><dd>手指上移，再左右滑动精调</dd>
+      <dt>双击左 / 右侧</dt><dd>退回 / 前进 5 秒，连点可累加</dd>
+      <dt>双击中间</dt><dd>清屏或恢复界面</dd>
+      <dt>长按画面</dt><dd>临时 2 倍速，松开恢复</dd>
+    </dl>
+    <button id="feed-help-close" type="button" autofocus>知道了</button>
+  </dialog>
   <dialog id="trash-prompt" aria-labelledby="trash-heading">
     <h2 id="trash-heading">确认评为 0 分？</h2>
     <p>确认后立即隐藏并切换视频。独占文件会移入电脑垃圾库，共用或外部文件保留原位。可撤销最近一次操作，或在电脑端 30 天内恢复。</p>

@@ -433,6 +433,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     { passive: false },
   );
   feed.addEventListener('keydown', (e) => {
+    if (e.target.closest('dialog') !== feed) return;
     const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
     if (step && e.target !== seek) {
       e.preventDefault();

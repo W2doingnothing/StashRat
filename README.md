@@ -35,6 +35,8 @@ In desktop random playback, drag horizontally on the video to preview a time and
 
 Use the mouse back and forward buttons over the desktop player to switch to the previous or next random video.
 
+Open the random playback guide with H or the keyboard icon on desktop. Tap 手势 in the standard phone or tablet view.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

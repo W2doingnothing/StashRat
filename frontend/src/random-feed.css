@@ -134,6 +134,14 @@
   text-align: center;
 }
 
+.random-feed-shortcuts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+}
+.random-feed-shortcuts dt { color: var(--accent-text); font-weight: 600; }
+
 .random-feed-feedback {
   position: absolute;
   z-index: 1;
