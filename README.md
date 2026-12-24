@@ -19,25 +19,18 @@ Sort by name, size, timestamps, duration, ratings or comic reading history. Whil
 
 Desktop playback releases fullscreen listeners when a video is replaced or closed. This also applies to retries and random playback without preloading. No setting is required.
 
-In desktop random playback, hover over the thicker progress bar to expand it. Drag to see the target time and duration.
+### Random playback controls
 
-On phones and tablets, drag the enlarged slider in random playback. Move your finger up for fine adjustments, then release to seek.
-
-In desktop random playback, W/S or ↑/↓ switch clips. A/D or ←/→ seek 5 seconds, or 15 with Shift. Hold to repeat. Space toggles playback, M toggles mute and R restarts.
-
-Tap once to pause or play on the shared page. Double-tap the left or right third to seek 5 seconds, then tap again to keep skipping. Double-tap the center to toggle clean mode. Guests stay in clean mode.
-
-In desktop random playback, scroll on the video to switch clips or on the timeline to seek 5 seconds. Scroll over volume or hold Shift to adjust volume by 5%.
-
-Hold the right mouse button on the desktop video or long-press the shared video for temporary 2× playback. Release to restore the original speed. A short right-click still opens the menu.
-
-In desktop random playback, drag horizontally on the video to preview a time and release to seek. Click to toggle playback or double-click for fullscreen.
-
-Use the mouse back and forward buttons over the desktop player to switch to the previous or next random video.
-
-Open the random playback guide with H or the keyboard icon on desktop. Tap 手势 in the standard phone or tablet view.
-
-When you drag on the shared video or fine-tune its timeline, the time preview follows your finger and stays clear of the bottom controls.
+| Action | Windows desktop | Phone or iPad on the shared page |
+| --- | --- | --- |
+| Help | Keyboard icon or H | 手势 in the standard view |
+| Play or pause | Click or press Space. R restarts | Tap once. If prompted, tap to restore sound first |
+| Previous / next | W / S, ↑ / ↓, wheel over video or mouse side buttons | Swipe down / up |
+| Seek | A / D or ← / → skip 5 seconds, or 15 with Shift. Hold to repeat. The wheel over the timeline skips 5 seconds | Double-tap the left or right third to skip 5 seconds. Keep tapping for more |
+| Find a time | Drag horizontally on the video and release. Hover to expand the timeline and drag for a time preview | Drag the video or timeline, then release. Move your finger up from the timeline for finer control. The preview follows your finger |
+| Temporary 2× speed | Hold the right mouse button and release to restore speed. A short right-click opens the menu | Long-press the video and release to restore speed |
+| Sound | M toggles mute. Scroll over volume or hold Shift while scrolling to adjust by 5% | Tap the mute button |
+| View | Double-click or press F for fullscreen. Esc exits fullscreen or closes the player | Double-tap the center to toggle clean mode. Guests stay in clean mode |
 
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
