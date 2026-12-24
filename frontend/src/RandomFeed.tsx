@@ -42,6 +42,7 @@ const LOOKAHEAD_LIMIT = 4;
 const LOAD_LIMIT_MS = 12000;
 const WHEEL_IDLE_MS = 235;
 const WHEEL_THRESHOLD = 36;
+const WHEEL_LINE_PX = 24;
 
 function release(token: string) {
   void call("video_close", { token }).catch(() => {});
@@ -406,21 +407,35 @@ export default function RandomFeed() {
     let wheelTime = -Infinity;
     let wheelDelta = 0;
     let wheelUsed = false;
+    let wheelZone = "";
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
+      if (event.target.closest(".random-feed-rating, .art-contextmenus")) return;
+      const delta = event.deltaY || (event.shiftKey ? event.deltaX : 0);
+      if (!delta || (!event.shiftKey && Math.abs(event.deltaX) > Math.abs(delta))) return;
       event.preventDefault();
+      event.stopPropagation();
+      const zone = event.shiftKey || event.target.closest(".art-control-volume") ? "volume"
+        : event.target.closest(".art-progress") ? "seek" : "feed";
       const now = performance.now();
-      if (now - wheelTime > WHEEL_IDLE_MS) {
+      if (now - wheelTime > WHEEL_IDLE_MS || wheelZone !== zone) {
         wheelUsed = false;
         wheelDelta = 0;
       }
+      wheelZone = zone;
       wheelTime = now;
       if (wheelUsed) return;
-      const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? surface.clientHeight : 1;
-      wheelDelta += event.deltaY * unit;
+      const unit = event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? surface.clientHeight : 1;
+      wheelDelta += delta * unit;
       if (Math.abs(wheelDelta) < WHEEL_THRESHOLD) return;
+      const down = wheelDelta > 0;
+      wheelDelta = 0;
+      if (zone !== "feed") {
+        input.wheel(zone, down ? -1 : 1);
+        return;
+      }
       wheelUsed = true;
-      navigate(wheelDelta > 0 ? "next" : "previous");
+      navigate(down ? "next" : "previous");
     };
 
     const onKey = (event: KeyboardEvent) => {

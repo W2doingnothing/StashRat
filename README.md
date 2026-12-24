@@ -27,6 +27,8 @@ In desktop random playback, W/S or ↑/↓ switch clips. A/D or ←/→ seek 5 s
 
 Tap once to pause or play on the shared page. Double-tap the left or right third to seek 5 seconds, then tap again to keep skipping. Double-tap the center to toggle clean mode. Guests stay in clean mode.
 
+In desktop random playback, scroll on the video to switch clips or on the timeline to seek 5 seconds. Scroll over volume or hold Shift to adjust volume by 5%.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

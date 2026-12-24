@@ -1,3 +1,4 @@
+const VOLUME_STEP_PERCENT = 5;
 const STEP_SECONDS = 5;
 const LARGE_STEP_SECONDS = 15;
 const HOLD_DELAY_MS = 400;
@@ -46,6 +47,14 @@ export function createFeedControls(
     show((seconds < 0 ? "−" : "+") + Math.round(Math.abs(total)) + " 秒 · " +
       time(target) + " / " + time(video.duration), seconds < 0 ? "left" : "right");
   }
+  function wheel(zone: "volume" | "seek", direction: number) {
+    if (zone === "seek") return seek(direction * STEP_SECONDS);
+    const video = current();
+    if (!video) return;
+    const volume = Math.max(0, Math.min(100, Math.round(video.volume * 100) + direction * VOLUME_STEP_PERCENT));
+    video.volume = volume / 100;
+    show((video.muted ? "静音 · " : "") + "音量 " + volume + "%");
+  }
   function release() {
     window.clearTimeout(repeat);
     held = "";
@@ -83,5 +92,5 @@ export function createFeedControls(
     if (event.key.toLowerCase() === held) release();
   }, { signal, capture: true });
   window.addEventListener("blur", reset, { signal });
-  return { keyDown, reset, destroy() { reset(); events.abort(); } };
+  return { keyDown, wheel, reset, destroy() { reset(); events.abort(); } };
 }

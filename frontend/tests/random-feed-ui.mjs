@@ -230,6 +230,14 @@ try {
   await page.keyboard.press("m");
   assert.equal(await video.evaluate(v=>v.muted),true);
   await page.keyboard.press("m");
+  const wheel = (selector,deltaY,shiftKey=false) => stage.locator(selector).dispatchEvent("wheel",{deltaY,shiftKey});
+  await wheel(".art-progress",-100);
+  assert.equal(await position(),released+5);
+  await wheel(".art-control-volume",100);
+  assert.equal(await video.evaluate(v=>Math.round(v.volume*100)),65);
+  await wheel("video",-100,true);
+  assert.equal(await video.evaluate(v=>Math.round(v.volume*100)),70);
+  assert.equal((await calls("random_feed_step")).length,1);
   await page.keyboard.press("r");
   assert.equal(await position(),0);
   await video.evaluate(v => {delete v.duration; delete v.currentTime;});
