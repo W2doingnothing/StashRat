@@ -260,6 +260,12 @@ finally:
   await page.waitForFunction(() => !document.querySelector("#feed-video").seeking);
   await tapVideo();
   await tapVideo();
+  await page.locator("#feed.clean").waitFor();
+  assert.equal(await feedMedia.evaluate(video=>video.paused),true);
+  assert.ok(await feedMedia.evaluate(video=>Math.abs(video.currentTime-2)<.4),"center double tap keeps position");
+  await page.locator("#feed-clean-toggle").tap();
+  await tapVideo(300);
+  await tapVideo(300);
   await page.waitForFunction(() => Math.abs(document.querySelector("#feed-video").currentTime-7)<.4, null, {timeout:3000});
   assert.equal(await feedMedia.evaluate(video=>video.paused),true);
   await page.waitForTimeout(310); // A separate gesture, not the trailing tap of the first double.
