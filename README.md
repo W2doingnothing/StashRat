@@ -37,6 +37,8 @@ Use the mouse back and forward buttons over the desktop player to switch to the 
 
 Open the random playback guide with H or the keyboard icon on desktop. Tap 手势 in the standard phone or tablet view.
 
+When you drag on the shared video or fine-tune its timeline, the time preview follows your finger and stays clear of the bottom controls.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

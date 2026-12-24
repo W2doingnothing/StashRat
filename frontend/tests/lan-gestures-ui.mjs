@@ -145,7 +145,8 @@ try {
   assert.match(await help.textContent(),/精调/);
   await help.getByRole("button",{name:"知道了"}).tap();
   await page.setViewportSize({width:320,height:568});
-  assert.ok((await page.locator("#feed-clean-toggle").boundingBox()).x<320);
+  const lastTool = await page.locator("#feed-clean-toggle").boundingBox();
+  assert.ok(lastTool.x+lastTool.width<=320);
   await page.setViewportSize({width:390,height:844});
   const bar = page.locator("#feed-seek");
   assert.equal((await bar.boundingBox()).height,44);
@@ -162,7 +163,9 @@ try {
   const afterDrag=await time();
   await finger("touchStart",190,box.y+10);
   await finger("touchMove",290,box.y-80);
-  assert.match(await page.locator("#feed-gesture-feedback").textContent(),/精调/);
+  await page.locator("#feed-gesture-feedback").filter({hasText:"精调"}).waitFor();
+  const fineHint=await page.locator("#feed-gesture-feedback").boundingBox();
+  assert.ok(fineHint.y+fineHint.height < box.y-80,"fine seek hint stays above the finger");
   assert.ok(Number(await bar.inputValue())<600,"moving up reduces sensitivity");
   await finger("touchCancel");
   assert.equal(await time(),afterDrag);
@@ -172,15 +175,23 @@ try {
   await waitAxis("seek");
   await finger("touchMove",220,550); // later mostly vertical drift must not change the locked axis
   assert.match(await page.locator("#feed-gesture-feedback").textContent(),/\+/);
+  // Wait for the second, coalesced pointer move before measuring the hint.
+  await page.waitForFunction(()=>document.querySelector("#feed-gesture-feedback").getBoundingClientRect().top>422);
   const hint = await page.locator("#feed-gesture-feedback").boundingBox();
   const progress = await page.locator("#feed-seek").boundingBox();
-  assert.ok(hint.y>422&&hint.y+hint.height<progress.y,"seek feedback should be low and above the progress control");
+  assert.ok(hint.y>422&&hint.y+hint.height<550&&hint.y+hint.height<progress.y,"seek feedback should be low and above the progress control");
   await finger("touchEnd");
   assert.equal(await page.locator("#feed-gesture-feedback").isVisible(),false);
   assert.ok(await page.locator("#feed-video").evaluate(el=>el.currentTime>45));
   assert.equal(await page.locator("#feed-title").textContent(),"First");
   assert.equal(await page.locator("#feed-video").evaluate(el=>el.paused),false);
 
+  const tapStart=await time();
+  await page.touchscreen.tap(95,400);
+  await page.touchscreen.tap(95,400);
+  assert.ok(Math.abs(await time()-tapStart+5)<0.01,"touch activation skips once without a synthetic second skip");
+  await page.clock.fastForward(900);
+  assert.equal(await paused(),false);
   const saved=await page.locator("#feed-video").evaluate(el=>el.currentTime);
   await finger("touchStart",220,440);
   await finger("touchMove",155,455);
@@ -226,7 +237,7 @@ try {
   const strip=page.locator("#feed-clean-progress");
   const fill=strip.locator("span");
   const compactHint=await page.locator("#feed-gesture-feedback").boundingBox();
-  assert.equal(compactHint.y,hint.y);
+  assert.ok(compactHint.y+compactHint.height<513);
   assert.equal(compactHint.height,hint.height);
   assert.match(await page.locator("#feed-gesture-feedback").textContent(),/^\+\d+:\d{2} · \d+:\d{2} \/ \d+:\d{2}$/);
   const scrubWidth=(await fill.boundingBox()).width;

@@ -83,7 +83,16 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 #feed .feed-nav button { min-height:var(--lan-feed-rating-touch-size); }
 #feed-stage .feed-staged-video{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
 .feed-frame > img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-#feed-gesture-feedback{z-index:3;top:auto;bottom:calc(8.4rem + env(safe-area-inset-bottom,0px));transform:translateX(-50%);font-size:.91rem;font-variant-numeric:tabular-nums}
+#feed-gesture-feedback {
+  --hint-floor:calc(var(--feed-caption-offset) + var(--lan-shell-gutter));
+  --hint-ceiling:calc(100% - env(safe-area-inset-top,0px) - 3 * var(--lan-feed-rating-touch-size));
+  z-index:3;
+  top:auto;
+  bottom:clamp(var(--hint-floor),calc(100% - var(--finger-y,100%) + var(--lan-feed-rating-touch-size)),var(--hint-ceiling));
+  transform:translateX(-50%);
+  font-size:var(--lan-shell-action-font);
+  font-variant-numeric:tabular-nums;
+}
 .feed-tools{display:flex;align-items:center;gap:.45rem}
 #feed.clean .immersive-top{background:none;justify-content:flex-end;padding-bottom:0}
 #feed-help-panel {

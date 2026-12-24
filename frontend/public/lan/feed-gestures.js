@@ -31,6 +31,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   let tapZone, tapTotal = 0, fade;
   function hideFeedback() {
     clearTimeout(fade);
+    fingerFeedback.style.removeProperty('--finger-y');
     fingerFeedback.hidden = true;
   }
   function flash(message) {
@@ -139,6 +140,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     scrub.ratio = Math.max(0, Math.min(1, scrub.ratio + dx * (fine ? FINE_SEEK_SCALE : 1)));
     const target = scrub.ratio * duration;
     player.showPosition(target, duration);
+    fingerFeedback.style.setProperty('--finger-y', e.clientY + 'px');
     fingerFeedback.textContent = (fine ? '精调 · ' : '') + clockTime(target) + ' / ' + clockTime(duration);
     fingerFeedback.hidden = false;
   }
@@ -150,7 +152,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     }
     scrub = undefined;
     delete seek.dataset.dragging;
-    fingerFeedback.hidden = true;
+    hideFeedback();
     player.syncVideo();
   }
   // Native range touch handling can overwrite the precision preview after pointermove.
@@ -335,6 +337,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     feedStage.dataset.gesture = finger.axis;
     if (finger.pending) return { dx, dy };
     if (finger.axis === 'seek') {
+      fingerFeedback.style.setProperty('--finger-y', event.clientY + 'px');
       const duration = maxSeek();
       if (!duration) {
         fingerFeedback.textContent = '此视频暂不可拖动进度';
@@ -363,7 +366,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (state.media) state.media.playbackRate = state.rate;
     finger = null;
     delete feedStage.dataset.gesture;
-    fingerFeedback.hidden = true;
+    hideFeedback();
     const tap = !cancelled && !state.axis && Math.hypot(delta.dx, delta.dy) <= TAP_SLOP_PX;
     // Touch browsers may omit click after a captured pointer. Consume the
     // activation on release, and ignore the synthetic click if one follows.
