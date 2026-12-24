@@ -1,3 +1,4 @@
+import { createFeedControls } from "./feedControls";
 import { trackViewing } from "./trackViewing";
 import { ArrowDown, ArrowUp, Eye, Maximize, Shuffle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -48,6 +49,7 @@ function release(token: string) {
 
 export default function RandomFeed() {
   const stage = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const controls = useRef<Controls | null>(null);
   const [view, setView] = useState<View>({ state: "loading" });
@@ -68,6 +70,7 @@ export default function RandomFeed() {
     let entry: Entry | undefined;
     let steps = Promise.resolve();
     let player: Artplayer | undefined;
+    const input = createFeedControls(feedback.current!, () => player?.video, play);
     let stopAudio: (() => void) | undefined;
     let token: string | undefined;
     let deadline: number | undefined;
@@ -81,6 +84,7 @@ export default function RandomFeed() {
     }
 
     function stop() {
+      input.reset();
       clearDeadline();
       const instance = player;
       player = undefined;
@@ -421,10 +425,10 @@ export default function RandomFeed() {
 
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest("input, textarea, select"))) return;
       if (/^[0-5]$/.test(event.key)) {
-        const editing = event.target instanceof HTMLElement &&
-          (event.target.isContentEditable || event.target.closest("input, textarea, select"));
-        if (event.shiftKey || event.repeat || editing || !player ||
+        if (event.shiftKey || event.repeat || !player ||
             player.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -434,11 +438,11 @@ export default function RandomFeed() {
       }
       if (event.key === " " && event.target instanceof HTMLElement && event.target.closest("button")) return;
       const key = event.key.toLowerCase();
-      if (!["escape", "f", "arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) return;
+      if (!["escape", "f", "w", "s", "a", "d", "m", "r", "arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) return;
       if (key === " " && !player) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.repeat && !["arrowleft", "arrowright"].includes(key)) return;
+      if (event.repeat) return;
       switch (key) {
         case "escape":
           if (document.fullscreenElement) fullscreen();
@@ -447,24 +451,16 @@ export default function RandomFeed() {
         case "f":
           fullscreen();
           break;
+        case "w":
         case "arrowup":
           navigate("previous");
           break;
+        case "s":
         case "arrowdown":
           navigate("next");
           break;
-        case "arrowleft":
-        case "arrowright":
-          if (player && Number.isFinite(player.video.duration)) {
-            const video = player.video;
-            const seconds = key === "arrowleft" ? -5 : 5;
-            video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
-          }
-          break;
-        case " ":
-          if (player?.video.paused) play();
-          else player?.video.pause();
-          break;
+        default:
+          input.keyDown(key, event.shiftKey);
       }
     };
 
@@ -477,7 +473,7 @@ export default function RandomFeed() {
       },
     };
     function visibilityChanged() {
-      if (document.hidden) clearWarm();
+      if (document.hidden) { input.reset(); clearWarm(); }
       else if (entry && player && !player.video.paused) refreshWarm(entry, lastApplied);
     }
     document.addEventListener("visibilitychange", visibilityChanged);
@@ -488,6 +484,7 @@ export default function RandomFeed() {
     return () => {
       alive = false;
       controls.current = null;
+      input.destroy();
       document.removeEventListener("visibilitychange", visibilityChanged);
       surface.removeEventListener("wheel", onWheel, true);
       window.removeEventListener("keydown", onKey, true);
@@ -513,6 +510,7 @@ export default function RandomFeed() {
       </header>
       <div className="random-feed-stage" ref={stage}>
         <div className="random-feed-player" ref={host} />
+        <div className="random-feed-feedback" ref={feedback} hidden />
         {view.state !== "playing" && (
           <div className="random-feed-overlay">
             {view.state === "loading" && <p role="status">正在打开视频…</p>}
@@ -565,10 +563,10 @@ export default function RandomFeed() {
         </div>
         <div className="random-feed-actions">
           {item && <span className="random-feed-count" aria-label={`第 ${item.index + 1} 个，共 ${item.count} 个`}>{item.index + 1} / {item.count}</span>}
-          <Button type="button" variant="outline" size="sm" aria-label="上一个视频" title="上一个 (↑)" disabled={ratingPending || !item?.canPrevious} onClick={() => controls.current?.step("previous")}>
+          <Button type="button" variant="outline" size="sm" aria-label="上一个视频" title="上一个 (W / ↑)" disabled={ratingPending || !item?.canPrevious} onClick={() => controls.current?.step("previous")}>
             <ArrowUp size={17} aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" size="sm" aria-label="下一个视频" title="下一个 (↓)" disabled={ratingPending || !item?.count} onClick={() => controls.current?.step("next")}>
+          <Button type="button" variant="outline" size="sm" aria-label="下一个视频" title="下一个 (S / ↓)" disabled={ratingPending || !item?.count} onClick={() => controls.current?.step("next")}>
             <ArrowDown size={17} aria-hidden="true" />
           </Button>
         </div>

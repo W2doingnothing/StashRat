@@ -23,6 +23,8 @@ In desktop random playback, hover over the thicker progress bar to expand it. Dr
 
 On phones and tablets, drag the enlarged slider in random playback. Move your finger up for fine adjustments, then release to seek.
 
+In desktop random playback, W/S or ↑/↓ switch clips. A/D or ←/→ seek 5 seconds, or 15 with Shift. Hold to repeat. Space toggles playback, M toggles mute and R restarts.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

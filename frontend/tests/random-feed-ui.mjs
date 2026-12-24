@@ -174,13 +174,13 @@ try {
   assert.equal(await video.count(), 0);
   await reveal.click();
   await page.waitForFunction(() => window.releaseFixture);
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("s");
   await reveal.waitFor();
   await page.evaluate(() => window.releaseFixture());
   await page.waitForFunction(() => window.feedCalls.some((entry) => entry.action === "video_close" && entry.payload.token === "clip-2"));
   assert.equal(await video.count(), 0);
   assert.equal(fetched.length, 1);
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("w");
   await page.waitForFunction(() => window.feedCalls.at(-1)?.payload.direction === "previous");
   await reveal.waitFor();
   await page.keyboard.press("f");
@@ -203,6 +203,36 @@ try {
   assert.equal(await video.count(), 0);
 
   await page.goto(origin + "/?desktop=1&view=random-feed&ratings=1");
+  await playing();
+  await page.keyboard.press("Space");
+  // The recorder fixture is short. Give its paused element a seekable two-minute clock.
+  await video.evaluate(v => {
+    Object.defineProperties(v, {
+      duration: {configurable:true,value:120},
+      currentTime: {configurable:true,writable:true,value:30},
+    });
+  });
+  const position = () => video.evaluate(v => v.currentTime);
+  await page.keyboard.press("a");
+  assert.equal(await position(),25);
+  await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(await position(),40);
+  await page.keyboard.press("d");
+  assert.equal(await position(),45);
+  await page.keyboard.down("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector("video").currentTime <= 35);
+  await page.keyboard.up("ArrowLeft");
+  const released = await position();
+  await page.waitForTimeout(250);
+  assert.equal(await position(),released);
+  assert.ok(await video.evaluate(v => v.paused));
+  assert.match(await stage.locator(".random-feed-feedback").textContent(), /−\d+ 秒.*2:00/);
+  await page.keyboard.press("m");
+  assert.equal(await video.evaluate(v=>v.muted),true);
+  await page.keyboard.press("m");
+  await page.keyboard.press("r");
+  assert.equal(await position(),0);
+  await video.evaluate(v => {delete v.duration; delete v.currentTime;});
   await playing();
   const five = page.getByRole("button", { name:"5 分", exact:true });
   assert.equal(await five.getAttribute("aria-pressed"), "false");

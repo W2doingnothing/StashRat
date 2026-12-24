@@ -17,7 +17,7 @@
 | 通用组件 | `frontend/src/components/ui/`：`button.tsx`、`dialog.tsx`；已有变体优先 |
 | 公共前端方法 | `frontend/src/lib/utils.ts`（类名合并）和 `frontend/src/api.ts`（桌面桥接请求、本地播放地址校验 `loopbackUrl`）；不要另外造同义的 `utils/` |
 | 局域网手机网页 | `frontend/public/lan/`：`share.js` 管理会话与列表，`video-feed.js` 管理队列与评分，`feed-buffer.js` 管理预加载，`feed-gestures.js` 处理手势与转场，`comic-reader.js` 处理阅读。新增模块同步 `lan_share.py` 的 `CORE_ASSETS` 和 `frontend/tests/lan-assets.mjs`，不引入桌面桥接 |
-| 桌面播放器 | `frontend/vite.config.ts` 将 Artplayer 5.4.0 的全屏监听纳入实例清理。升级时复核能否移除补丁，并通过 `frontend/tests/player-lifecycle.mjs` 在普通播放和刷视频回归中检查监听器是否释放。 |
+| 桌面播放器 | `frontend/src/feedControls.ts` 管理桌面随机播放快捷键和提示，换片时清除输入状态。`frontend/vite.config.ts` 将 Artplayer 5.4.0 的全屏监听纳入实例清理。升级时复核能否移除补丁，并通过 `frontend/tests/player-lifecycle.mjs` 在普通播放和刷视频回归中检查监听器是否释放。 |
 | 资源与分页 | `local_video/playback_io.py` 的 `playback_read` 和 `yield_to_playback` 协调同盘播放与下载写入。`local_video/resources.py` 管理资源分页、按页加载详情和共享可见性。调度只需判断有无待下载项时用 `Store.has_automatic_jobs` |
 | 后台任务协调 | Telegram 列表增量刷新见 `TelegramQueue.changes`，游标失效时返回全量快照。 `local_video/services/task_coordination.py` 统一检查任务冲突与迁移前暂停。查重和电报写入扫描分别通过 `DuplicateScan.scanning`、`TelegramService.scanning_into` 查看，按库保存下载断点用 `TelegramQueue.pause_for_storage`。定时触发见 `scheduler.py` |
 | Python 服务、共享和持久化 | `local_video/`；局域网服务在 `local_video/services/lan_share.py`，共享配置在 `lan_password.py`，HTTPS 证书生成与公开根证书导出在 `lan_https.py` |
