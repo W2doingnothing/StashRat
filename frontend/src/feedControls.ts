@@ -5,6 +5,13 @@ const SPEED_HOLD_MS = 300;
 const HOLD_RATE = 2;
 const HOLD_DELAY_MS = 400;
 const REPEAT_MS = 200;
+const DRAG_MIN_PX = 8;
+const DOUBLE_CLICK_MS = 280;
+const SHORT_CLIP_SECONDS = 30;
+const MEDIUM_CLIP_SECONDS = 180;
+const LONG_CLIP_SECONDS = 600;
+const MEDIUM_SPAN_SECONDS = 60;
+const LONG_SPAN_SECONDS = 120;
 const FEEDBACK_MS = 800;
 
 function time(seconds: number) {
@@ -19,6 +26,7 @@ export function createFeedControls(
   feedback: HTMLElement,
   current: () => HTMLVideoElement | undefined,
   play: () => void,
+  fullscreen: () => void,
 ) {
   const events = new AbortController();
   const { signal } = events;
@@ -87,6 +95,64 @@ export function createFeedControls(
       repeat = window.setTimeout(tick, HOLD_DELAY_MS);
     }
   }
+  let drag: { id: number; x: number; y: number; start: number; width: number; target?: number } | undefined;
+  let suppressClick = false;
+  let clickTimer: number | undefined;
+  function clearClick() {
+    window.clearTimeout(clickTimer);
+    clickTimer = undefined;
+  }
+  function preview(event: PointerEvent) {
+    const video = current();
+    if (!drag || drag.id !== event.pointerId || !video) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (drag.target === undefined) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_MIN_PX) return;
+      suppressClick = true;
+      clearClick();
+      if (Math.abs(dx) <= Math.abs(dy) || !Number.isFinite(video.duration)) {
+        drag = undefined;
+        return;
+      }
+    }
+    const span = video.duration <= MEDIUM_CLIP_SECONDS ? Math.min(video.duration, SHORT_CLIP_SECONDS)
+      : video.duration <= LONG_CLIP_SECONDS ? MEDIUM_SPAN_SECONDS : LONG_SPAN_SECONDS;
+    const target = Math.max(0, Math.min(video.duration, drag.start + dx / drag.width * span));
+    drag.target = target;
+    show(time(target) + " / " + time(video.duration));
+    window.clearTimeout(fade);
+  }
+  function finishDrag(event?: PointerEvent) {
+    if (!drag || (event && drag.id !== event.pointerId)) return;
+    const video = current();
+    if (event?.type === "pointerup") {
+      preview(event);
+      if (video && drag?.target !== undefined) video.currentTime = drag.target;
+    } else suppressClick = true;
+    if (drag?.target !== undefined) hide();
+    drag = undefined;
+  }
+  surface.addEventListener("pointermove", preview, { signal });
+  surface.addEventListener("pointerup", finishDrag, { signal });
+  surface.addEventListener("pointercancel", finishDrag, { signal });
+  surface.addEventListener("lostpointercapture", finishDrag, { signal });
+  // Own video clicks so a drag never pauses and double-click keeps the rating rail in fullscreen.
+  surface.addEventListener("click", event => {
+    if (event.target !== current()) return;
+    event.stopPropagation();
+    if (suppressClick) return;
+    if (clickTimer !== undefined) {
+      clearClick();
+      fullscreen();
+    } else {
+      clickTimer = window.setTimeout(() => {
+        clearClick();
+        keyDown(" ", false);
+      }, DOUBLE_CLICK_MS);
+    }
+  }, { signal, capture: true });
+
   let hold: { id: number; timer: number; rate?: number; menu?: MouseEvent } | undefined;
   let blockMenu = false;
   function finishHold(event?: PointerEvent) {
@@ -115,7 +181,15 @@ export function createFeedControls(
   surface.addEventListener("pointerdown", event => {
     blockMenu = false;
     const video = current();
-    if (!video || event.target !== video || event.pointerType !== "mouse" || event.button !== 2 || video.paused) return;
+    if (!video || event.target !== video || event.pointerType !== "mouse") return;
+    if (event.button === 0) {
+      suppressClick = false;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        start: video.currentTime, width: video.clientWidth };
+      video.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (event.button !== 2 || video.paused) return;
     video.setPointerCapture(event.pointerId);
     hold = {
       id: event.pointerId,
@@ -133,6 +207,8 @@ export function createFeedControls(
   surface.addEventListener("lostpointercapture", finishHold, { signal, capture: true });
 
   function reset() {
+    clearClick();
+    finishDrag();
     finishHold();
     release();
     hide();

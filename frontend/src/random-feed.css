@@ -59,6 +59,12 @@
   z-index: 0;
 }
 
+.random-feed-player .art-video-player .art-mask,
+.random-feed-player .art-video-player .art-mask * {
+  /* Artplayer explicitly makes the center pause icon clickable. Route it to the same video gesture. */
+  pointer-events: none !important;
+}
+
 .random-feed-player .art-video {
   width: 100%;
   height: 100%;

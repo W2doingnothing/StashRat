@@ -31,6 +31,8 @@ In desktop random playback, scroll on the video to switch clips or on the timeli
 
 Hold the right mouse button on the desktop video or long-press the shared video for temporary 2× playback. Release to restore the original speed. A short right-click still opens the menu.
 
+In desktop random playback, drag horizontally on the video to preview a time and release to seek. Click to toggle playback or double-click for fullscreen.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)

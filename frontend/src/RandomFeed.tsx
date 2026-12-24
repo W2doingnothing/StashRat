@@ -71,7 +71,7 @@ export default function RandomFeed() {
     let entry: Entry | undefined;
     let steps = Promise.resolve();
     let player: Artplayer | undefined;
-    const input = createFeedControls(surface, feedback.current!, () => player?.video, play);
+    const input = createFeedControls(surface, feedback.current!, () => player?.video, play, fullscreen);
     let stopAudio: (() => void) | undefined;
     let token: string | undefined;
     let deadline: number | undefined;
