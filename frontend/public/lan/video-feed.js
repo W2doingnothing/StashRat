@@ -287,7 +287,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
       busyFeed
     )
       return;
-    gestures.clearTaps();
+    gestures.cancelInput();
     const score = Number(button.dataset.score);
     if (score === 0 && ratingPermission !== 'trash') return;
     if (score === 0) {
@@ -554,6 +554,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     cancelRecovery();
     suspended = undefined;
     userPaused = needsTap = retryUsed = false;
+    gestures.cancelInput();
     activateVideo(item);
     playingItem = item;
     video.loop = !item.single;

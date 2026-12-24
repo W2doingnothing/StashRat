@@ -1,6 +1,8 @@
 const VOLUME_STEP_PERCENT = 5;
 const STEP_SECONDS = 5;
 const LARGE_STEP_SECONDS = 15;
+const SPEED_HOLD_MS = 300;
+const HOLD_RATE = 2;
 const HOLD_DELAY_MS = 400;
 const REPEAT_MS = 200;
 const FEEDBACK_MS = 800;
@@ -13,6 +15,7 @@ function time(seconds: number) {
 }
 
 export function createFeedControls(
+  surface: HTMLElement,
   feedback: HTMLElement,
   current: () => HTMLVideoElement | undefined,
   play: () => void,
@@ -84,7 +87,53 @@ export function createFeedControls(
       repeat = window.setTimeout(tick, HOLD_DELAY_MS);
     }
   }
+  let hold: { id: number; timer: number; rate?: number; menu?: MouseEvent } | undefined;
+  let blockMenu = false;
+  function finishHold(event?: PointerEvent) {
+    if (!hold || (event && hold.id !== event.pointerId)) return;
+    const state = hold;
+    hold = undefined;
+    window.clearTimeout(state.timer);
+    const video = current();
+    blockMenu = state.rate !== undefined || event?.type !== "pointerup";
+    if (!video) return;
+    if (state.rate !== undefined) {
+      video.playbackRate = state.rate;
+      hide();
+    } else if (!blockMenu && state.menu) {
+      // Some engines send contextmenu before the right button is released.
+      video.dispatchEvent(new MouseEvent("contextmenu", state.menu));
+    }
+  }
+  surface.addEventListener("contextmenu", event => {
+    if (event.target !== current() || (!hold && !blockMenu)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (hold) hold.menu = event;
+    blockMenu = false;
+  }, { signal, capture: true });
+  surface.addEventListener("pointerdown", event => {
+    blockMenu = false;
+    const video = current();
+    if (!video || event.target !== video || event.pointerType !== "mouse" || event.button !== 2 || video.paused) return;
+    video.setPointerCapture(event.pointerId);
+    hold = {
+      id: event.pointerId,
+      timer: window.setTimeout(() => {
+        if (!hold || video !== current() || video.paused) return;
+        hold.rate = video.playbackRate;
+        video.playbackRate = HOLD_RATE;
+        show("临时 2×");
+        window.clearTimeout(fade);
+      }, SPEED_HOLD_MS),
+    };
+  }, { signal, capture: true });
+  surface.addEventListener("pointerup", finishHold, { signal, capture: true });
+  surface.addEventListener("pointercancel", finishHold, { signal, capture: true });
+  surface.addEventListener("lostpointercapture", finishHold, { signal, capture: true });
+
   function reset() {
+    finishHold();
     release();
     hide();
   }

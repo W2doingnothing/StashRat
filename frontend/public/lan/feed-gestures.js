@@ -5,6 +5,8 @@ const FEED_TAP_SEEK_SECONDS = 5;
 const TAP_ZONE_RATIO = 1 / 3;
 const SYSTEM_EDGE_PX = 20;
 const FEEDBACK_MS = 800;
+const SPEED_HOLD_MS = 350;
+const HOLD_RATE = 2;
 const AXIS_LOCK_MIN_PX = 12,
   DIAGONAL_LOCK_PX = 25,
   SEEK_AXIS_RATIO = 1.14,
@@ -175,6 +177,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     }
   };
   function cancelInput() {
+    if (finger) endFinger({ pointerId: finger.id }, true);
     clearFeedTaps();
     hideFeedback();
     endBar();
@@ -305,9 +308,26 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (Math.hypot(dx, dy) >= DIAGONAL_LOCK_PX) return 'seek';
     return '';
   }
+  function startHold(state) {
+    if (state.pending || player.video.paused) return;
+    state.timer = setTimeout(() => {
+      if (finger !== state || state.axis || player.busy || player.video.paused || !feed.open) return;
+      clearFeedTaps();
+      hideFeedback();
+      state.axis = 'speed';
+      state.media = player.video;
+      state.rate = state.media.playbackRate;
+      state.media.playbackRate = HOLD_RATE;
+      feedStage.dataset.gesture = state.axis;
+      fingerFeedback.textContent = '临时 2×';
+      fingerFeedback.hidden = false;
+    }, SPEED_HOLD_MS);
+  }
   function updateFinger(event) {
     const dx = event.clientX - finger.x,
       dy = event.clientY - finger.y;
+    if (finger.axis === 'speed') return { dx, dy };
+    if (Math.hypot(dx, dy) > TAP_SLOP_PX) clearTimeout(finger.timer);
     finger.axis = finger.axis || lockGesture(dx, dy);
     if (!finger.axis) return { dx, dy };
     clearFeedTaps();
@@ -339,6 +359,8 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (finger?.id !== event.pointerId) return;
     const delta = cancelled ? null : updateFinger(event);
     const state = finger;
+    clearTimeout(state.timer);
+    if (state.media) state.media.playbackRate = state.rate;
     finger = null;
     delete feedStage.dataset.gesture;
     fingerFeedback.hidden = true;
@@ -371,7 +393,11 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (dragOffset && !player.switching) void slideFeed(0);
     player.syncVideo();
   }
+  feedStage.addEventListener('contextmenu', (e) => {
+    if (finger || e.pointerType === 'touch') e.preventDefault();
+  });
   feedStage.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary && finger) cancelInput();
     if (scrub || e.pointerType === 'mouse' || !e.isPrimary || moving || (player.busy && !player.switching) || finger) return;
     if (e.clientX < SYSTEM_EDGE_PX || e.clientX > innerWidth - SYSTEM_EDGE_PX) {
       ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
@@ -388,6 +414,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       target: null,
     };
     feedStage.setPointerCapture(e.pointerId);
+    startHold(finger);
   });
   feedStage.addEventListener('pointermove', (e) => {
     if (finger?.id === e.pointerId) updateFinger(e);
