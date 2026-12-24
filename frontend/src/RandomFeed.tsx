@@ -40,6 +40,8 @@ const VIDEO_SCORES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_SKIPS = 8;
 const LOOKAHEAD_LIMIT = 4;
 const LOAD_LIMIT_MS = 12000;
+const MOUSE_BACK = 3;
+const MOUSE_FORWARD = 4;
 const WHEEL_IDLE_MS = 235;
 const WHEEL_THRESHOLD = 36;
 const WHEEL_LINE_PX = 24;
@@ -438,6 +440,14 @@ export default function RandomFeed() {
       navigate(down ? "next" : "previous");
     };
 
+    const onSideButton = (event: MouseEvent) => {
+      if (event.button !== MOUSE_BACK && event.button !== MOUSE_FORWARD) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type === "mouseup") navigate(event.button === MOUSE_BACK ? "previous" : "next");
+    };
+    const sideEvents = ["mousedown", "mouseup", "auxclick"] as const;
+
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       if (event.target instanceof HTMLElement &&
@@ -493,6 +503,7 @@ export default function RandomFeed() {
     }
     document.addEventListener("visibilitychange", visibilityChanged);
     surface.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    for (const type of sideEvents) surface.addEventListener(type, onSideButton, true);
     window.addEventListener("keydown", onKey, true);
     // A discarded StrictMode mount should never advance the native queue.
     queueMicrotask(() => { if (alive) step("current"); });
@@ -502,6 +513,7 @@ export default function RandomFeed() {
       input.destroy();
       document.removeEventListener("visibilitychange", visibilityChanged);
       surface.removeEventListener("wheel", onWheel, true);
+      for (const type of sideEvents) surface.removeEventListener(type, onSideButton, true);
       window.removeEventListener("keydown", onKey, true);
       clearWarm();
       stop();

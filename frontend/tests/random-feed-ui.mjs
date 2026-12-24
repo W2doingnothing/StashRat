@@ -312,6 +312,17 @@ try {
   await page.getByRole("button", { name:"上一个视频" }).click();
   await page.getByText("竖屏样本", {exact:true}).waitFor();
   assert.equal(await five.getAttribute("aria-pressed"), "true");
+  const side = async button => {
+    for (const type of ["mousedown","mouseup","auxclick"]) {
+      await stage.dispatchEvent(type,{button,bubbles:true,cancelable:true});
+    }
+  };
+  const beforeSide = (await calls("random_feed_step")).length;
+  await side(4);
+  await page.getByText("第二个样本", {exact:true}).waitFor();
+  await side(3);
+  await page.getByText("竖屏样本", {exact:true}).waitFor();
+  assert.equal((await calls("random_feed_step")).length,beforeSide+2);
   const trashNext = async () => {
     await page.getByRole("button", { name:"0 分：移入垃圾库" }).click();
     await page.getByRole("button", { name:"移入垃圾库", exact:true }).click();
