@@ -2,7 +2,9 @@ const FINE_SEEK_RISE_PX = 56;
 const FINE_SEEK_SCALE = 0.2;
 const FEED_TAP_WINDOW_MS = 280;
 const FEED_TAP_SEEK_SECONDS = 5;
-const FEED_TAP_BACK_ZONE_RATIO = 1 / 3;
+const TAP_ZONE_RATIO = 1 / 3;
+const SYSTEM_EDGE_PX = 20;
+const FEEDBACK_MS = 800;
 const AXIS_LOCK_MIN_PX = 12,
   DIAGONAL_LOCK_PX = 25,
   SEEK_AXIS_RATIO = 1.14,
@@ -24,18 +26,35 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   let generation = 0;
   let feedTapTimer,
     feedTapQuietUntil = 0;
+  let tapZone, tapTotal = 0, fade;
+  function hideFeedback() {
+    clearTimeout(fade);
+    fingerFeedback.hidden = true;
+  }
+  function flash(message) {
+    hideFeedback();
+    fingerFeedback.textContent = message;
+    fingerFeedback.hidden = false;
+    fade = setTimeout(hideFeedback, FEEDBACK_MS);
+  }
   function toggleFeedPlayback() {
     if (player.video.paused) {
       player.feedStatus('');
       player.startVideo();
-    } else player.pauseVideo();
+      flash('播放');
+    } else {
+      player.pauseVideo();
+      flash('暂停');
+    }
   }
   function clearFeedTaps() {
     clearTimeout(feedTapTimer);
     feedTapTimer = undefined;
     feedTapQuietUntil = 0;
+    tapZone = undefined;
+    tapTotal = 0;
   }
-  feedStage.onclick = (event) => {
+  function tapActivation(event) {
     const now = performance.now();
     if (now < ignoreClickUntil || moving || player.busy || player.current < 0) return;
     if (player.restoreSound()) {
@@ -45,28 +64,43 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     }
     // A browser-blocked start must consume the tap synchronously. A timer
     // used for double-tap seeking can lose the browser's activation grant.
-    if (event.detail === 0 || (player.needsTap && player.video.paused)) {
+    if ((event.type === 'click' && event.detail === 0) || (player.needsTap && player.video.paused)) {
       clearFeedTaps();
       toggleFeedPlayback();
       return;
     } // Keyboard and assistive activation.
-    if (now < feedTapQuietUntil) return;
-    if (feedTapTimer !== undefined) {
-      clearFeedTaps();
+    const bounds = feedStage.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width;
+    const zone = x < TAP_ZONE_RATIO ? -1 : x > 1 - TAP_ZONE_RATIO ? 1 : 0;
+    const continuing = now < feedTapQuietUntil;
+    if (continuing && (!zone || zone !== tapZone)) return;
+    if (continuing || (feedTapTimer !== undefined && zone === tapZone)) {
+      clearTimeout(feedTapTimer);
+      feedTapTimer = undefined;
       feedTapQuietUntil = now + FEED_TAP_WINDOW_MS;
+      if (!zone) {
+        player.toggleClean();
+        hideFeedback();
+        return;
+      }
       const duration = maxSeek();
-      if (!duration) return;
-      const bounds = feedStage.getBoundingClientRect();
-      const rewind = event.clientX - bounds.left < bounds.width * FEED_TAP_BACK_ZONE_RATIO;
-      const offset = rewind ? -FEED_TAP_SEEK_SECONDS : FEED_TAP_SEEK_SECONDS;
-      player.video.currentTime = Math.min(duration, Math.max(0, player.video.currentTime + offset));
+      if (!duration) return flash('此视频暂不可拖动进度');
+      const start = player.video.currentTime;
+      const target = Math.min(duration, Math.max(0, start + zone * FEED_TAP_SEEK_SECONDS));
+      player.video.currentTime = target;
+      tapTotal += Math.abs(target - start);
+      player.showPosition(target, duration);
+      flash((zone < 0 ? '−' : '+') + Math.round(tapTotal) + ' 秒 · ' + clockTime(target) + ' / ' + clockTime(duration));
       return;
     }
+    clearFeedTaps();
+    tapZone = zone;
     feedTapTimer = setTimeout(() => {
       clearFeedTaps();
       if (feed.open && !moving && !player.busy && player.current >= 0) toggleFeedPlayback();
     }, FEED_TAP_WINDOW_MS);
-  };
+  }
+  feedStage.onclick = tapActivation;
 
   const currentFrame = $('feed-current'),
     neighborStage = $('feed-neighbor'),
@@ -123,6 +157,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (!e.isPrimary || e.button !== 0 || finger || moving || player.busy || !maxSeek()) return;
     e.preventDefault();
     clearFeedTaps();
+    hideFeedback();
     seek.setPointerCapture(e.pointerId);
     const box = seek.getBoundingClientRect();
     scrub = { id: e.pointerId, x: box.left, y: e.clientY, width: box.width, ratio: 0 };
@@ -141,6 +176,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   };
   function cancelInput() {
     clearFeedTaps();
+    hideFeedback();
     endBar();
   }
   window.addEventListener('blur', cancelInput);
@@ -275,6 +311,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     finger.axis = finger.axis || lockGesture(dx, dy);
     if (!finger.axis) return { dx, dy };
     clearFeedTaps();
+    if (!feedStage.dataset.gesture) hideFeedback();
     feedStage.dataset.gesture = finger.axis;
     if (finger.pending) return { dx, dy };
     if (finger.axis === 'seek') {
@@ -308,16 +345,13 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     const tap = !cancelled && !state.axis && Math.hypot(delta.dx, delta.dy) <= TAP_SLOP_PX;
     // Touch browsers may omit click after a captured pointer. Consume the
     // activation on release, and ignore the synthetic click if one follows.
-    if (tap && !moving && !player.busy && player.restoreSound()) {
-      clearFeedTaps();
-      feedTapQuietUntil = performance.now() + FEED_TAP_WINDOW_MS;
+    if (tap) {
+      tapActivation(event);
       ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
       return;
     }
-    if (!tap) {
-      clearFeedTaps();
-      ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
-    }
+    clearFeedTaps();
+    ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
     if (!cancelled && state.axis === 'seek' && state.target != null && Math.abs(delta.dx) >= SEEK_MIN_PX) {
       try {
         player.video.currentTime = state.target;
@@ -339,6 +373,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   }
   feedStage.addEventListener('pointerdown', (e) => {
     if (scrub || e.pointerType === 'mouse' || !e.isPrimary || moving || (player.busy && !player.switching) || finger) return;
+    if (e.clientX < SYSTEM_EDGE_PX || e.clientX > innerWidth - SYSTEM_EDGE_PX) {
+      ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
+      return;
+    }
     ignoreClickUntil = 0;
     finger = {
       id: e.pointerId,

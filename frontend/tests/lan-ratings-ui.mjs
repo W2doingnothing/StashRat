@@ -132,6 +132,9 @@ try {
   assert.equal(await page.locator("#feed.guest-feed.clean").isVisible(),true);
   await guestMute.tap();
   assert.equal(await page.locator("#feed-video").evaluate(video=>video.muted),true);
+  await page.touchscreen.tap(190,400);
+  await page.touchscreen.tap(190,400);
+  assert.ok(await page.locator("#feed").evaluate(el=>el.classList.contains("clean")));
   assert.equal(await page.locator("#feed-clean-toggle").isVisible(),false);
   assert.equal(await page.locator("#feed-ratings").isVisible(),false);
   await page.locator("#feed-close").tap();

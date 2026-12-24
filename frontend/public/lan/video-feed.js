@@ -174,6 +174,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     feedStage,
     seek,
     player: {
+      toggleClean,
       restoreSound,
       showPosition,
       startVideo,
@@ -786,7 +787,13 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     $('feed-clean-toggle').textContent = clean ? '恢复界面' : '清屏';
     $('feed-clean-toggle').setAttribute('aria-pressed', String(clean));
   }
-  $('feed-clean-toggle').onclick = () => setCleanFeed(!feed.classList.contains('clean'));
+  function toggleClean() {
+    setCleanFeed(!feed.classList.contains('clean'));
+  }
+  $('feed-clean-toggle').onclick = () => {
+    gestures.cancelInput();
+    toggleClean();
+  };
   function resetFeed() {
     untrack?.();
     untrack = undefined;

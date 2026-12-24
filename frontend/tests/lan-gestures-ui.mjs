@@ -81,10 +81,15 @@ try {
   await page.waitForTimeout(305);
   await taps(0.5,3);
   await page.waitForTimeout(305);
-  assert.equal(await time(),30,"left rewinds and the center advances only once, even if tapped three times");
+  assert.equal(await time(),25,"center only toggles clean mode");
+  assert.equal(await page.locator("#feed-clean-toggle").textContent(),"恢复界面");
   assert.equal(await paused(),false,"an extra third tap must not pause playback");
-  await taps(0.88,2);
+  await taps(0.5,2);
+  assert.equal(await page.locator("#feed-clean-toggle").textContent(),"清屏");
+  await page.waitForTimeout(305);
+  await taps(0.88,3);
   await page.waitForFunction(()=>document.querySelector("#feed-video").currentTime===35,null,{timeout:1500});
+  assert.match(await page.locator("#feed-gesture-feedback").textContent(),/\+10 秒/);
   await page.waitForTimeout(305);
   await taps(0.4,1);
   await page.waitForFunction(()=>document.querySelector("#feed-video").paused);
@@ -115,6 +120,10 @@ try {
   const cdp=await page.context().newCDPSession(page);
   const finger=(type,x,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:x==null?[]:[{x,y}]});
   const waitAxis=axis=>page.waitForFunction(axis=>document.querySelector("#feed-stage").dataset.gesture===axis,axis);
+  await finger("touchStart",5,480);
+  await finger("touchMove",150,480);
+  await finger("touchEnd");
+  assert.equal(await time(),0,"system edge swipes must not seek");
   const bar = page.locator("#feed-seek");
   assert.equal((await bar.boundingBox()).height,44);
   await page.setViewportSize({width:820,height:1180});
