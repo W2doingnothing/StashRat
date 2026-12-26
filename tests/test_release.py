@@ -10,6 +10,26 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_release_rejects_stale_versions_and_unreleased_notes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, 'ROOT', Path(tmp)), \
+                patch.object(release, 'require_clean'), patch.object(release, 'verify_dependencies'), \
+                patch.object(release, '__version__', '1.0.0'), patch.object(release.sys, 'platform', 'win32'), \
+                patch.object(release.sys, 'version_info', (3, 14, 11)):
+            front = Path(tmp) / 'frontend'
+            front.mkdir()
+            (front / 'package.json').write_text('{"version":"1.0.0"}')
+            lock = front / 'package-lock.json'
+            lock.write_text('{"version":"1.0.0","packages":{"":{"version":"0.9.0"}}}')
+            with self.assertRaisesRegex(RuntimeError, 'versions'):
+                release.verify_release()
+            lock.write_text(lock.read_text().replace('0.9.0', '1.0.0'))
+            notes = Path(tmp) / 'CHANGELOG.md'
+            notes.write_text('## Unreleased')
+            with self.assertRaisesRegex(RuntimeError, 'CHANGELOG'):
+                release.verify_release()
+            notes.write_text('## 1.0.0 - 2026-12-26')
+            release.verify_release()
+
     def test_dirty_or_stale_build_cannot_be_packaged_as_current_source(self):
         good = {'commit': 'abc', 'version': '0.3.2', 'clean': True, 'artifacts': {'app.exe': 'hash'}}
         release.validate_build_info(good, 'abc', '0.3.2', {'app.exe': 'hash'})

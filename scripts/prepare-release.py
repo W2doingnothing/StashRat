@@ -36,6 +36,21 @@ def require_clean():
         raise RuntimeError('Commit all release source changes before building/packaging')
 
 
+def verify_release():
+    """Check the interpreter and version metadata before touching a release directory."""
+    require_clean()
+    verify_dependencies()
+    if sys.platform != 'win32' or sys.version_info[:3] != (3, 14, 11) or sys.maxsize <= 2**32:
+        raise RuntimeError('Use the documented CPython 3.14.11 Windows x64 release environment')
+    manifest = json.loads((ROOT / 'frontend/package.json').read_text(encoding='utf8'))
+    lock = json.loads((ROOT / 'frontend/package-lock.json').read_text(encoding='utf8'))
+    if {manifest['version'], lock['version'], lock['packages']['']['version']} != {__version__}:
+        raise RuntimeError('Python, package.json and package-lock.json versions must match')
+    if not any(line.startswith(f'## {__version__} ') for line in
+               (ROOT / 'CHANGELOG.md').read_text(encoding='utf8').splitlines()):
+        raise RuntimeError('Release is missing from CHANGELOG.md')
+
+
 def artifact_hashes(built):
     files = [built / EXECUTABLE] + sorted((built / RUNTIME_DIR).rglob('*'))
     result = {}
@@ -109,8 +124,7 @@ def fetch_sources():
 
 
 def package():
-    require_clean()
-    verify_dependencies()
+    verify_release()
     out = ROOT / '.release'
     out.mkdir(exist_ok=True)
     built = ROOT / '.dist-local' / APP_NAME
@@ -152,8 +166,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--fetch-third-party', action='store_true')
     parser.add_argument('--record-build', type=Path)
+    parser.add_argument('--preflight', action='store_true')
     args = parser.parse_args()
-    if args.record_build:
+    if args.preflight:
+        verify_release()
+    elif args.record_build:
         record_build(args.record_build)
     elif args.fetch_third_party:
         fetch_sources()

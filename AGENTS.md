@@ -50,6 +50,8 @@
 
 ### 常用命令
 
+- 正式发布用独立 Windows x64 构建环境。先执行 `python scripts/prepare-release.py --preflight` 检查正式版本、依赖和更新记录。构建、双包验收、升级和回退见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 - 依赖：`npm ci --prefix frontend`，以及 `python -m pip install -r requirements-local-video.txt`。
 - 提交前暂存后运行 `python scripts/check-repository.py`，核对作者、提交者、误跟踪文件和新增文本中的常见凭证及个人目录。CI 用 `--ci --base=<完整提交 SHA>` 复查增量，首次建分支无基线时只查顶端。身份警告需人工核对，正则不覆盖二进制和所有隐私类型。勿把原文贴进工单或日志。
 - 大库切片：先构建前端，将 `PYTHON` 指向已安装项目依赖的解释器，运行 `node frontend/tests/benchmark-feed.mjs 100`。输出字段、对照结果见[开发安排](docs/development-roadmap.md)。
