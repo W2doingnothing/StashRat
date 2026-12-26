@@ -41,6 +41,7 @@ const VIDEO_SCORES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_SKIPS = 8;
 const LOOKAHEAD_LIMIT = 4;
 const LOAD_LIMIT_MS = 12000;
+const IMMERSIVE_IDLE_MS = 2200;
 const MOUSE_BACK = 3;
 const MOUSE_FORWARD = 4;
 const WHEEL_IDLE_MS = 235;
@@ -57,12 +58,32 @@ export default function RandomFeed() {
   const host = useRef<HTMLDivElement>(null);
   const controls = useRef<Controls | null>(null);
   const [view, setView] = useState<View>({ state: "loading" });
+  const [immersive, setImmersive] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const [help, setHelp] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [ratingPending, setRatingPending] = useState(false);
   const [ratingError, setRatingError] = useState("");
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [undoId, setUndoId] = useState<string>();
+
+  useEffect(() => {
+    if (!immersive) return;
+    let timeout: number | undefined;
+    function reveal(event: Event) {
+      setRevealed(true);
+      window.clearTimeout(timeout);
+      if (!(event instanceof PointerEvent && event.buttons)) {
+        timeout = window.setTimeout(() => setRevealed(false), IMMERSIVE_IDLE_MS);
+      }
+    }
+    const events = ["pointermove", "pointerdown", "pointerup", "pointercancel"] as const;
+    for (const event of events) window.addEventListener(event, reveal);
+    return () => {
+      window.clearTimeout(timeout);
+      for (const event of events) window.removeEventListener(event, reveal);
+    };
+  }, [immersive]);
 
   useEffect(() => {
     const surface = stage.current!;
@@ -465,6 +486,15 @@ export default function RandomFeed() {
         return;
       }
       if (showingHelp()) return;
+      if (event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          setRevealed(false);
+          setImmersive(value => !value);
+        }
+        return;
+      }
       if (/^[0-5]$/.test(event.key)) {
         if (event.shiftKey || event.repeat || !player ||
             player.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
@@ -536,7 +566,8 @@ export default function RandomFeed() {
   const item = view.entry;
   const showTitle = item && (!item.privacy || view.state === "playing" || view.state === "manual");
   return (
-    <main className="random-feed">
+    <main className="random-feed" data-immersive={immersive || undefined}
+      data-quiet={immersive && !revealed && !confirmTrash && !help && view.state === "playing" || undefined}>
       <header className="random-feed-header">
         <h1><Shuffle size={20} aria-hidden="true" />随机播放</h1>
         <div className="random-feed-actions">
@@ -563,6 +594,7 @@ export default function RandomFeed() {
             <dt>M</dt><dd>切换静音。音量区滚轮或 Shift + 滚轮调节音量</dd>
             <dt>1–5 / 0</dt><dd>评分 / 打开移入垃圾库确认</dd>
             <dt>F / 双击</dt><dd>切换全屏，Esc 退出全屏或关闭播放</dd>
+            <dt>C</dt><dd>切换沉浸模式，移动鼠标暂时显示控件</dd>
             <dt>H</dt><dd>打开或关闭此帮助</dd>
           </dl>
         </Modal>
