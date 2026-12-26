@@ -64,7 +64,7 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
     --feed-compact:4px;
   }
 }
-#feed-stage { overflow:hidden; color:inherit; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+#feed-stage { overflow:hidden; color:inherit; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
 .feed-frame { position:absolute; inset:0; overflow:hidden; will-change:transform; pointer-events:none; }
 #feed-video { position:absolute; inset:0; }
 #feed-neighbor { background:var(--ground); }

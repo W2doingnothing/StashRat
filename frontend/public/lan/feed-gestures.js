@@ -7,7 +7,10 @@ const SYSTEM_EDGE_PX = 20;
 const FEEDBACK_MS = 800;
 const SPEED_HOLD_MS = 350;
 const HOLD_RATE = 2;
-const SPEED_BUFFER_SECONDS = 1;
+// Reserve a full second of wall time at the target rate.
+const HOLD_RESERVE_SECONDS = 1;
+const SPEED_BUFFER_SECONDS = HOLD_RATE * HOLD_RESERVE_SECONDS;
+const TIMELINE_INTERVAL_MS = 1000 / 60;
 const AXIS_LOCK_MIN_PX = 12,
   DIAGONAL_LOCK_PX = 25,
   SEEK_AXIS_RATIO = 1.14,
@@ -325,23 +328,39 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       state.media = player.video;
       feedStage.dataset.gesture = state.axis;
       const media = state.media;
+      // At 2×, timeupdate alone can leave the thumb half a second behind.
+      // Read the media clock, never extrapolate through a stall or loop.
+      let lastTime, lastPaint = -Infinity;
+      const followPlayback = (now) => {
+        if (state !== finger || media !== player.video || !feed.open) return;
+        if (now - lastPaint >= TIMELINE_INTERVAL_MS) {
+          const time = media.currentTime;
+          if (time !== lastTime) player.showPosition(time, media.duration);
+          lastTime = time;
+          lastPaint = now;
+        }
+        state.frame = requestAnimationFrame(followPlayback);
+      };
       const accelerate = () => {
         if (state !== finger || media !== player.video || media.paused || media.seeking || player.busy) return;
         if (media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
         // Some streaming sources expose no time ranges. Fall back to readiness there.
         if (media.buffered.length && !player.hasHeadroom(media, SPEED_BUFFER_SECONDS)) return;
-        state.wait.abort();
+        state.wait?.abort();
         state.rate = media.playbackRate;
         if (state.rate !== HOLD_RATE) media.playbackRate = HOLD_RATE;
         fingerFeedback.textContent = '临时 2×';
+        followPlayback(performance.now());
       };
-      state.wait = new AbortController();
-      for (const name of ['progress', 'canplay', 'playing', 'seeked']) {
-        media.addEventListener(name, accelerate, { signal: state.wait.signal });
-      }
-      fingerFeedback.textContent = '缓冲后加速';
-      fingerFeedback.hidden = false;
       accelerate();
+      if (state.rate === undefined) {
+        state.wait = new AbortController();
+        for (const name of ['progress', 'canplay', 'playing', 'seeked', 'timeupdate']) {
+          media.addEventListener(name, accelerate, { signal: state.wait.signal });
+        }
+        fingerFeedback.textContent = '缓冲后加速';
+      }
+      fingerFeedback.hidden = false;
     }, SPEED_HOLD_MS);
   }
   function updateFinger(event) {
@@ -383,6 +402,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     const state = finger;
     clearTimeout(state.timer);
     state.wait?.abort();
+    if (state.frame !== undefined) cancelAnimationFrame(state.frame);
     if (state.rate !== undefined && state.media.playbackRate !== state.rate) {
       state.media.playbackRate = state.rate;
     }

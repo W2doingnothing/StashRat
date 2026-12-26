@@ -125,6 +125,25 @@ try {
   await finger("touchEnd");
   assert.equal(await time(),0,"system edge swipes must not seek");
   const speed = () => feedVideo.evaluate(v=>v.playbackRate);
+  // Direct press during playback, with no tap and no timeupdate between video frames.
+  await finger("touchStart",190,380);
+  await page.clock.fastForward(450);
+  assert.equal(await speed(),2);
+  await feedVideo.evaluate(v=>{v.currentTime=12;});
+  await page.clock.runFor(64);
+  const position=()=>page.evaluate(()=>[
+    Number(document.querySelector("#feed-seek").value),
+    Number(document.querySelector("#feed-clean-progress").style.getPropertyValue("--position")),
+  ]);
+  assert.deepEqual(await position(),[100,0.1],"both timelines follow playback between timeupdate events");
+  await finger("touchEnd");
+  assert.equal(await speed(),1);
+  assert.equal(await time(),12);
+  assert.equal(await paused(),false);
+  await feedVideo.evaluate(v=>{v.currentTime=20;});
+  await page.clock.runFor(64);
+  assert.deepEqual(await position(),[100,0.1],"release stops the fast timeline");
+  await feedVideo.evaluate(v=>{v.currentTime=0;v.dispatchEvent(new Event("timeupdate"));});
   await page.touchscreen.tap(190,380);
   await finger("touchStart",190,380);
   await page.clock.fastForward(450);
@@ -138,7 +157,9 @@ try {
   await finger("touchStart",190,380);
   await page.clock.fastForward(450);
   assert.equal(await speed(),1,"avoid draining the last buffered frames");
-  await feedVideo.evaluate(v=>{window.headroom=3;v.dispatchEvent(new Event("progress"));});
+  await feedVideo.evaluate(v=>{window.headroom=1.2;v.dispatchEvent(new Event("progress"));});
+  assert.equal(await speed(),1,"reserve one real second at double speed");
+  await feedVideo.evaluate(v=>{window.headroom=3;v.dispatchEvent(new Event("timeupdate"));});
   assert.equal(await speed(),2,"accelerate without a second press once the buffer recovers");
   await finger("touchEnd");
   await feedVideo.evaluate(v=>{window.headroom=0.1;});
