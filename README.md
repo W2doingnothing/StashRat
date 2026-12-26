@@ -38,7 +38,7 @@ Random playback favors unseen and unrated videos. Preloading does not count as w
 
 ## Landscape comic reading on iPad
 
-Open a comic on the shared page in landscape with at least 900 × 540 CSS pixels available. The cover appears alone, then pages 2–3 and 4–5 appear together. An unpaired last page stays alone. Tap the center to show the toolbar and switch modes at the bottom. Portrait and narrow split views return to single pages without losing your place. The tap zones stay invisible while reading. Tab shows keyboard focus.
+Open a comic on the shared page in landscape with at least 900 × 540 CSS pixels available. The cover appears alone, then pages 2–3 and 4–5 appear together. A thin line in a 6-pixel gap separates facing pages. An unpaired last page stays alone. Tap the center to show the toolbar and switch modes at the bottom. Portrait and narrow split views return to single pages without losing your place. The tap zones stay invisible while reading. Tab shows keyboard focus.
 
 ## Portable organization (development builds from 0.10.3)
 

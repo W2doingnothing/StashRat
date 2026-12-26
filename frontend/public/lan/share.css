@@ -163,7 +163,14 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 }
 .stage-status{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:max-content;max-width:80%;text-align:center;color:#fff;background:#000c;border-radius:.45rem;pointer-events:none}
 .stage-status:not(:empty){padding:.6rem .8rem}
-#comic-stage{position:absolute;inset:0;display:flex}
+#comic-stage {
+  --comic-gutter:6px;
+  --comic-divider:1px;
+  position:absolute; inset:0; display:flex; column-gap:var(--comic-gutter);
+}
+#comic-stage:has(> img + img) {
+  background:linear-gradient(var(--muted),var(--muted)) center / var(--comic-divider) 100% no-repeat;
+}
 #comic-stage img { min-width:0; flex:1 1 0; }
 #comic-stage img:first-child:not(:last-child) { object-position:right center; }
 #comic-stage img:last-child:not(:first-child) { object-position:left center; }

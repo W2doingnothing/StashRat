@@ -94,7 +94,9 @@ try {
   await tile.click();
   const pages = text => page.waitForFunction(value=>document.querySelector("#comic-count").textContent===value+" / 6",text);
   const frames=page.locator("#comic-stage img");
+  const hasDivider=()=>page.locator("#comic-stage").evaluate(el=>getComputedStyle(el).backgroundImage!=="none");
   await pages("1");
+  assert.equal(await hasDivider(),false,"cover has no center line");
   assert.equal(await frames.count(),1,"cover stays alone");
   await page.locator("#comic-next").tap();
   await pages("2–3");
@@ -105,12 +107,19 @@ try {
   await page.waitForFunction(()=>[...document.querySelectorAll("#comic-stage img")].every(el=>el.naturalWidth>0));
   assert.ok(await frames.first().evaluate(el=>el===window.leftPage),"retry only replaces the failed page");
   const left=await frames.first().boundingBox(),right=await frames.last().boundingBox();
-  assert.ok(left.x+left.width<=right.x+1 && right.x+right.width<=1180);
+  assert.equal(right.x-left.x-left.width,6,"leave a narrow gutter between pages");
+  assert.equal(left.width,right.width);
+  assert.ok(right.x+right.width<=1180);
+  assert.equal(await hasDivider(),true);
+  await page.touchscreen.tap(590,410);
+  assert.equal(await page.locator("#comic-tools").isVisible(),false,"the gutter still toggles tools");
+  await page.touchscreen.tap(590,410);
   await swipe(825,405,370,406);
   await pages("4–5");
   await page.locator("#comic-next").tap();
   await pages("6");
   assert.equal(await frames.count(),1);
+  assert.equal(await hasDivider(),false,"no divider on the unpaired last page");
   assert.ok(await page.locator("#comic-next").isDisabled());
   await page.locator("#comic-prev").tap();
   await pages("4–5");
@@ -122,6 +131,7 @@ try {
   await pages("4–5");
   await page.getByRole("button",{name:"切换到单页"}).tap();
   await pages("5");
+  assert.equal(await hasDivider(),false,"switching to a single page clears the line");
   await page.getByRole("button",{name:"切换到双页"}).tap();
   await pages("4–5");
   await page.setViewportSize({width:744,height:600});
