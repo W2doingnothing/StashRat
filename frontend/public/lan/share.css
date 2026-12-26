@@ -163,7 +163,18 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 }
 .stage-status{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:max-content;max-width:80%;text-align:center;color:#fff;background:#000c;border-radius:.45rem;pointer-events:none}
 .stage-status:not(:empty){padding:.6rem .8rem}
-#comic-stage{position:absolute;inset:0}
+#comic-stage{position:absolute;inset:0;display:flex}
+#comic-stage img { min-width:0; flex:1 1 0; }
+#comic-stage img:first-child:not(:last-child) { object-position:right center; }
+#comic-stage img:last-child:not(:first-child) { object-position:left center; }
+#comic-tools .immersive-top button { flex:none; }
+#comic-tools .immersive-bottom {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:var(--lan-shell-gutter);
+}
+#comic-spread { min-height:var(--lan-feed-rating-touch-size); }
 .comic-zones{position:absolute;inset:0;display:grid;grid-template-columns:1fr .7fr 1fr;touch-action:pan-y pinch-zoom}
 .comic-zones button,.comic-zones button:hover{background:transparent;border:0;border-radius:0;filter:none;min-width:0}
 .comic-zones button:disabled{cursor:default;pointer-events:none}.comic-zones button:focus-visible{outline-offset:-4px}

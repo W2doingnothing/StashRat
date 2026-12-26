@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { call } from "./api";
-import { adjacentComicPages, comicPages, turnComicPage } from "./comicNavigation";
+import { adjacentComicPages, comicPages, turnComicPage } from "../public/lan/comic-navigation.js";
 import { Button } from "./components/ui/button";
 import { Modal } from "./components/ui/dialog";
 import { usePrivateReveal } from "./Privacy";

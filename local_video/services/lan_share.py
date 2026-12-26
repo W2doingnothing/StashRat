@@ -46,7 +46,7 @@ CORE_ASSETS = {
     '/': ('index.html', 'text/html'),
     '/share.css': ('share.css', 'text/css'),
     **{f'/{name}': (name, 'text/javascript') for name in (
-        'share.js', 'comic-reader.js', 'video-feed.js', 'feed-buffer.js', 'feed-gestures.js',
+        'share.js', 'comic-reader.js', 'comic-navigation.js', 'video-feed.js', 'feed-buffer.js', 'feed-gestures.js',
     )},
 }
 HOME_SCREEN_ASSETS = {

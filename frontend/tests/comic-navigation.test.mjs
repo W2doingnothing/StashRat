@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adjacentComicPages, comicPages, turnComicPage } from "../src/comicNavigation.ts";
+import { adjacentComicPages, comicPages, turnComicPage } from "../public/lan/comic-navigation.js";
 
 test("preload both neighboring spreads without wrapping or re-reading the current pair", () => {
   assert.deepEqual(adjacentComicPages(0, 6, true), [1, 2]);

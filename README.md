@@ -36,6 +36,10 @@ The shared feed has larger tablet controls and two columns of ratings in short w
 
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
+## Landscape comic reading on iPad
+
+Open a comic on the shared page in landscape with at least 900 × 540 CSS pixels available. The cover appears alone, then pages 2–3 and 4–5 appear together. An unpaired last page stays alone. Tap the center to show the toolbar and switch modes at the bottom. Portrait and narrow split views return to single pages without losing your place.
+
 ## Portable organization (development builds from 0.10.3)
 
 In Media Tools → 整理清单 choose a library and export a new JSON file. Keep it private. Tags and collection names may identify you. After importing the same local files on another drive, choose the target library, preview the file and confirm. Matching uses content digests, never paths. The 32 MiB manifest includes local tags, ordered groups with covers and positive scores. Enable comic progress explicitly on both sides. Missing or conflicting updates and changes to shared tags or reading positions are skipped. Existing scores are preserved. This excludes media bytes, downloaded X and Telegram records, account data, file locations, free text bodies, watch logs and trash.

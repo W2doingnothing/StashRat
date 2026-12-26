@@ -1,3 +1,7 @@
+import { adjacentComicPages, comicPages, turnComicPage } from './comic-navigation.js';
+
+const SPREAD_VIEWPORT = '(orientation: landscape) and (min-width: 900px) and (min-height: 540px)';
+const COMIC_TAP_SLOP_PX = 10;
 const COMIC_SWIPE_MIN_PX = 48;
 const COMIC_SWIPE_HORIZONTAL_RATIO = 1.35;
 
@@ -18,6 +22,19 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     comicGeneration = 0,
     comicTouch = null;
   const comicImages = new Map();
+  const wide = matchMedia(SPREAD_VIEWPORT);
+  const spreadButton = $('comic-spread');
+  let preferSpread = true;
+  const spread = () => wide.matches && preferSpread;
+  function layoutChanged() {
+    comicTouch = null;
+    if (comic.open && book) renderComic(false);
+  }
+  wide.addEventListener('change', layoutChanged);
+  spreadButton.onclick = () => {
+    preferSpread = !preferSpread;
+    layoutChanged();
+  };
   function comicStatus(text, retry = false) {
     $('comic-notice').textContent = text;
     $('comic-retry').hidden = !retry;
@@ -35,21 +52,33 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     const img = new Image();
     img.alt = book.title + ' · 第 ' + (index + 1) + ' 页';
     img.addEventListener('error', () => {
-      if (comic.open && comicStage.firstElementChild === img) comicStatus('这一页无法加载。', true);
+      if (comic.open && comicStage.contains(img)) comicStatus('这一页无法加载。', true);
     });
     img.src = book.pages[index].url;
     comicImages.set(index, img);
     return img;
   }
-  function renderComic() {
+  function renderComic(save = true) {
     if (!book?.pages.length) return;
-    const frame = comicFrame(comicPage);
-    comicStage.replaceChildren(frame);
-    $('comic-count').textContent = comicPage + 1 + ' / ' + book.pages.length;
-    $('comic-prev').disabled = comicPage === 0;
-    $('comic-next').disabled = comicPage + 1 === book.pages.length;
-    const failed = frame.complete && !frame.naturalWidth;
+    const count = book.pages.length;
+    const visible = comicPages(comicPage, count, spread());
+    const frames = visible.map(comicFrame);
+    comicStage.replaceChildren(...frames);
+    spreadButton.hidden = !wide.matches || count < 3;
+    spreadButton.textContent = spread() ? '切换到单页' : '切换到双页';
+    $('comic-count').textContent = visible.map(n => n + 1).join('–') + ' / ' + count;
+    $('comic-prev').disabled = visible[0] === 0;
+    $('comic-next').disabled = visible.at(-1) === count - 1;
+    const failed = frames.some(img => img.complete && !img.naturalWidth);
     comicStatus(failed ? '这一页无法加载。' : '', failed);
+    const nearby = adjacentComicPages(comicPage, count, spread());
+    const keep = new Set([...visible, ...nearby]);
+    for (const pos of comicImages.keys()) {
+      if (!keep.has(pos)) comicImages.delete(pos);
+    }
+    nearby.forEach(comicFrame);
+    // A rotation may put the current page on the right. Keep its exact position.
+    if (!save) return;
     try {
       if (book.remember !== false) {
         localStorage.setItem(progressKey(book.id), String(comicPage));
@@ -62,16 +91,10 @@ export function createComicReader({ $, request, formatError, sync, library = () 
         }
       }
     } catch {}
-    for (const pos of [comicPage + 1, comicPage - 1]) {
-      if (book.pages[pos]) comicFrame(pos);
-    }
-    for (const pos of comicImages.keys()) {
-      if (Math.abs(pos - comicPage) > 1) comicImages.delete(pos);
-    }
   }
   function turnComic(delta) {
     if (!book?.pages.length) return;
-    const target = Math.min(book.pages.length - 1, Math.max(0, comicPage + delta));
+    const target = turnComicPage(comicPage, book.pages.length, spread(), delta);
     if (target !== comicPage) {
       comicPage = target;
       renderComic();
@@ -79,6 +102,8 @@ export function createComicReader({ $, request, formatError, sync, library = () 
   }
   async function openComic(item) {
     const generation = ++comicGeneration;
+    preferSpread = true;
+    spreadButton.hidden = true;
     $('comic-resume').hidden=true;
     $('comic-resume').onclick=null;
     book = null;
@@ -116,8 +141,11 @@ export function createComicReader({ $, request, formatError, sync, library = () 
   }
   $('comic-retry').onclick = () => {
     if (!book) return;
-    comicImages.delete(comicPage);
-    renderComic();
+    for (const pos of comicPages(comicPage, book.pages.length, spread())) {
+      const img = comicImages.get(pos);
+      if (img?.complete && !img.naturalWidth) comicImages.delete(pos);
+    }
+    renderComic(false);
   };
   $('comic-prev').onclick = () => turnComic(-1);
   $('comic-next').onclick = () => turnComic(1);
@@ -129,9 +157,11 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     'touchstart',
     (event) => {
       comicTouch = null;
-      if (event.touches.length !== 1 || !book?.pages.length || !comicZones.contains(event.target)) return;
+      if (event.touches.length !== 1 || !book?.pages.length) return;
+      const button = event.target.closest('button');
+      if (!button && !comicZones.contains(event.target)) return;
       const point = event.touches[0];
-      comicTouch = { id: point.identifier, x: point.clientX, y: point.clientY };
+      comicTouch = { id: point.identifier, x: point.clientX, y: point.clientY, button };
     },
     { capture: true, passive: true },
   );
@@ -145,6 +175,14 @@ export function createComicReader({ $, request, formatError, sync, library = () 
       if (!point) return;
       const dx = point.clientX - start.x,
         dy = point.clientY - start.y;
+      // Touch browsers can omit the first synthesized click after a swipe.
+      // Consume a tap on release only when we can suppress that extra click.
+      if (event.cancelable && start.button && Math.hypot(dx, dy) <= COMIC_TAP_SLOP_PX) {
+        event.preventDefault();
+        start.button.click();
+        return;
+      }
+      if (!comicZones.contains(event.target)) return;
       if (Math.abs(dx) < COMIC_SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * COMIC_SWIPE_HORIZONTAL_RATIO)
         return;
       // Do not also trigger the page's left, middle or right tap zone.
