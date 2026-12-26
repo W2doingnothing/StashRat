@@ -11,6 +11,9 @@ const HOLD_RATE = 2;
 const HOLD_RESERVE_SECONDS = 1;
 const SPEED_BUFFER_SECONDS = HOLD_RATE * HOLD_RESERVE_SECONDS;
 const TIMELINE_INTERVAL_MS = 1000 / 60;
+const RATE_START_WINDOW_MS = 1000;
+const RATE_RESET_ZONE_SECONDS = 1;
+const RATE_RESET_MIN_DROP_SECONDS = 0.25;
 const AXIS_LOCK_MIN_PX = 12,
   DIAGONAL_LOCK_PX = 25,
   SEEK_AXIS_RATIO = 1.14,
@@ -178,6 +181,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) seek.addEventListener(type, endBar);
   seek.oninput = () => {
     if (!scrub && !player.busy && maxSeek()) {
+      if (finger) finger.anchor = null;
       player.video.currentTime = Number(seek.value) * maxSeek() / seek.max;
       player.syncVideo();
     }
@@ -318,6 +322,24 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     if (Math.hypot(dx, dy) >= DIAGONAL_LOCK_PX) return 'seek';
     return '';
   }
+  // A fresh decoder can jump back to zero on a rate change, sometimes a
+  // few frames later. Don't seek healthy streams or undo a natural loop.
+  function guardRateStart(state, now) {
+    const { anchor, media } = state;
+    if (!anchor || media !== player.video || media.paused || media.error) return;
+    const elapsedMs = now - anchor.at;
+    if (elapsedMs > RATE_START_WINDOW_MS ||
+        anchor.time + elapsedMs / 1000 * HOLD_RATE + RATE_RESET_MIN_DROP_SECONDS >= media.duration) {
+      state.anchor = null;
+      return;
+    }
+    const time = media.currentTime;
+    if (time > RATE_RESET_ZONE_SECONDS || anchor.time - time < RATE_RESET_MIN_DROP_SECONDS) return;
+    // Pending seeks can report zero transiently. Wait until they settle.
+    if (media.seeking || !media.seekable.length) return;
+    state.anchor = null;
+    try { media.currentTime = anchor.time; } catch { /* Seekable ranges may have changed. */ }
+  }
   function startHold(state) {
     if (state.pending || player.video.paused) return;
     state.timer = setTimeout(() => {
@@ -333,6 +355,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       let lastTime, lastPaint = -Infinity;
       const followPlayback = (now) => {
         if (state !== finger || media !== player.video || !feed.open) return;
+        guardRateStart(state, now);
         if (now - lastPaint >= TIMELINE_INTERVAL_MS) {
           const time = media.currentTime;
           if (time !== lastTime) player.showPosition(time, media.duration);
@@ -348,7 +371,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
         if (media.buffered.length && !player.hasHeadroom(media, SPEED_BUFFER_SECONDS)) return;
         state.wait?.abort();
         state.rate = media.playbackRate;
-        if (state.rate !== HOLD_RATE) media.playbackRate = HOLD_RATE;
+        if (state.rate !== HOLD_RATE) {
+          state.anchor = { time: media.currentTime, at: performance.now() };
+          media.playbackRate = HOLD_RATE;
+        }
         fingerFeedback.textContent = '临时 2×';
         followPlayback(performance.now());
       };
@@ -403,6 +429,7 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     clearTimeout(state.timer);
     state.wait?.abort();
     if (state.frame !== undefined) cancelAnimationFrame(state.frame);
+    if (!cancelled && state.anchor) guardRateStart(state, performance.now());
     if (state.rate !== undefined && state.media.playbackRate !== state.rate) {
       state.media.playbackRate = state.rate;
     }

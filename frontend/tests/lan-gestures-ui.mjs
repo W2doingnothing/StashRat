@@ -125,6 +125,51 @@ try {
   await finger("touchEnd");
   assert.equal(await time(),0,"system edge swipes must not seek");
   const speed = () => feedVideo.evaluate(v=>v.playbackRate);
+  // Simulate a fresh decoder losing its position on its first rate change.
+  // A time assignment (including the user's own seek) primes it for later holds.
+  await feedVideo.evaluate(v=>{
+    const proto=HTMLMediaElement.prototype;
+    const rate=Object.getOwnPropertyDescriptor(proto,"playbackRate");
+    const time=Object.getOwnPropertyDescriptor(proto,"currentTime");
+    v.currentTime=2.4;
+    window.seeks=[];
+    Object.defineProperties(v,{
+      currentTime:{configurable:true,get:time.get,set(t){window.seeks.push(t);time.set.call(this,t);}},
+      playbackRate:{configurable:true,get:rate.get,set(r){
+        rate.set.call(this,r);
+        if(r===2 && !window.seeks.length) time.set.call(this,0);
+      }},
+    });
+    window.mediaClock=t=>time.set.call(v,t);
+  });
+  const directHold=async()=>{
+    await finger("touchStart",190,380);
+    await page.clock.fastForward(450);
+    assert.equal(await speed(),2);
+  };
+  await directHold();
+  assert.equal(await time(),2.4,"first rate change cannot restart a fresh clip");
+  await finger("touchEnd");
+  await feedVideo.evaluate(v=>{delete v.playbackRate;window.mediaClock(3.5);});
+  await directHold();
+  await page.evaluate(()=>window.mediaClock(0.08));
+  await page.clock.runFor(64);
+  assert.equal(await time(),3.5,"recover a delayed reset, even when playback has already advanced from zero");
+  await finger("touchEnd");
+  await feedVideo.evaluate(v=>{v.currentTime=75;v.currentTime=0.5;});
+  await directHold();
+  await page.evaluate(()=>window.mediaClock(0.9));
+  await page.clock.runFor(64);
+  assert.equal(await time(),0.9,"manual seek back to the beginning stays put");
+  await finger("touchEnd");
+  await page.evaluate(()=>window.mediaClock(119.9));
+  await directHold();
+  await page.evaluate(()=>window.mediaClock(0.04));
+  await page.clock.runFor(64);
+  assert.equal(await time(),0.04,"legitimate loops must not be rewound to the end");
+  await finger("touchEnd");
+  assert.deepEqual(await page.evaluate(()=>window.seeks),[2.4,3.5,75,0.5],"healthy holds never cause a seek");
+  await feedVideo.evaluate(v=>{delete v.currentTime;v.currentTime=0;});
   // Direct press during playback, with no tap and no timeupdate between video frames.
   await finger("touchStart",190,380);
   await page.clock.fastForward(450);
