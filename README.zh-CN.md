@@ -1,55 +1,38 @@
+<div align="center">
+
 # StashRat
 
-[English](README.md) · [下载 Windows 版](https://github.com/W2doingnothing/StashRat/releases/latest)
+**在 Windows 整理本地收藏，在手机和平板接着看。**
 
-StashRat 是一款在 Windows 上下载和整理本地媒体的桌面软件。
+[English](README.md) · [使用指南](docs/guide.zh-CN.md) · [下载 1.0.0](https://github.com/W2doingnothing/StashRat/releases/tag/v1.0.0) · [更新记录](CHANGELOG.md)
 
-## 功能
+</div>
 
-- 从 X 点赞和推文链接，以及 Telegram 频道、消息链接和「我的收藏」下载图片与视频。Telegram 支持增量扫描。
-- 支持暂停、断点续传、失败重试和 SHA-256 完整性校验。
-- 可在「设置 → 下载与自动任务」设置 Telegram 同时下载文件数，最多 8 个。
-- 导入本地图片、视频和漫画。支持多库管理、搜索、标签、聚合、播放和阅读。
-- 按原目录层级迁移整库。支持自动脱壳，把媒体集中保存，归档记录留在原目录。
-- 支持深浅主题和四款鼠鼠图标。默认打开收藏工作台，外观设置可切回经典界面及原主题色。隐私模式可模糊预览，登录凭证由 Windows DPAPI 加密保存。
+![收藏总览，随机推荐、下载状态和媒体库入口](docs/images/workspace.png)
 
-## 文件状态与随机播放
+把不同硬盘里的照片、视频和漫画放进同一个工作台，用标签和筛选找回它们。可以只用本地文件，也可以从 X 和 Telegram 下载有权保存的媒体。手机浏览需要在电脑上主动开启局域网共享。截图使用演示数据。
 
-媒体库可按名称、大小、时间、时长、评分及漫画阅读记录等排序。桌面运行期间会核对外部移动和删除。请在「媒体工具 → 文件状态」查看异常、重新定位或扫描新增。移动到库外或无法验证身份的文件需手动处理。硬盘离线时请先重新连接，避免误清理记录。
+## 下载 Windows x64 版
 
-### 随机播放操作
+| 选择 | 使用方式 |
+| --- | --- |
+| [安装包 EXE](https://github.com/W2doingnothing/StashRat/releases/download/v1.0.0/StashRat-1.0.0-windows-x64-setup.exe) | 推荐日常使用。按当前 Windows 用户安装，可选桌面快捷方式，登录启动默认关闭。 |
+| [免安装 ZIP](https://github.com/W2doingnothing/StashRat/releases/download/v1.0.0/StashRat-1.0.0-windows-x64.zip) | 完整解压到独立文件夹，双击 `StashRat.exe`。保留旁边的运行目录。 |
 
-| 操作 | Windows 桌面 | 手机或 iPad 共享网页 |
-| --- | --- | --- |
-| 查看帮助 | 顶部键盘图标或 H | 常规界面顶部「手势」 |
-| 播放和暂停 | 单击或空格，R 从头播放 | 轻点，提示恢复声音时先恢复声音 |
-| 上一条 / 下一条 | W / S、↑ / ↓、画面滚轮或鼠标侧键 | 下滑 / 上滑 |
-| 后退 / 前进 | A / D 或 ← / → 每次 5 秒，配合 Shift 为 15 秒，按住连续跳转。进度条滚轮每次 5 秒 | 双击左 / 右侧跳 5 秒，继续点按可累加 |
-| 定位时间 | 横拖画面松手跳转。鼠标移入进度条可放大，拖动查看时间 | 横拖画面或进度条，时间提示跟随手指，松手跳转。按住进度条上移可左右精调 |
-| 临时 2 倍速 | 播放时长按空格或右键，松手恢复原速。短按显示菜单 | 新视频开始播放后直接长按即可从当前位置加速，普通和清屏进度条跟随播放更新。缓冲不足时先保持原速，松手恢复原速或取消等待 |
-| 声音 | M 切换静音。音量区滚轮或 Shift + 滚轮每次调节 5% | 点顶部静音按钮 |
-| 画面 | C 切换沉浸模式，移动鼠标暂显控件。双击或 F 切换全屏，Esc 退出全屏或关闭播放 | 双击中间切换清屏，访客始终清屏 |
+两种版本共用同一份用户数据。升级前退出托盘程序并[备份配置和媒体](docs/guide.zh-CN.md)。程序未签名，请在[发布页](https://github.com/W2doingnothing/StashRat/releases/tag/v1.0.0)核对 SHA-256。如缺少运行环境，请安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-共享网页按可用空间调整视频控件，平板加大触摸区，矮窗口将评分排成两列。旋转或分屏时丢弃未完成的拖动。
+## 从第一批收藏开始
 
-随机播放优先展示未看和未评分视频，预加载不计观看。桌面与各共享账号分别记录进度。可在媒体工具或手机共享首页清除记录。0 分涉及电脑上的垃圾库，详见[评分与恢复](docs/video-ratings.md)。
+1. **建库**　打开「媒体库 → 新建媒体库」，选择目录。进入媒体库，点「扫描此库」查找已有文件，或点「导入本地」。
+2. **播放**　在「媒体库 → 随机刷视频」勾选一个或多个库，点「开始播放」。按 H 查看快捷键，按 C 隐藏控件。**0 分会触发垃圾库确认**，只想跳过请按 ↓。
+3. **跨设备**　在「设置 → 媒体库与文件 → 局域网共享」指定库和账号权限。同一 Wi-Fi 下用浏览器打开电脑显示的地址，登录后可看视频和读漫画。
 
-## iPad 横屏阅读漫画
+| 搜索与整理 | 横屏双页阅读 |
+| --- | --- |
+| ![媒体库](docs/images/library.png) | ![双页漫画](docs/images/spread.png) |
 
-从共享网页打开漫画，横屏且可用宽高至少为 900 × 540 像素时默认双页阅读。封面单独显示，之后按 2–3、4–5 页成对翻阅，双页中间有 6 像素宽的间隔和一条细线，落单的末页单独显示。轻点中间显示工具栏，可在底部切换单页或双页。竖屏或窄分屏自动显示单页，旋转屏幕保留阅读位置。阅读时触控区域保持透明，按 Tab 导航时显示键盘焦点。
+文件换了位置？先到「媒体工具 → 文件状态」查看，再选择重新定位或清理失效记录。查看[完整指南](docs/guide.zh-CN.md)了解自动入库、去重、触控手势和恢复方法。
 
-## 重复文件
+## 项目与许可
 
-在「媒体工具 → 重复文件」选择一个或多个库再开始检查，可暂停、继续或取消。结果只匹配内容完全相同的文件，区分独立磁盘副本和多个引用共用的文件，并列出跳过项。扫描不会改动文件。单组和批量操作都勾选**要保留的副本**，每组至少保留一份。确认清单后，未保留的副本才会移入 Windows 回收站。
-
-## 局域网媒体库
-
-电脑端在「设置 → 媒体库与文件 → 局域网共享」创建账号并开启共享。同一 Wi-Fi 下的手机登录后可按账号权限查看媒体。只共享选中的库，默认不启动。勾选 HTTPS 后由自己电脑生成证书，手机只需信任公开证书。[设置和排查](docs/lan-sharing.md) · [HTTPS 安装与回退](docs/lan-https.md)。
-
-## Windows 安装
-
-1. 在 [GitHub Releases](https://github.com/W2doingnothing/StashRat/releases/latest) 下载该版本附件中以 `-windows-x64.zip` 结尾的程序包。
-2. 完整解压到本地文件夹，保留 `StashRat.exe` 旁边的运行目录。
-3. 双击 `StashRat.exe`。如果系统提示缺少 WebView2，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
-
-从 X2LT 升级时，先关闭旧版程序。StashRat 会沿用已有的设置和媒体库索引。
+[GPL-2.0-only](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [开发与构建](https://github.com/W2doingnothing/StashRat/blob/v1.0.0/CONTRIBUTING.md) · [Issues](https://github.com/W2doingnothing/StashRat/issues)
