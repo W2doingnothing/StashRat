@@ -1,4 +1,4 @@
-param([string]$PythonExe = '.\.local-runtime\Scripts\python.exe')
+param([string]$PythonExe = '.\.local-runtime\Scripts\python.exe', [switch]$ReleaseOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $appName = 'StashRat'
@@ -16,6 +16,7 @@ if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
 $builtDir = Join-Path $PSScriptRoot ".dist-local/$appName"
 & $PythonExe 'scripts/prepare-release.py' --record-build $builtDir
 if ($LASTEXITCODE -ne 0) { throw 'Release provenance check failed; commit source and install locked build dependencies' }
+if ($ReleaseOnly) { return }
 $runtimeDir = Join-Path $PSScriptRoot 'local-video-runtime'
 New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $builtDir "$appName.exe") -Destination $PSScriptRoot -Force

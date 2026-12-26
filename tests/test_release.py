@@ -10,6 +10,26 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_installer_uses_same_stage_as_zip_and_requires_compiler_success(self):
+        with patch.dict(release.os.environ, {'STASHRAT_ISCC': 'ISCC.exe'}), \
+                patch.object(release.subprocess, 'run') as run:
+            release.build_installer(Path('fixture dir'), Path('out'))
+            self.assertIn('/DStage=fixture dir', run.call_args.args[0])
+            self.assertTrue(run.call_args.kwargs['check'])
+            self.assertIn('windows-x64-setup.exe', release.RELEASE_SUFFIXES)
+            self.assertIn('windows-x64.zip', release.RELEASE_SUFFIXES)
+
+    def test_release_rejects_modified_sources_before_packaging(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, 'ROOT', Path(tmp)):
+            out = Path(tmp)
+            (out / 'requirements-local-video-lock.txt').write_text('sample==1\n')
+            with zipfile.ZipFile(out / f'{release.RELEASE_NAME}-third-party-sources.zip','w') as z:
+                z.writestr('SOURCES.json','[{"name":"sample","version":"1","file":"a","sha256":"bad"}]')
+                z.writestr('a', 'changed')
+            with self.assertRaisesRegex(RuntimeError, 'hash mismatch'):
+                release.verify_sources(out)
+
     def test_release_rejects_stale_versions_and_unreleased_notes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, 'ROOT', Path(tmp)), \
                 patch.object(release, 'require_clean'), patch.object(release, 'verify_dependencies'), \

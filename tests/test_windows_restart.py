@@ -7,6 +7,19 @@ from local_video.services import windows_integration as windows
 
 
 class TrayRestartTests(unittest.TestCase):
+    def test_installer_login_entry_matches_only_this_program(self):
+        registry = MagicMock(REG_SZ=1)
+        with patch.dict('sys.modules', {'winreg': registry}), \
+                patch.object(windows, 'startup_arguments', return_value=['StashRat.exe']):
+            lookup = registry.QueryValueEx
+            for command in ('"StashRat.exe" --windows-login', 'StashRat.exe --windows-login'):
+                lookup.return_value = (command, 1)
+                self.assertTrue(windows.installed_startup_enabled())
+            lookup.return_value = ('other/StashRat.exe --windows-login', 1)
+            self.assertFalse(windows.installed_startup_enabled())
+            lookup.side_effect = FileNotFoundError()
+            self.assertFalse(windows.installed_startup_enabled())
+
     def test_restart_uses_exit_and_waits_for_graceful_close(self):
         native = Mock()
         window = SimpleNamespace(native=native)

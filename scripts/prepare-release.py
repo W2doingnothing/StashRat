@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,6 +22,8 @@ APP_NAME = 'StashRat'
 EXECUTABLE = f'{APP_NAME}.exe'
 RUNTIME_DIR = 'local-video-runtime'
 RELEASE_NAME = f'{APP_NAME}-{__version__}'
+RELEASE_SUFFIXES = ('windows-x64-setup.exe', 'windows-x64.zip', 'source.zip',
+                    'third-party-sources.zip', 'web-sources.zip')
 
 
 def verify_dependencies():
@@ -123,11 +126,45 @@ def fetch_sources():
     zip_sources(cache, out / f'{RELEASE_NAME}-third-party-sources.zip', sources)
 
 
+def build_installer(stage, out):
+    compiler = os.environ.get('STASHRAT_ISCC') or shutil.which('ISCC.exe')
+    if not compiler:
+        raise RuntimeError('Set STASHRAT_ISCC to the Inno Setup 7 ISCC.exe path')
+    subprocess.run([compiler, '/Qp', f'/DAppVersion={__version__}', f'/DStage={stage}',
+                    f'/DOutputRoot={out}', str(ROOT / 'scripts/windows.iss')], check=True)
+
+
+def verify_sources(out):
+    for kind, manifest in [('third-party-sources', 'SOURCES.json'), ('web-sources', 'NPM-SOURCES.json')]:
+        with zipfile.ZipFile(out / f'{RELEASE_NAME}-{kind}.zip') as archive:
+            entries = json.loads(archive.read(manifest))
+            allowed = [manifest] + [entry['file'] for entry in entries]
+            if kind == 'web-sources':
+                allowed.append('package-lock.json')
+                lock = (ROOT / 'frontend/package-lock.json').read_bytes()
+                if archive.read('package-lock.json') != lock:
+                    raise RuntimeError('Web source package has a stale lock file')
+                expected = [(k.split('node_modules/')[-1], v['version'])
+                            for k, v in json.loads(lock)['packages'].items() if k and 'resolved' in v
+                            and (not v.get('dev') or k.split('node_modules/')[-1] in ('tailwindcss', 'vite'))]
+            else:
+                lines = (ROOT / 'requirements-local-video-lock.txt').read_text().splitlines()
+                expected = [tuple(line.split('==')) for line in lines if line and not line.startswith('#')]
+            if [(e['name'], e['version']) for e in entries] != expected:
+                raise RuntimeError('Third-party sources differ from the release lock')
+            if sorted(archive.namelist()) != sorted(allowed):
+                raise RuntimeError('Unexpected source package contents')
+            for entry in entries:
+                if hashlib.sha256(archive.read(entry['file'])).hexdigest() != entry['sha256']:
+                    raise RuntimeError('Source package hash mismatch')
+
+
 def package():
     verify_release()
     out = ROOT / '.release'
     out.mkdir(exist_ok=True)
     built = ROOT / '.dist-local' / APP_NAME
+    verify_sources(out)
     commit = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).decode().strip()
     info = json.loads((built / 'build-info.json').read_text(encoding='utf8'))
     validate_build_info(info, commit, __version__, artifact_hashes(built))
@@ -145,16 +182,24 @@ def package():
                  'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(ROOT / name, stage / name)
     (stage / 'docs').mkdir()
-    for name in ('lan-sharing.md', 'lan-https.md', 'video-ratings.md'):
+    for name in ('lan-sharing.md', 'lan-https.md', 'video-ratings.md', 'guide.md', 'guide.zh-CN.md'):
         shutil.copy2(ROOT / 'docs' / name, stage / 'docs' / name)
+    images = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-z',
+                                      'docs/images/*.png', 'docs/images/*.webp']).decode().split('\0')
+    (stage / 'docs/images').mkdir()
+    for image in filter(None, images):
+        if Path(image).parent != Path('docs/images') or (ROOT / image).is_symlink():
+            raise RuntimeError('Unexpected documentation image path')
+        shutil.copy2(ROOT / image, stage / image)
     shutil.copytree(ROOT / 'third-party-licenses', stage / 'third-party-licenses')
     shutil.copy2(built / 'build-info.json', stage / 'build-info.json')
     zip_tree(stage, out / f'{RELEASE_NAME}-windows-x64.zip', f'{RELEASE_NAME}/')
+    build_installer(stage, out)
     source_zip = out / f'{RELEASE_NAME}-source.zip'
     subprocess.run(['git', '-C', str(ROOT), 'archive', '--format=zip', f'--prefix={RELEASE_NAME}/',
                     f'--output={source_zip}', commit], check=True)
     sums = []
-    for suffix in ('windows-x64.zip', 'source.zip', 'third-party-sources.zip', 'web-sources.zip'):
+    for suffix in RELEASE_SUFFIXES:
         path = out / f'{RELEASE_NAME}-{suffix}'
         sums.append(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}')
     (out / 'SHA256SUMS.txt').write_text('\n'.join(sums) + '\n', encoding='ascii')

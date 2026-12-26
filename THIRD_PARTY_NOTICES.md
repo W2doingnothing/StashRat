@@ -1,6 +1,8 @@
 # 第三方组件与对应源码
 
-X2LT 自有代码与几何 XL 图标由 W2doingnothing 于 2026 年发布，采用 GPL-2.0-only。第三方代码未改许可证，版权与具体授权以 third-party-licenses 中的原文为准。
+StashRat（原 X2LT）自有代码与项目图标由 W2doingnothing 于 2026 年发布，采用 GPL-2.0-only。第三方代码未改许可证，版权与具体授权以 third-party-licenses 中的原文为准。
+
+Windows 安装程序使用 [Inno Setup 7.1.1](https://github.com/jrsoftware/issrc/tree/is-7_1_1) 制作。版权归 Jordan Russell 和 Martijn Laan 等原作者所有，许可见 third-party-licenses/Inno-Setup.txt。
 
 ## Python 组件
 

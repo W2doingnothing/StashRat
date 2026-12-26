@@ -264,7 +264,7 @@ def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=Fals
         if native_windows:
             from .services.windows_integration import (
                 DesktopTray, configure_taskbar_restart, launch_replacement, refresh_startup_command,
-                set_startup, set_taskbar_identity,
+                installed_startup_enabled, set_startup, set_taskbar_identity,
             )
             try:
                 taskbar_identity = set_taskbar_identity()
@@ -273,6 +273,11 @@ def main(data_dir=None,smoke=False,*,restart_request=False,show_main_window=Fals
             if service._settings['start_with_windows']:
                 try:
                     refresh_startup_command()
+                except OSError:
+                    pass
+            if getattr(sys, 'frozen', False):
+                try:
+                    service._settings['start_with_windows'] = installed_startup_enabled()
                 except OSError:
                     pass
         start_hidden = should_start_in_tray(native_windows, windows_login, service._settings['startup_to_tray'],

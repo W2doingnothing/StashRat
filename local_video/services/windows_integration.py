@@ -24,6 +24,18 @@ def startup_command():
     return subprocess.list2cmdline([*startup_arguments(), "--windows-login"])
 
 
+def installed_startup_enabled():
+    """Recognize the optional installer entry without claiming another copy's command."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY) as key:
+            command, kind = winreg.QueryValueEx(key, 'StashRat')
+    except FileNotFoundError:
+        return False
+    quoted = f'"{startup_arguments()[0]}" --windows-login'
+    return kind == winreg.REG_SZ and command in (startup_command(), quoted)
+
+
 def refresh_startup_command():
     """Upgrade this install's old Run entry, never create or replace another entry."""
     import winreg
