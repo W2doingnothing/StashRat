@@ -174,7 +174,17 @@ try {
   assert.equal((await bar.boundingBox()).height,44);
   await page.setViewportSize({width:820,height:1180});
   assert.equal((await bar.boundingBox()).height,48);
+  const tabletBox = await bar.boundingBox();
+  await finger("touchStart",435,tabletBox.y+20);
+  await finger("touchMove",580,tabletBox.y+20);
+  await page.locator("#feed-gesture-feedback").waitFor();
+  await page.setViewportSize({width:1180,height:820});
+  await page.locator("#feed-gesture-feedback").waitFor({state:"hidden"});
+  await finger("touchEnd");
+  assert.equal(await time(),0,"rotation must cancel a preview without seeking");
+  assert.equal(await paused(),false);
   await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>document.querySelector("#feed-seek").offsetHeight===44);
   const box=await bar.boundingBox();
   await finger("touchStart",100,box.y+4);
   await finger("touchMove",285,box.y+4);

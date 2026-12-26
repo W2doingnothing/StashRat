@@ -186,6 +186,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     endBar();
   }
   window.addEventListener('blur', cancelInput);
+  // Rotation and split view invalidate the drag origin and the timeline width.
+  window.addEventListener('resize', () => {
+    if (finger || scrub) cancelInput();
+  });
 
   function clearCoverFade() {
     if (!coverFade) return;

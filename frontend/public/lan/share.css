@@ -56,6 +56,8 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
 @media (min-width: 700px) and (min-height: 600px) {
   #feed {
     --feed-seek-height:48px;
+    --lan-feed-rating-touch-size:48px;
+    --lan-shell-gap: .8rem;
     --feed-track:6px;
     --feed-scrub:12px;
     --feed-thumb:18px;
@@ -80,7 +82,14 @@ button.library-card{position:relative;isolation:isolate;display:grid;align-items
   font-size:var(--message-source-size); font-weight:normal;
 }
 #feed .immersive-bottom { padding-bottom:var(--feed-bottom-safe); background:none; }
-#feed .feed-nav button { min-height:var(--lan-feed-rating-touch-size); }
+#feed :is(.immersive-top, .feed-nav) button {
+  min-height:var(--lan-feed-rating-touch-size);
+  min-width:var(--lan-feed-rating-touch-size);
+}
+#feed :is(.immersive-top, .immersive-bottom) {
+  padding-inline:var(--lan-safe-left) var(--lan-safe-right);
+}
+#feed .feed-tools { gap:var(--lan-shell-gap); }
 #feed-stage .feed-staged-video{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
 .feed-frame > img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #feed-gesture-feedback {
@@ -338,7 +347,22 @@ main { padding-bottom: calc(var(--lan-shell-footer-padding) + env(safe-area-inse
   max-block-size:var(--lan-feed-rating-max-height); overflow:auto;
 }
 #feed.clean #feed-ratings,#feed.guest-feed #feed-ratings { display:none; }
-#feed-ratings button { min-width:var(--lan-feed-rating-touch-size); padding-inline:var(--lan-shell-gap); }
+#feed-ratings button {
+  flex:none;
+  min-width:var(--lan-feed-rating-touch-size);
+  min-height:var(--lan-feed-rating-touch-size);
+  padding-inline:var(--lan-shell-gap);
+}
+@media (max-height: 590px) {
+  #feed-ratings {
+    display:grid;
+    grid-template-columns:repeat(2, var(--lan-feed-rating-touch-size));
+    gap:calc(var(--lan-shell-gap) / 2);
+    inset-block-start:calc(50% - var(--feed-seek-height) / 2);
+    max-block-size:calc(100dvh - var(--lan-feed-rating-touch-size) * 3 - var(--feed-bottom-safe) - env(safe-area-inset-top,0px));
+  }
+  .feed-caption { padding-inline-end:calc(var(--lan-safe-right) + var(--lan-feed-rating-touch-size) * 2); }
+}
 #feed-ratings button[aria-pressed="true"] { color:var(--ground); background:var(--accent); border-color:var(--accent); }
 :root { --lan-feed-rating-touch-size:44px; --lan-feed-rating-max-height:60dvh; --lan-feed-controls-layer:2; }
 

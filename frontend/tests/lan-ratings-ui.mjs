@@ -73,6 +73,20 @@ try {
   const scoreOne=await page.locator('#feed-ratings [data-score="1"]').boundingBox();
   const scoreFive=await page.locator('#feed-ratings [data-score="5"]').boundingBox();
   assert.ok(scoreOne.x>300&&Math.abs(scoreOne.x-scoreFive.x)<1&&scoreOne.y<scoreFive.y);
+  for (const [width,height] of [[1180,820],[820,1180],[744,520],[375,640]]) {
+    await page.setViewportSize({width,height});
+    const ratings = page.locator("#feed-ratings");
+    const buttons = await ratings.locator("button").evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()));
+    const top = await page.locator("#feed-close").boundingBox();
+    const nav = await page.locator("#feed-next").boundingBox();
+    const min = Math.min(width,height)>=600 && width>=700 ? 48 : 44;
+    assert.ok(buttons.every(b=>b.width>=min && b.height>=min && b.right<=width && b.top>=top.y+top.height && b.bottom<=nav.y-min));
+    assert.ok(await ratings.evaluate(el=>el.scrollHeight<=el.clientHeight+1),"all scores fit in the available height");
+    assert.ok(top.height>=min && nav.height>=min);
+    const clean = await page.locator("#feed-clean-toggle").boundingBox();
+    assert.ok(clean.x+clean.width<=width && clean.width>=min);
+  }
+  await page.setViewportSize({width:390,height:844});
   await page.locator("#feed-clean-toggle").tap();
   assert.equal(await page.locator("#feed-mute").isVisible(),false);
   assert.equal(await page.locator("#feed-ratings").isVisible(),false);

@@ -32,6 +32,8 @@ Desktop playback releases fullscreen listeners when a video is replaced or close
 | Sound | M toggles mute. Scroll over volume or hold Shift while scrolling to adjust by 5% | Tap the mute button |
 | View | C toggles immersive mode. Move the pointer to reveal controls briefly. Double-click or press F for fullscreen. Esc exits fullscreen or closes the player | Double-tap the center to toggle clean mode. Guests stay in clean mode |
 
+The shared feed has larger tablet controls and two columns of ratings in short windows. Rotating or resizing cancels an unfinished drag.
+
 Random playback favors unseen and unrated videos. Preloading does not count as watching. Desktop and LAN accounts keep separate viewing histories. Clear history in Media Tools or on the mobile home page. A zero rating can move a video to the desktop trash library.
 
 ## Portable organization (development builds from 0.10.3)
