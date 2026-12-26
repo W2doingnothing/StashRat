@@ -25,10 +25,9 @@ export function createComicReader({ $, request, formatError, sync, library = () 
   const wide = matchMedia(SPREAD_VIEWPORT);
   const spreadButton = $('comic-spread');
   let preferSpread = true;
-  // showModal can focus the center button. Synthetic taps and swipes don't
-  // move focus, so keep that outline dismissed until explicit Tab navigation.
+  // Full-height zones should only show focus during explicit keyboard navigation.
   function dismissZoneOutline() {
-    comicZones.classList.add('reading');
+    comicZones.classList.remove('keyboard');
   }
   comic.addEventListener('pointerdown', dismissZoneOutline, true);
   comic.addEventListener('click', dismissZoneOutline, true);
@@ -125,6 +124,8 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     $('comic-next').disabled = true;
     comicStatus('正在载入漫画…');
     comic.showModal();
+    // Some browsers still choose the first enabled button over autofocus.
+    if (document.activeElement !== comicStage) comicStage.focus({ preventScroll: true });
     try {
       const r = await request(item.url);
       if (!r.ok) throw Error('暂时无法读取这本漫画。');
@@ -221,7 +222,7 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     if (!comic.open) resetComic();
   });
   comic.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') comicZones.classList.remove('reading');
+    if (e.key === 'Tab') comicZones.classList.add('keyboard');
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     if (step) {
       e.preventDefault();

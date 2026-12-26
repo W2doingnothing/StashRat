@@ -36,14 +36,20 @@ try {
     await cdp.send("Input.dispatchTouchEvent",{type:cancelled?"touchCancel":"touchEnd",touchPoints:[]});
   };
   const outlined=()=>page.locator("#comic-toggle").evaluate(el=>getComputedStyle(el).outlineStyle!=="none");
-  // Simulate a browser that keeps the dialog's initial keyboard focus on the center button.
+  const stageFocused=()=>page.locator("#comic-stage").evaluate(el=>el===document.activeElement);
+  assert.equal(await stageFocused(),true,"the comic opens on the page, not on a full-height control");
+  assert.equal(await outlined(),false);
+  assert.deepEqual(await page.locator(".comic-zones button").evaluateAll(nodes=>nodes.map(node=>{
+    const css=getComputedStyle(node);
+    return [css.appearance,css.boxShadow,css.webkitTapHighlightColor];
+  })),Array(3).fill(["none","none","rgba(0, 0, 0, 0)"]),"touch zones have no native decoration");
+  // Explicit Tab navigation remains visible, even after an earlier page turn.
   await page.keyboard.press("ArrowRight");
   await shown(2);
   assert.equal(await outlined(),false,"page turns dismiss the center outline");
   await page.keyboard.press("ArrowLeft");
   await shown(1);
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
   assert.equal(await outlined(),true,"explicit keyboard navigation still has a focus indicator");
   await swipe(65,430,340,432);
   assert.equal(await outlined(),false,"a swipe at a page boundary also dismisses the outline");
@@ -74,6 +80,7 @@ try {
   await tile.click();
   await reopened;
   await shown(2);
+  assert.equal(await stageFocused(),true);
   assert.equal(await outlined(),false,"reopening the reader does not repeat the outline");
   await page.locator("#comic-prev").click();
   await shown(1);
