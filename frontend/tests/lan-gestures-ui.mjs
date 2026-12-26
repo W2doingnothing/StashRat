@@ -125,6 +125,28 @@ try {
   await finger("touchEnd");
   assert.equal(await time(),0,"system edge swipes must not seek");
   const speed = () => feedVideo.evaluate(v=>v.playbackRate);
+  await page.touchscreen.tap(190,380);
+  await finger("touchStart",190,380);
+  await page.clock.fastForward(450);
+  assert.equal(await paused(),false,"a pending tap must not pause a subsequent hold");
+  assert.equal(await speed(),2);
+  await finger("touchEnd");
+  await feedVideo.evaluate(v=>{
+    window.headroom=0.1;
+    Object.defineProperty(v,"buffered",{configurable:true,get:()=>({length:1,start:()=>0,end:()=>window.headroom})});
+  });
+  await finger("touchStart",190,380);
+  await page.clock.fastForward(450);
+  assert.equal(await speed(),1,"avoid draining the last buffered frames");
+  await feedVideo.evaluate(v=>{window.headroom=3;v.dispatchEvent(new Event("progress"));});
+  assert.equal(await speed(),2,"accelerate without a second press once the buffer recovers");
+  await finger("touchEnd");
+  await feedVideo.evaluate(v=>{window.headroom=0.1;});
+  await finger("touchStart",190,380);
+  await page.clock.fastForward(450);
+  await finger("touchEnd");
+  await feedVideo.evaluate(v=>{window.headroom=3;v.dispatchEvent(new Event("progress"));delete v.buffered;});
+  assert.equal(await speed(),1,"late progress cannot reactivate a released hold");
   await feedVideo.evaluate(v=>{v.playbackRate=1.25;});
   await finger("touchStart",190,380);
   await page.clock.fastForward(450);

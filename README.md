@@ -28,7 +28,7 @@ Desktop playback releases fullscreen listeners when a video is replaced or close
 | Previous / next | W / S, ↑ / ↓, wheel over video or mouse side buttons | Swipe down / up |
 | Seek | A / D or ← / → skip 5 seconds, or 15 with Shift. Hold to repeat. The wheel over the timeline skips 5 seconds | Double-tap the left or right third to skip 5 seconds. Keep tapping for more |
 | Find a time | Drag horizontally on the video and release. Hover to expand the timeline and drag for a time preview | Drag the video or timeline, then release. Move your finger up from the timeline for finer control. The preview follows your finger |
-| Temporary 2× speed | Hold the right mouse button and release to restore speed. A short right-click opens the menu | Long-press the video and release to restore speed |
+| Temporary 2× speed | Hold the right mouse button and release to restore speed. A short right-click opens the menu | Long-press the video and release to restore speed. If the buffer is low, acceleration waits for more data until you release |
 | Sound | M toggles mute. Scroll over volume or hold Shift while scrolling to adjust by 5% | Tap the mute button |
 | View | Double-click or press F for fullscreen. Esc exits fullscreen or closes the player | Double-tap the center to toggle clean mode. Guests stay in clean mode |
 

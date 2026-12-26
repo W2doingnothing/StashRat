@@ -174,6 +174,7 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     feedStage,
     seek,
     player: {
+      hasHeadroom,
       toggleClean,
       restoreSound,
       showPosition,
@@ -448,16 +449,17 @@ export function createVideoFeed({ $, request, formatError, message, sourceLabel 
     if (!gestures.seeking) showPosition(video.currentTime, video.duration);
   }
 
-  function hasHeadroom(media) {
+  function hasHeadroom(media, seconds = PRELOAD_HEADROOM_SECONDS) {
     const ranges = media.buffered;
     for (let i = 0; i < ranges.length; i++) {
-      if (ranges.start(i) <= media.currentTime && ranges.end(i) - media.currentTime >= PRELOAD_HEADROOM_SECONDS)
-        return true;
+      if (ranges.start(i) > media.currentTime || ranges.end(i) <= media.currentTime) continue;
+      return ranges.end(i) - media.currentTime >= seconds ||
+        (seconds < PRELOAD_HEADROOM_SECONDS && ranges.end(i) >= media.duration);
     }
     return false;
   }
   function warmNext() {
-    if (!feed.open || document.hidden || suspended || current < 0 || stepAbort) return;
+    if (!feed.open || document.hidden || suspended || current < 0 || stepAbort || gestures.speeding) return;
     const link = navigator.connection;
     const constrained = link?.saveData || ['slow-2g', '2g'].includes(link?.effectiveType);
     const previous = playlist[current - 1];

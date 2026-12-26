@@ -7,6 +7,7 @@ const SYSTEM_EDGE_PX = 20;
 const FEEDBACK_MS = 800;
 const SPEED_HOLD_MS = 350;
 const HOLD_RATE = 2;
+const SPEED_BUFFER_SECONDS = 1;
 const AXIS_LOCK_MIN_PX = 12,
   DIAGONAL_LOCK_PX = 25,
   SEEK_AXIS_RATIO = 1.14,
@@ -318,11 +319,25 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       hideFeedback();
       state.axis = 'speed';
       state.media = player.video;
-      state.rate = state.media.playbackRate;
-      state.media.playbackRate = HOLD_RATE;
       feedStage.dataset.gesture = state.axis;
-      fingerFeedback.textContent = '临时 2×';
+      const media = state.media;
+      const accelerate = () => {
+        if (state !== finger || media !== player.video || media.paused || media.seeking || player.busy) return;
+        if (media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        // Some streaming sources expose no time ranges. Fall back to readiness there.
+        if (media.buffered.length && !player.hasHeadroom(media, SPEED_BUFFER_SECONDS)) return;
+        state.wait.abort();
+        state.rate = media.playbackRate;
+        if (state.rate !== HOLD_RATE) media.playbackRate = HOLD_RATE;
+        fingerFeedback.textContent = '临时 2×';
+      };
+      state.wait = new AbortController();
+      for (const name of ['progress', 'canplay', 'playing', 'seeked']) {
+        media.addEventListener(name, accelerate, { signal: state.wait.signal });
+      }
+      fingerFeedback.textContent = '缓冲后加速';
       fingerFeedback.hidden = false;
+      accelerate();
     }, SPEED_HOLD_MS);
   }
   function updateFinger(event) {
@@ -363,7 +378,10 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     const delta = cancelled ? null : updateFinger(event);
     const state = finger;
     clearTimeout(state.timer);
-    if (state.media) state.media.playbackRate = state.rate;
+    state.wait?.abort();
+    if (state.rate !== undefined && state.media.playbackRate !== state.rate) {
+      state.media.playbackRate = state.rate;
+    }
     finger = null;
     delete feedStage.dataset.gesture;
     hideFeedback();
@@ -406,6 +424,8 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
       ignoreClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
       return;
     }
+    // Keep the first tap for double-tap detection, but never let it pause under a held finger.
+    clearTimeout(feedTapTimer);
     ignoreClickUntil = 0;
     finger = {
       id: e.pointerId,
@@ -464,6 +484,9 @@ export function createFeedGestures({ $, feed, feedStage, seek, player }) {
     },
     get dragging() {
       return Boolean(dragOffset);
+    },
+    get speeding() {
+      return finger?.axis === 'speed';
     },
     get seeking() {
       return !!scrub || finger?.axis === 'seek';
