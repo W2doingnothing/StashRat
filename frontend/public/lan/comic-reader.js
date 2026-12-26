@@ -25,6 +25,13 @@ export function createComicReader({ $, request, formatError, sync, library = () 
   const wide = matchMedia(SPREAD_VIEWPORT);
   const spreadButton = $('comic-spread');
   let preferSpread = true;
+  // showModal can focus the center button. Synthetic taps and swipes don't
+  // move focus, so keep that outline dismissed until explicit Tab navigation.
+  function dismissZoneOutline() {
+    comicZones.classList.add('reading');
+  }
+  comic.addEventListener('pointerdown', dismissZoneOutline, true);
+  comic.addEventListener('click', dismissZoneOutline, true);
   const spread = () => wide.matches && preferSpread;
   function layoutChanged() {
     comicTouch = null;
@@ -93,6 +100,7 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     } catch {}
   }
   function turnComic(delta) {
+    dismissZoneOutline();
     if (!book?.pages.length) return;
     const target = turnComicPage(comicPage, book.pages.length, spread(), delta);
     if (target !== comicPage) {
@@ -199,6 +207,7 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     { capture: true, passive: true },
   );
   function resetComic() {
+    dismissZoneOutline();
     comicGeneration++;
     book = null;
     comicTouch = null;
@@ -212,6 +221,7 @@ export function createComicReader({ $, request, formatError, sync, library = () 
     if (!comic.open) resetComic();
   });
   comic.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') comicZones.classList.remove('reading');
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     if (step) {
       e.preventDefault();

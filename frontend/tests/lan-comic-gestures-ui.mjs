@@ -35,7 +35,25 @@ try {
     await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:endX,y:endY}]});
     await cdp.send("Input.dispatchTouchEvent",{type:cancelled?"touchCancel":"touchEnd",touchPoints:[]});
   };
+  const outlined=()=>page.locator("#comic-toggle").evaluate(el=>getComputedStyle(el).outlineStyle!=="none");
+  // Simulate a browser that keeps the dialog's initial keyboard focus on the center button.
+  await page.keyboard.press("ArrowRight");
+  await shown(2);
+  assert.equal(await outlined(),false,"page turns dismiss the center outline");
+  await page.keyboard.press("ArrowLeft");
+  await shown(1);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await outlined(),true,"explicit keyboard navigation still has a focus indicator");
   await swipe(65,430,340,432);
+  assert.equal(await outlined(),false,"a swipe at a page boundary also dismisses the outline");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await outlined(),true);
+  await page.locator("#comic-toggle").tap();
+  assert.equal(await outlined(),false,"center tap dismisses the outline without consuming the tap");
+  assert.equal(await page.locator("#comic-tools").isVisible(),false);
+  await page.locator("#comic-toggle").tap();
   assert.equal(await count(),"1 / 2","stay on the first page");
   await swipe(315,440,255,600);
   assert.equal(await count(),"1 / 2","vertical movement is not a page turn");
@@ -56,6 +74,7 @@ try {
   await tile.click();
   await reopened;
   await shown(2);
+  assert.equal(await outlined(),false,"reopening the reader does not repeat the outline");
   await page.locator("#comic-prev").click();
   await shown(1);
   await page.locator("#comic-toggle").click();
