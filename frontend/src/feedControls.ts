@@ -82,8 +82,7 @@ export function createFeedControls(
       play();
       show("从头播放");
     } else if (key === " ") {
-      if (video.paused) { play(); show("播放"); }
-      else { video.pause(); show("暂停"); }
+      beginHold(video, "space");
     } else {
       held = key;
       const seconds = (key === "a" || key === "arrowleft" ? -1 : 1) * (shift ? LARGE_STEP_SECONDS : STEP_SECONDS);
@@ -148,12 +147,34 @@ export function createFeedControls(
     } else {
       clickTimer = window.setTimeout(() => {
         clearClick();
-        keyDown(" ", false);
+        togglePlayback();
       }, DOUBLE_CLICK_MS);
     }
   }, { signal, capture: true });
 
-  let hold: { id: number; timer: number; rate?: number; menu?: MouseEvent } | undefined;
+  function togglePlayback() {
+    const video = current();
+    if (!video) return;
+    if (video.paused) { play(); show("播放"); }
+    else { video.pause(); show("暂停"); }
+  }
+
+  let hold: { id: number | "space"; timer: number; long?: boolean; rate?: number; menu?: MouseEvent } | undefined;
+  function beginHold(video: HTMLVideoElement, id: number | "space") {
+    if (hold) return;
+    hold = {
+      id,
+      timer: window.setTimeout(() => {
+        if (!hold || video !== current()) return;
+        hold.long = true;
+        if (video.paused) return;
+        hold.rate = video.playbackRate;
+        video.playbackRate = HOLD_RATE;
+        show("临时 2×");
+        window.clearTimeout(fade);
+      }, SPEED_HOLD_MS),
+    };
+  }
   let blockMenu = false;
   function finishHold(event?: PointerEvent) {
     if (!hold || (event && hold.id !== event.pointerId)) return;
@@ -161,7 +182,7 @@ export function createFeedControls(
     hold = undefined;
     window.clearTimeout(state.timer);
     const video = current();
-    blockMenu = state.rate !== undefined || event?.type !== "pointerup";
+    if (state.id !== "space") blockMenu = state.rate !== undefined || event?.type !== "pointerup";
     if (!video) return;
     if (state.rate !== undefined) {
       video.playbackRate = state.rate;
@@ -191,16 +212,7 @@ export function createFeedControls(
     }
     if (event.button !== 2 || video.paused) return;
     video.setPointerCapture(event.pointerId);
-    hold = {
-      id: event.pointerId,
-      timer: window.setTimeout(() => {
-        if (!hold || video !== current() || video.paused) return;
-        hold.rate = video.playbackRate;
-        video.playbackRate = HOLD_RATE;
-        show("临时 2×");
-        window.clearTimeout(fade);
-      }, SPEED_HOLD_MS),
-    };
+    beginHold(video, event.pointerId);
   }, { signal, capture: true });
   surface.addEventListener("pointerup", finishHold, { signal, capture: true });
   surface.addEventListener("pointercancel", finishHold, { signal, capture: true });
@@ -214,6 +226,12 @@ export function createFeedControls(
     hide();
   }
   window.addEventListener("keyup", event => {
+    if (event.key === " " && hold?.id === "space") {
+      event.preventDefault();
+      const tap = !hold.long;
+      finishHold();
+      if (tap) togglePlayback();
+    }
     if (event.key.toLowerCase() === held) release();
   }, { signal, capture: true });
   window.addEventListener("blur", reset, { signal });

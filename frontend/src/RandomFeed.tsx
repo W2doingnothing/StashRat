@@ -589,7 +589,7 @@ export default function RandomFeed() {
             <dt>W / S · ↑ / ↓</dt><dd>上一条 / 下一条，也可滚动画面或按鼠标侧键</dd>
             <dt>A / D · ← / →</dt><dd>后退 / 前进 5 秒，按住连续跳转，加 Shift 跳 15 秒</dd>
             <dt>左键横拖</dt><dd>预览时间，松手跳转。进度条上滚轮跳转 5 秒</dd>
-            <dt>长按右键</dt><dd>临时 2 倍速，松开恢复</dd>
+            <dt>长按空格 / 右键</dt><dd>临时 2 倍速，松开恢复</dd>
             <dt>空格 / 单击</dt><dd>播放或暂停，R 从头播放</dd>
             <dt>M</dt><dd>切换静音。音量区滚轮或 Shift + 滚轮调节音量</dd>
             <dt>1–5 / 0</dt><dd>评分 / 打开移入垃圾库确认</dd>
